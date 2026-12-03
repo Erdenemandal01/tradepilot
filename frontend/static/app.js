@@ -5790,7 +5790,27 @@
   const NEWS_ROWS_SHOWN = 80; // calendar rows drawn; the rest are counted
   const NEWS_LOG_SHOWN = 10; // filter decisions listed in the card
   const NEWS_BANNER_LOG = 3; // ... and in the banner (those inside the active window)
-  const NEWS_PROVIDERS = { tradingeconomics: 'Trading Economics', csv: 'CSV туршилтын өгөгдөл' };
+  const NEWS_PROVIDERS = {
+    tradingeconomics: 'Trading Economics',
+    csv: 'CSV туршилтын өгөгдөл',
+    official: 'Албан ёсны хуваарь (BEA, Fed, NY Fed) + Forex Factory',
+  };
+  // The official calendar's sources (calendar.sources), each shown with ✓ or ✗ and, on ✗, its error in a plain word.
+  const NEWS_SOURCE_NAMES = { bea: 'BEA', fed: 'Fed', nyfed: 'NY Fed', ff: 'Forex Factory' };
+  const NEWS_SOURCE_ERRORS = {
+    network: 'холбогдсонгүй',
+    timeout: 'хугацаа хэтэрсэн',
+    throttled: 'хэт олон хүсэлт',
+    blocked: 'хүсэлтийг хаасан',
+    http_404: 'хуудас олдсонгүй',
+    bad_payload: 'уншиж чадсангүй',
+    too_large: 'хэт том хариу',
+    redirected: 'өөр хаяг руу шилжүүлсэн',
+    not_published: 'энэ сарынх гараагүй',
+    skipped: 'цагт нэг л удаа асууна',
+    internal: 'дотоод алдаа',
+  };
+  const NEWS_SOURCE_WAITING = 'нэг сарын хуваарь хараахан гараагүй'; // published: false (normal, not an error)
   const NEWS_IMPACT = { high: ['Өндөр нөлөө', 'is-high'], medium: ['Дунд нөлөө', 'is-medium'], low: ['Бага нөлөө', 'is-low'] };
   const NEWS_STATUS_TAGS = {
     released: ['Гарсан', 'tag-neutral'],
@@ -5813,6 +5833,13 @@
     file_missing: 'CSV файл олдсонгүй',
     bad_file: 'CSV файлыг уншиж чадсангүй (толгой мөр эсвэл бүтэц буруу)',
     internal: 'Серверийн дотоод алдаа',
+    timeout: 'Үйлчилгээ хугацаандаа хариу өгсөнгүй',
+    blocked: 'Эх сурвалж хүсэлтийг хаасан (403)',
+    http_404: 'Эх сурвалжийн хуудас олдсонгүй (404)',
+    too_large: 'Эх сурвалжийн хариу хэт том байсан',
+    redirected: 'Эх сурвалж өөр хаяг руу шилжүүлсэн',
+    not_published: 'NY Fed энэ сарын хуваариа гаргаагүй байна',
+    skipped: 'Forex Factory-г цагт нэг л удаа асууна',
   };
   const NEWS_MODES = {
     shadow: ['Ажиглалтын горим (shadow)', 'Ажиглалтын горим: сигналыг хаахгүй, зөвхөн тэмдэглэнэ.'],
@@ -6008,6 +6035,44 @@
       return '';
     }
     return pick(NEWS_ERRORS, error.kind) || 'Алдаа (' + String(error.kind || '?').slice(0, 40) + ')';
+  }
+
+  /* One source's error kind in a plain word ('HTTP 500' for other statuses). */
+  function newsSourceError(kind) {
+    const word = pick(NEWS_SOURCE_ERRORS, kind);
+    if (word) {
+      return word;
+    }
+    const http = /^http_(\d{3})$/.exec(String(kind || ''));
+    return http ? 'HTTP ' + http[1] : 'алдаа';
+  }
+
+  /* "BEA ✓ · Fed ✓ · NY Fed ✓ · Forex Factory ✗ (холбогдсонгүй)" and a tooltip with the events per source; null without a list. */
+  function newsSourcesLine(cal) {
+    if (!cal || !Array.isArray(cal.sources)) {
+      return null;
+    }
+    const parts = [];
+    const counts = [];
+    for (const s of cal.sources.slice(0, 10)) {
+      if (!s || typeof s !== 'object' || typeof s.name !== 'string') {
+        continue;
+      }
+      const name = pick(NEWS_SOURCE_NAMES, s.name) || s.name.slice(0, 20);
+      if (s.ok === true) {
+        parts.push(name + ' ✓' + (s.published === false ? ' (' + NEWS_SOURCE_WAITING + ')' : ''));
+      } else {
+        parts.push(name + ' ✗ (' + newsSourceError(s.error_kind) + ')');
+      }
+      if (Number.isInteger(s.events)) {
+        counts.push(name + ' ' + s.events);
+      }
+    }
+    if (!parts.length) {
+      return null;
+    }
+    const title = counts.length ? 'Хамрах хугацаанд эх сурвалж бүрээс уншсан мөр: ' + counts.join(', ') : '';
+    return { text: parts.join(' · '), title: title };
   }
 
   /* The "Дараагийн мэдээ" tile: drawn every second (the countdowns). */
@@ -6349,6 +6414,13 @@
     const provider = cal && pick(NEWS_PROVIDERS, cal.provider);
     setText($('news-provider'), provider || '');
     show($('news-provider'), Boolean(provider));
+    const sources = newsSourcesLine(cal);
+    const sourcesNode = $('news-sources');
+    setText(sourcesNode, sources ? sources.text : '');
+    if (sourcesNode) {
+      sourcesNode.title = sources ? sources.title : '';
+    }
+    show(sourcesNode, Boolean(sources));
     show($('news-test'), Boolean(cal && cal.provider === 'csv'));
     const modeHost = $('news-mode');
     if (cal && pick(NEWS_MODES, cal.filter_mode)) {

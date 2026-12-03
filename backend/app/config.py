@@ -61,12 +61,15 @@ class Settings(BaseSettings):
 
     # Economic calendar and the news window filter (Phase 5, backend/app/news, docs/WEB.md "News").
     # off (default: no file, no network; the page says the calendar is off), csv (a file kept by hand
-    # or a test fixture) or tradingeconomics (needs the owner's key; frugal: see the cap below).
-    calendar_provider: Literal["off", "csv", "tradingeconomics"] = "off"
+    # or a test fixture), tradingeconomics (needs the owner's key and its Enterprise plan; frugal: see the
+    # cap below) or official (free, no key: BEA, the Fed, the New York Fed and Forex Factory, combined in
+    # backend/app/news/official; one refresh reads up to five small files and counts once against the cap).
+    calendar_provider: Literal["off", "csv", "tradingeconomics", "official"] = "off"
     calendar_csv_path: str = "data/calendar_fixture.csv"
     calendar_api_key: SecretStr = SecretStr("")  # Trading Economics; only in .env, never shown or logged
-    # Hours between refreshes; empty: 6 for Trading Economics (at least 1), 1 for CSV (a CSV file is
-    # also read again as soon as it changes).
+    # Hours between refreshes; empty: 6 for Trading Economics (at least 1), 3 for official (at least 1:
+    # Forex Factory is never asked more than once an hour), 1 for CSV (a CSV file is also read again as
+    # soon as it changes).
     calendar_refresh_hours: float | None = None
     # Hard cap on requests to the calendar service per UTC day (kept across restarts in the cache file).
     calendar_max_requests_per_day: int = 12

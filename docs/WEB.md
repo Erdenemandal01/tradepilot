@@ -1049,7 +1049,7 @@ history before the calendar was first observed has no windows.
   "calendar": {
     "status": "disabled" | "loading" | "ready" | "stale" | "error",
     "empty": bool,                     # ready, but no event in the coverage
-    "provider": "off" | "csv" | "tradingeconomics",
+    "provider": "off" | "csv" | "tradingeconomics" | "official",
     "filter_mode": "off" | "shadow" | "enforce", "unavailable_policy": "allow" | "hold",
     "unavailable": bool,               # what enforce mode would treat as unavailable right now
     "fetched_at", "last_success_at",   # UTC seconds or null: the last attempt, the last good answer
@@ -1060,10 +1060,14 @@ history before the calendar was first observed has no windows.
     "requests_today", "max_requests_per_day",   # network providers only (null for CSV); a request never sent
                                        # (no key: error.kind "no_key") is not counted
     "bad_rows": [{"line", "reason"}],  # rows the provider could not read (left out, never guessed)
+    "sources": null | [{name, ok, published, events, error_kind, message}],   # official only (below); null for
+                                       # Trading Economics and CSV
     "next_event": null | {id, name, currency, impact, scheduled_at, revision, in_seconds, window: {start, end}},
     "active_window": null | {start, end, events: [{id, name, scheduled_at, revision}]},
     "events": [{id, provider, name, currency, impact, scheduled_at, time_precision, status,
                 actual, forecast, previous, source_url, observed_at, revision, revisions,
+                provider_revision,              # the provider's change stamp, or null (official: the sources
+                                                # that agree on the time, e.g. "NY Fed, Forex Factory")
                 previous_scheduled_at,          # the time it had before it last moved, or null
                 opens_window, window: null | {start, end}}]   # newest revision of each event, from yesterday on
   },
@@ -1080,7 +1084,8 @@ snapshot and the last attempt failed. The last error shows beside any status.
 
 `impact`: high | medium | low. `time_precision`: exact | estimated | date.
 `status`: scheduled | confirmed | released | tentative | postponed | cancelled
-| removed (the event dropped out of the provider's answer for its day).
+| removed (the event dropped out of the provider's answer for its day; never
+for a kind or day the official provider marks unsure, below).
 `actual`, `forecast`, `previous`: numbers or null. `source_url`: https or null
 (the page links only to an allow-list of domains). `revision` grows when the
 event's time, status, impact, currency or precision changed; the id stays.
@@ -1095,8 +1100,8 @@ candle and feed, written once): `signal_time`, `side`, `mode`, `action`
 
 Refresh (a thread of its own, started by the app's lifespan; never the
 2-second price loop): every `TRADEPILOT_CALENDAR_REFRESH_HOURS` (default 6
-for Trading Economics, at least 1; 1 for CSV, whose file is also read again
-within a minute of a change). At most `TRADEPILOT_CALENDAR_MAX_REQUESTS_PER_DAY`
+for Trading Economics, at least 1; 3 for official, at least 1; 1 for CSV, whose
+file is also read again within a minute of a change). At most `TRADEPILOT_CALENDAR_MAX_REQUESTS_PER_DAY`
 requests per UTC day (default 12), counted before each request and kept in the
 cache file across restarts. After a failure the wait grows from 15 minutes
 (1 minute for CSV) up to the refresh interval; after 401 (key refused) or no
@@ -1106,7 +1111,65 @@ with every revision is kept in `data/calendar_cache.json`
 (`TRADEPILOT_CALENDAR_CACHE_PATH`) and loaded at start-up; a snapshot younger
 than the interval means no request until it is due.
 
-Trading Economics (`backend/app/news/tradingeconomics.py`): one request per
+Official (`backend/app/news/official/`, 2026-12-03; free, no key): four public
+sources read by small parsers and combined by `provider.py`. BEA's release
+schedule (ICS: GDP, Personal Income and Outlays), the Federal Reserve Board's
+`calendar.json` (FOMC statement, press conference, minutes; New York times),
+the New York Fed's monthly Economic Indicators Calendar (`i-<mon><yy>.html`, one
+page for the current New York month and the next one when the coverage reaches
+it; a month that has ended is never asked for, since the site keeps only the
+current month) and Forex Factory's weekly export (this week only; its data is
+used only inside TradePilot and is never copied into the repo or passed on, the
+AI digest included). One refresh reads up to five small files from four hosts
+and counts as ONE request against the daily cap; Forex Factory is asked at most
+once an hour and, after a 429, not before its Retry-After (a sooner refresh
+reuses its last good answer, or goes without: `skipped`). Event kinds come from one table (`official/common.py` `KINDS`): high
+(opens a window) NFP, CPI, PPI, FOMC decision, FOMC press conference, GDP, PCE,
+retail sales; medium (shown, no window) jobless claims, ISM manufacturing, ISM
+services, JOLTS, FOMC minutes; everything else is ignored. Events are grouped by
+(kind, New York date): id `<KIND>:<YYYY-MM-DD>`, its time from the first source
+in the kind's order that lists it (GDP / PCE: BEA, NY Fed, Forex Factory;
+FOMC: Fed, Forex Factory; the rest: NY Fed, Forex Factory); every other time
+a source gives for it (60 s or more apart) becomes an extra event
+`<KIND>:<YYYY-MM-DD>:alt:<HHMM UTC>` named «… (өөр эх сурвалжийн цаг)» with the
+same impact, so a window opens at both times. Name: Mongolian; currency USD;
+precision exact; status scheduled; forecast / previous from Forex Factory's
+headline row when it lists the release (null for values with units, e.g. "K");
+`source_url` the agency's page; `provider_revision` names the sources that agree.
+Partial failure never gives a false `removed`: when a source fails, or answers
+with a row it cannot read, every kind it can report is unsure for that refresh
+(no `removed` revision for those ids). A New York Fed month not published yet
+(the next month: its HTTP 200 "Page Not Found" page, or 404) is normal, and the
+NY Fed kinds are unsure on that month's days only, as on the days of a month
+that was not asked for (one that has ended, or past the two pages); BEA and the
+Fed likewise on days of a year their files do not list. The current month not
+published is a failure (`not_published`, or `http_404` for a 404), and so is a
+published month page that lists none of the NY Fed kinds (`bad_payload`: a
+changed layout). A kind a source lists nowhere in a period it covers (a NY Fed
+month page, a BEA or Fed year of the coverage) is unsure in that period: each
+of these releases comes at least once a month or a year, so a renamed title is
+never read as a cancellation. The main time never moves because its source said
+nothing for sure: for BEA, the Fed and each NY Fed month page the provider keeps,
+per kind, the events of the latest answer that was sure about that kind (at most
+3 days); while a later answer is unsure about a kind, those events stand in for
+the days it does not list (their sources read «(earlier answer)», e.g.
+`provider_revision` "NY Fed (earlier answer), Forex Factory"), so another
+source's different time becomes an alt event and both windows stay. The source
+still shows as failed. If every source fails, the refresh fails (most common
+error kind, back-off as usual) and the snapshot is kept.
+`sources` lists each source after the last attempt: `name` (`bea`, `fed`,
+`nyfed`, `ff`), `ok`, `published` (false: a month not published yet), `events`
+(rows it gave inside the coverage), `error_kind` (`network`, `timeout`,
+`throttled`, `blocked`, `http_404`, `http_<code>`, `bad_payload`, `too_large`,
+`redirected`, `not_published`, `skipped`, `internal`) and a short `message`
+written by the server (only the host is named). It is kept in the cache file
+(an older cache without it still loads). Known limit: the kept answers live in
+memory, so in the first refreshes after a restart, while an agency fails, the
+next source gives its main times; where they disagree the main event moves for
+those refreshes (a revision, never a removal) until the agency answers again.
+
+Trading Economics (`backend/app/news/tradingeconomics.py`; its calendar API
+turned out to need the Enterprise plan): one request per
 refresh, `GET https://api.tradingeconomics.com/calendar/country/united%20states/{from}/{to}?c=<key>&importance=3&values=true&f=json`.
 `CalendarId` -> id, `Date` (UTC) -> scheduled_at, `Importance` 3/2/1 -> high /
 medium / low, `DateSpan` "0" -> exact (else estimated), `Country` United States
@@ -1147,8 +1210,13 @@ the server's `last_success_at` / `fetched_at`, never the browser's request time.
   `GET /api/news` has not answered (it failed, or is still on its way) the
   banner follows the snapshot's `news` summary (mode, policy, calendar state,
   `active_window`), without each event's own window; the answer redraws it.
-- «Эдийн засгийн календарь»: the provider («Trading Economics» / «CSV
-  туршилтын өгөгдөл», with the tag «Туршилтын өгөгдөл» for CSV), the mode and
+- «Эдийн засгийн календарь»: the provider («Trading Economics»; «CSV туршилтын
+  өгөгдөл» with the tag «Туршилтын өгөгдөл»; «Албан ёсны хуваарь (BEA, Fed, NY Fed)
+  + Forex Factory» for the official provider), for the official provider one line
+  beside it built from `sources` with textContent only, e.g. «BEA ✓ · Fed ✓ · NY Fed ✓ ·
+  Forex Factory ✗ (холбогдсонгүй)» (a plain phrase per error kind; «(нэг сарын хуваарь
+  хараахан гараагүй)» for `published: false`, i.e. the next month; the rows per source
+  in its tooltip; hidden without a list), the mode and
   policy, the status in words (disabled, loading, ready with the update time and
   age, ready but empty with the coverage, stale with its age, error with a short
   Mongolian reason by `error.kind`; the last failure beside any status; unread
@@ -1229,7 +1297,11 @@ the slot's cutoff (its start): headlines published in the 72 h before it
 calendar list, which starts 24 h back; the calendar keeps events 3 days, and
 its fetch covers from yesterday 00:00 UTC, so the oldest ones are those an
 earlier fetch saw), and the next 24 h of high-impact USD events as risks
-only (no actual value). Nothing but upcoming events: `no_evidence`, no request.
+only (no actual value). From the official calendar the digest takes only main
+events whose time an agency gave (`provider_revision` led by BEA, Fed or NY Fed;
+no alt event, no time only Forex Factory gave), and never their forecast or
+previous (Forex Factory's numbers): Forex Factory's data never leaves
+TradePilot. Nothing but upcoming events: `no_evidence`, no request.
 The request asks for JSON in a schema: `gold_bias` (bullish | bearish |
 neutral), `summary_mn` (Mongolian), `reasons`, `risks` (at most 5 each),
 `source_ids`. The server checks it all again: exactly those keys, types, the

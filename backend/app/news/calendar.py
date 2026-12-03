@@ -2,7 +2,7 @@
 
 - A thread started from the app's lifespan calls ``step`` (never the 2-second
   price loop). A refresh is due every ``refresh_seconds`` (Trading Economics
-  6 h, CSV 1 h by default); a CSV file is also read again as soon as it
+  6 h, official 3 h, CSV 1 h by default); a CSV file is also read again as soon as it
   changes. Coverage: from yesterday 00:00 UTC to 14 days ahead.
 - Frugal with a paid or trial API: at most ``max_requests_per_day`` requests
   per UTC day (counted before each request, kept in the cache file so a
@@ -17,7 +17,11 @@
   currency or time precision changed, stamped ``observed_at`` = when this
   system first saw it. Values (actual, forecast, previous), the name and the
   source link are updated on the newest revision. An event that drops out of
-  the provider's answer for its day gets a ``removed`` revision.
+  the provider's answer for its day gets a ``removed`` revision, unless the
+  answer says its kind (or kind and day) is unsure this time
+  (``FetchResult.unsure_kinds`` / ``unsure_days``: a source that could list it
+  did not answer, or not for sure). A combined provider's per-source state (``sources``) is
+  kept, cached and shown beside the snapshot.
 - Status: ``disabled`` (no provider), ``loading`` (no snapshot yet, nothing
   failed), ``ready`` (a snapshot younger than twice the interval whose
   coverage includes now; ``empty`` says when it has no event), ``stale`` (an
@@ -39,7 +43,7 @@ from typing import Any, Callable
 from pydantic import SecretStr
 
 from backend.app.core import newswindow as nw
-from backend.app.news.base import CalendarError, CalendarEvent, CalendarProvider, FetchResult, redact, short
+from backend.app.news.base import CalendarError, CalendarEvent, CalendarProvider, FetchResult, SourceStatus, redact, short
 
 log = logging.getLogger("tradepilot.calendar")
 
@@ -55,6 +59,7 @@ STALE_SLACK = 300.0
 CACHE_VERSION = 1
 EVENTS_SHOWN = 200
 BAD_ROWS_SHOWN = 20
+SOURCES_SHOWN = 10  # a combined provider's sources listed in block() (the official calendar has four)
 
 DISABLED, LOADING, READY, STALE, ERROR = "disabled", "loading", "ready", "stale", "error"
 WINDOW_FIELDS = ("scheduled_at", "status", "time_precision", "impact", "currency")
@@ -93,10 +98,28 @@ def _revision(event: CalendarEvent, number: int, observed_at: float) -> dict[str
     }
 
 
+def unsure(event_id: str, unsure_kinds: frozenset[str], unsure_days: frozenset[str]) -> bool:
+    """Whether an event's absence proves nothing this time: its kind (id before the first ":"), or kind and day, is unsure."""
+    parts = event_id.split(":", 2)
+    return parts[0] in unsure_kinds or (len(parts) > 1 and f"{parts[0]}:{parts[1]}" in unsure_days)
+
+
 def merge_fetch(
-    events: dict[str, dict[str, Any]], fetched: tuple[CalendarEvent, ...], start: int, end: int, observed_at: float
+    events: dict[str, dict[str, Any]],
+    fetched: tuple[CalendarEvent, ...],
+    start: int,
+    end: int,
+    observed_at: float,
+    *,
+    unsure_kinds: frozenset[str] = frozenset(),
+    unsure_days: frozenset[str] = frozenset(),
 ) -> bool:
-    """Lay a fetch over the kept events (in place). Returns whether a revision was added."""
+    """Lay a fetch over the kept events (in place). Returns whether a revision was added.
+
+    An event of the range missing from ``fetched`` gets a ``removed`` revision, except
+    when ``unsure`` says a source that could have listed it did not answer this time
+    (``FetchResult.unsure_kinds`` / ``unsure_days``): it then stays as it was.
+    """
     changed = False
     seen: set[str] = set()
     for event in fetched:
@@ -118,6 +141,8 @@ def merge_fetch(
         last = entry["revisions"][-1]
         if event_id in seen or last["status"] == nw.REMOVED or not start <= int(last["scheduled_at"]) < end:
             continue
+        if (unsure_kinds or unsure_days) and unsure(event_id, unsure_kinds, unsure_days):
+            continue  # a source that could list it did not answer: its absence proves nothing
         entry["revisions"].append({**last, "revision": int(last["revision"]) + 1, "status": nw.REMOVED, "observed_at": float(observed_at)})
         changed = True
     for event_id in [k for k, v in events.items() if int(v["revisions"][-1]["scheduled_at"]) < observed_at - KEEP_SECONDS]:
@@ -175,6 +200,7 @@ class CalendarService:
         self._next_due = -math.inf
         self._requests = {"day": "", "count": 0}
         self._bad_rows: list[dict[str, Any]] = []
+        self._sources: list[dict[str, Any]] | None = None  # a combined provider's sources at its last answer
         self._stamp_seen: float | None = None
         self._busy = False
         self._windows: tuple[nw.NewsWindow, ...] | None = None
@@ -269,9 +295,15 @@ class CalendarService:
             self._busy = False
             self._fetched_at = observed
             if failure is not None or result is None:
+                if failure is not None and failure.sources:
+                    self._sources = self._source_rows(failure.sources)  # every source failed: say which way
                 self._failed(failure or CalendarError("no answer", kind="internal"), observed)
                 return False
-            merge_fetch(self._events, result.events, start, end, observed)
+            merge_fetch(
+                self._events, result.events, start, end, observed,
+                unsure_kinds=frozenset(result.unsure_kinds), unsure_days=frozenset(result.unsure_days),
+            )  # fmt: skip
+            self._sources = self._source_rows(result.sources) if result.sources else None
             self._windows = None
             self._coverage = (start, end)
             self._last_success_at = observed
@@ -290,6 +322,20 @@ class CalendarService:
     def _clean(self, text: str) -> str:
         secret = self._secret.get_secret_value() if self._secret is not None else ""
         return short(redact(str(text), secret), 160)
+
+    def _source_rows(self, sources: tuple[SourceStatus, ...]) -> list[dict[str, Any]]:
+        """The ``sources`` list of ``block()``: each source's name, whether it answered, its events, its error kind."""
+        return [
+            {
+                "name": short(s.name, 20),
+                "ok": bool(s.ok),
+                "published": bool(s.published),
+                "events": max(int(s.events), 0),
+                "error_kind": None if s.error_kind is None else short(s.error_kind, 40),
+                "message": None if not s.message else self._clean(s.message),
+            }
+            for s in sources[:SOURCES_SHOWN]
+        ]
 
     def _failed(self, error: CalendarError, now: float) -> None:
         self._failures += 1
@@ -370,6 +416,7 @@ class CalendarService:
                 "requests_today": self._requests["count"] if self._requests["day"] == utc_day(now) else 0,
                 "max_requests_per_day": self.max_requests_per_day if self.provider is not None and self.provider.network else None,
                 "bad_rows": list(self._bad_rows),
+                "sources": None if self._sources is None else [dict(row) for row in self._sources],
                 "next_event": self._next_event(now),
                 "active_window": window_dict(nw.active_window(windows, now)),
                 "events": shown,
@@ -417,6 +464,7 @@ class CalendarService:
                     "forecast": last.get("forecast"),
                     "previous": last.get("previous"),
                     "source_url": last.get("source_url"),
+                    "provider_revision": last.get("provider_revision"),
                     "observed_at": float(last["observed_at"]),
                     "revision": int(last["revision"]),
                     "revisions": len(entry["revisions"]),
@@ -471,6 +519,7 @@ class CalendarService:
             "next_due": self._next_due if math.isfinite(self._next_due) else None,
             "requests": dict(self._requests),
             "bad_rows": self._bad_rows,
+            "sources": self._sources,
             "events": self._events,
         }
         try:
@@ -513,9 +562,11 @@ class CalendarService:
             self._failures = int(data.get("failures") or 0)
             self._requests = {"day": str(requests.get("day") or ""), "count": int(requests.get("count") or 0)}
             self._bad_rows = [r for r in (data.get("bad_rows") or []) if isinstance(r, dict)][:BAD_ROWS_SHOWN]
+            self._sources = _cached_sources(data.get("sources"))  # absent in caches written before 2026-12-03
         except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
             log.warning("calendar: the cache file could not be read (%s); starting without it", type(error).__name__)
             self._events, self._coverage, self._last_success_at, self._fetched_at = {}, None, None, None
+            self._sources = None
             return
         # The schedule survives a restart: a fresh snapshot is not asked for again, a back-off is kept.
         stored = _float_or_none(data.get("next_due"))
@@ -529,6 +580,40 @@ class CalendarService:
         if self.provider is not None and not self.provider.network:
             self._next_due = -math.inf  # a local file is read at start-up
         self._windows = None
+
+
+_SOURCE_KEYS = {"name", "ok", "published", "events", "error_kind", "message"}
+
+
+def _cached_sources(value: Any) -> list[dict[str, Any]] | None:
+    """The cache's ``sources`` list when every row has the shape ``_source_rows`` writes; None otherwise.
+
+    A missing or odd list costs only the page's sources line, never the cached snapshot.
+    """
+    if not isinstance(value, list) or not value:
+        return None
+    rows: list[dict[str, Any]] = []
+    for row in value[:SOURCES_SHOWN]:
+        if not isinstance(row, dict) or set(row) != _SOURCE_KEYS:
+            return None
+        events = row["events"]
+        if (
+            not isinstance(row["name"], str) or not isinstance(row["ok"], bool) or not isinstance(row["published"], bool)
+            or isinstance(events, bool) or not isinstance(events, int)
+            or not isinstance(row["error_kind"], (str, type(None))) or not isinstance(row["message"], (str, type(None)))
+        ):  # fmt: skip
+            return None
+        rows.append(
+            {
+                "name": short(row["name"], 20),
+                "ok": row["ok"],
+                "published": row["published"],
+                "events": max(events, 0),
+                "error_kind": None if row["error_kind"] is None else short(row["error_kind"], 40),
+                "message": None if row["message"] is None else short(row["message"], 160),
+            }
+        )
+    return rows
 
 
 def _float_or_none(value: Any) -> float | None:

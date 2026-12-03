@@ -1,0 +1,106 @@
+﻿{
+ "events": [
+  {
+   "title": "Speech - Governor A. Example",
+   "type": "Speeches",
+   "month": "2031-03",
+   "days": "4",
+   "time": "9:15 a.m.",
+   "description": "Example outlook talk",
+   "location": "Example City",
+   "live": "https://www.federalreserve.gov/"
+  },
+  {
+   "title": "FOMC Meeting",
+   "type": "FOMC",
+   "month": "2031-03",
+   "days": "19",
+   "time": "2:00 p.m.",
+   "description": "&lt;p&gt;Two-day meeting, March 18 - 19&lt;/p&gt;&#10;&#10;&lt;p&gt;Press Conference&lt;/p&gt;"
+  },
+  {
+   "title": "FOMC Press Conference",
+   "type": "FOMC",
+   "month": "2031-03",
+   "days": "19",
+   "time": "2:30 p.m."
+  },
+  {
+   "title": "Example weekly statistical release",
+   "type": "Stat",
+   "month": "2031-03",
+   "days": "6, 13, 20, 27",
+   "time": "4:30 p.m."
+  },
+  {
+   "title": " FOMC Minutes",
+   "type": "FOMC",
+   "month": "2031-04",
+   "days": "9",
+   "time": "2:00 p.m.",
+   "description": "&lt;p&gt;Meeting of March 18-19&lt;/p&gt;"
+  },
+  {
+   "title": "FOMC Minutes",
+   "type": "events",
+   "month": "",
+   "days": "3",
+   "time": "2:00 p.m.",
+   "description": "&lt;p&gt;Meeting of Example 1-2&lt;/p&gt;"
+  },
+  {
+   "title": "FOMC Minutes",
+   "type": "Board",
+   "month": "2031-05",
+   "days": "20",
+   "time": "2:00 p.m."
+  },
+  {
+   "title": "FOMC Member Example Speaks",
+   "type": "FOMC",
+   "month": "2031-06",
+   "days": "3",
+   "time": "10:00 a.m."
+  },
+  {
+   "title": "FOMC Minutes",
+   "type": "FOMC",
+   "month": "2031-07",
+   "days": "9",
+   "time": ""
+  },
+  {
+   "title": "FOMC Meeting",
+   "type": "FOMC",
+   "month": "2031-10",
+   "days": "29",
+   "time": "2:00 p.m.",
+   "description": "&lt;p&gt;Two-day meeting, October 28 - 29&lt;/p&gt;&#10;&#10;&lt;p&gt;Monetary Policy Strategy Meeting&lt;/p&gt;"
+  },
+  {
+   "title": "FOMC meeting",
+   "type": "FOMC",
+   "month": "2031-12",
+   "days": "10",
+   "time": "2:00 p.m.",
+   "description": "&lt;p style=&quot;margin-left:24px&quot;&gt;Two-day meeting, December 9 - 10&lt;br /&gt;&#10;Press Conference&lt;/p&gt;"
+  },
+  {
+   "title": "FOMC Press Conference",
+   "type": "FOMC",
+   "month": "2031-12",
+   "days": "10",
+   "time": "2:30 p.m."
+  },
+  {}
+ ],
+ "announcement": [
+  {
+   "title": "&lt;p&gt;&lt;strong&gt;Example offices are closed (made-up notice).&lt;/strong&gt;&lt;/p&gt;",
+   "month": "2031-01",
+   "day": "2",
+   "type": "other"
+  },
+  {}
+ ]
+}

@@ -2166,7 +2166,13 @@ button {
 .news-tags {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+}
+
+.news-sources {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .news-mode {

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<!-- Synthetic test page in the layout of the New York Fed's monthly Economic Indicators Calendar.
+     Written by hand for backend/tests/test_official_nyfed.py; the month (March 2030), the days,
+     the times and the unmatched release names are made up. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Example Economic Indicators Calendar</title>
+<style>td.cell { vertical-align: top; } /* <table><tr><td>Monday</td></tr></table> */</style>
+<script type="text/javascript">
+  var decoy = "<table><tr><td>Monday</td><td>Tuesday</td><td>Wednesday</td><td>Thursday</td><td>Friday</td></tr>"
+            + "<tr><td>01<br/><a href='#'>Employment Situation</a><br/>(09:00)</td></tr></table>";
+</script>
+</head>
+<body>
+<div class="title">Economic Indicators Calendar</div>
+<div class="intro">Release dates and times (Eastern Time). Example text only.</div>
+<!-- An old copy, commented out: <table><tr><td>April 2030</td></tr></table> -->
+<table width="100%" border="0" cellspacing="0" cellpadding="0">
+<tr>
+<td class="nav" width="30%"><div align="center"><a href="/example/i-feb30.html">February 2030</a></div></td>
+<td class="head" width="40%"><div align="center">March 2030</div></td>
+<td class="nav" width="30%"><div align="center"><a href="/example/i-apr30.html">April 2030</a></div></td>
+</tr>
+</table>
+<table class="calendar" width="100%" border="0" cellspacing="0" cellpadding="0">
+<tr class="weekdays">
+<td width="2%">&nbsp;</td>
+<td width="19%">Monday</td>
+<td width="19%">Tuesday</td>
+<td width="19%">Wednesday</td>
+<td width="19%">Thursday</td>
+<td width="19%">Friday</td>
+<td width="2%">&nbsp;</td>
+</tr>
+<tr valign="top">
+<td class="spacer">&nbsp;</td>
+<td class="cell">
+</div>
+</td>
+<td class="cell"></td>
+<td class="cell"></td>
+<td class="cell"></td>
+<td class="cell">
+<div>01
+<br/><br/><span class="entries"><a href="https://www.example.org/ism-m" target="_blank">ISM Manufacturing</a><br/>(10:00)<br/><br/><a href="https://www.example.org/construction.pdf" target="_blank">Construction Spending</a><img src="/example/pdf.gif" alt="PDF" border="0"><br/>(10:00)<br/><br/></span>
+</div>
+</td>
+<td class="spacer">&nbsp;</td>
+</tr><tr valign="top">
+<td class="spacer">&nbsp;</td>
+<td class="cell">
+<div>04
+<br/><br/><span class="entries"><a href="https://www.example.org/texas-retail" target="_blank">Dallas Fed Texas Retail Outlook Survey</a><br/>(10:30)<br/><br/></span>
+</div>
+</td>
+<td class="cell">
+<div>05
+<br/><br/><span class="entries"><a href="https://www.example.org/ism-s" target="_blank">ISM Non-Manufacturing</a><br/>(10:00)<br/><br/><a href="https://www.example.org/jolts" target="_blank">JOLTS</a><br/>(10:00)<br/><br/></span>
+</div>
+</td>
+<td class="cell">
+<div>06
+<br/><br/><span class="entries"><a href="https://www.example.org/adp" target="_blank">ADP National Employment Report</a><br/>(08:15)<br/><br/></span>
+</div>
+</td>
+<td class="cell">
+<div>07
+<br/><br/><span class="entries"><a href="https://www.example.org/claims" target="_blank">Initial Claims</a><br/>(08:30)<br/><br/><a href="https://www.example.org/productivity" target="_blank">Productivity &amp; Costs (Revised)</a><br/>(08:30)<br/><br/></span>
+</div>
+</td>
+<td class="cell">
+<div>08
+<br/><br/><span class="entries"><a href="https://www.example.org/empsit" target="_blank">Employment Situation</a><br/>(08:30)<br/><br/><a href="https://www.example.org/sentiment" target="_blank">Michigan Consumer Survey (Preliminary)</a><br/>(10:00)<br/><br/></span>
+</div>
+</td>
+<td class="spacer">&nbsp;</td>
+</tr><tr valign="top">
+<td class="spacer">&nbsp;</td>
+<td class="cell">
+<div>11
+</div>
+</td>
+<td class="cell">
+<div>12
+<br/><br/><span class="entries"><a href="https://www.example.org/cpi" target="_blank">Consumer Price Index</a><br/>(08:30)<br/><br/></span>
+</div>
+</td>
+<td class="cell">
+<div>13
+<br/><br/><span class="entries"><a href="https://www.example.org/ppi" target="_blank">Producer Price Index (PPI)</a><br/>(08:30)<br/><br/><a href="https://www.example.org/trend" target="_blank">Multivariate Core Trend Inflation </a><br/>(10:00)<br/><br/></span>
+</div>
+</td>
+<td class="cell">
+<div>14
+<br/><br/><span class="entries"><a href="https://www.example.org/claims" target="_blank">Initial Claims</a><br/>(08:30)<br/><br/><a href="https://www.example.org/retail.pdf" target="_blank">Advance Retail Sales</a><img src="/example/pdf.gif" alt="PDF" border="0"><br/>(08:30)<br/><br/></span>
+</div>
+</td>
+<td class="cell">
+<div>15
+<br/><br/><span class="entries"><a href="https://www.example.org/model" target="_blank">Example Model Estimates</a><br/>(02:00)<br/><br/></span>
+</div>
+</td>
+<td class="spacer">&nbsp;</td>
+</tr><tr valign="top">
+<td class="spacer">&nbsp;</td>
+<td class="cell">
+<div>18
+</div>
+</td>
+<td class="cell">
+<div>19
+</div>
+</td>
+<td class="cell">
+<div>20
+</div>
+</td>
+<td class="cell">
+<div>21
+<br/><br/><span class="entries"><a href="https://www.example.org/claims" target="_blank">Initial Claims</a><br/>(08:30)<br/><br/></span>
+</div>
+</td>
+<td class="cell">
+<div>22
+<br/><br/><span class="entries"><a href="https://www.example.org/state-gdp" target="_blank">Gross Domestic Product by State</a><br/>(10:00)<br/><br/></span>
+</div>
+</td>
+<td class="spacer">&nbsp;</td>
+</tr><tr valign="top">
+<td class="spacer">&nbsp;</td>
+<td class="cell">
+<div>25
+</div>
+</td>
+<td class="cell">
+<div>26
+</div>
+</td>
+<td class="cell">
+<div>27
+<br/><br/><span class="entries"><a href="https://www.example.org/durables.pdf" target="_blank">Advance Durable Goods</a><img src="/example/pdf.gif" alt="PDF" border="0"><br/>(08:30)<br/><br/></span>
+</div>
+</td>
+<td class="cell">
+<div>28
+<br/><br/><span class="entries"><a href="https://www.example.org/claims" target="_blank">Initial Claims</a><br/>(08:30)<br/><br/><a href="https://www.example.org/gdp" target="_blank">Gross Domestic Product 3rd Release</a><br/>(08:30)<br/><br/></span>
+</div>
+</td>
+<td class="cell">
+<div>29
+<br/><br/><span class="entries"><a href="https://www.example.org/pce" target="_blank">Personal Income and the PCE Deflator</a><br/>(10:00)<br/><br/></span>
+</div>
+</td>
+</tr></table>
+<br/>
+<span class="caption">Key: (A) Advance, (P) Preliminary. Example text only.</span>
+</body>
+</html>

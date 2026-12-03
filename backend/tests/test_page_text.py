@@ -179,3 +179,54 @@ def test_the_outcomes_panel_explains_its_words_and_shows_the_e1_block():
                  "'Энэ нь баталгаа биш: шинэ өгөгдөл цуглуулж байна. Хангалттай (100-аас дээш хаагдсан) болохоос өмнө дүгнэлт хийхгүй.'",
                  "e1.announced !== false", "'Түүхэн шалгалтаар ашиг нотлогдоогүй (интервал 0-ийг агуулж байна). '"):
         assert word in APP, word
+
+
+def test_the_calendar_card_names_the_official_provider_and_lists_its_sources_as_text():
+    # 2026-12-03: the free official calendar; its four sources on one line beside the provider tag.
+    assert "official: 'Албан ёсны хуваарь (BEA, Fed, NY Fed) + Forex Factory'" in APP
+    assert '<span id="news-provider" class="tag tag-neutral" hidden></span>\n<span id="news-sources" class="news-sources" hidden></span>' in PAGE
+    assert "setText(sourcesNode, sources ? sources.text : '');" in APP and "show(sourcesNode, Boolean(sources));" in APP
+    from backend.app.news.official import provider
+
+    names = APP[APP.index("const NEWS_SOURCE_NAMES = {"):]
+    names = names[:names.index("};")]
+    for name, label in provider.LABELS.items():
+        assert f"{name}: '{label}'" in names, name
+    table = APP[APP.index("const NEWS_SOURCE_ERRORS = {"):]
+    table = table[:table.index("};")]
+    for kind in ("network", "timeout", "throttled", "blocked", "http_404", "bad_payload", "too_large", "redirected",
+                 "not_published", "skipped", "internal"):
+        assert f"  {kind}: '" in table, kind
+    assert "network: 'холбогдсонгүй'" in table  # a plain phrase for a beginner, not the bare noun
+
+
+def test_the_sources_line_reads_as_designed_in_node(tmp_path):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    constants = APP[APP.index("  const NEWS_SOURCE_NAMES = {"):]
+    constants = constants[:constants.index("\n", constants.index("const NEWS_SOURCE_WAITING"))]
+    start = APP.index("  /* One source's error kind in a plain word")
+    end = APP.index("\n  }\n", APP.index("function newsSourcesLine(")) + 4
+    script = (
+        "function pick(table, key) { return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined; }\n"
+        + constants + "\n" + APP[start:end] + "\n"
+        + "const out = [newsSourcesLine({ sources: [\n"
+        "  { name: 'bea', ok: true, published: true, events: 2 },\n"
+        "  { name: 'fed', ok: true, published: true, events: 1 },\n"
+        "  { name: 'nyfed', ok: true, published: false, events: 6 },\n"
+        "  { name: 'ff', ok: false, published: true, events: 0, error_kind: 'network' },\n"
+        "] }), newsSourcesLine({ sources: [{ name: 'ff', ok: false, error_kind: 'http_502' }] }),\n"
+        "  newsSourcesLine({ sources: null }), newsSourcesLine({ provider: 'csv' })];\n"
+        "process.stdout.write(JSON.stringify(out));\n"
+    )
+    path = tmp_path / "sources_line.js"  # a file, not "node -e": a long argument does not reach node intact on Windows
+    path.write_text(script, encoding="utf-8")
+    result = subprocess.run([node, str(path)], capture_output=True, text=True, encoding="utf-8")
+    assert result.returncode == 0, result.stderr
+    import json
+
+    first, second, none, absent = json.loads(result.stdout)
+    assert first["text"] == "BEA ✓ · Fed ✓ · NY Fed ✓ (нэг сарын хуваарь хараахан гараагүй) · Forex Factory ✗ (холбогдсонгүй)"
+    assert first["title"] == "Хамрах хугацаанд эх сурвалж бүрээс уншсан мөр: BEA 2, Fed 1, NY Fed 6, Forex Factory 0"
+    assert second["text"] == "Forex Factory ✗ (HTTP 502)" and none is None and absent is None

@@ -356,7 +356,8 @@ Even without passing the gate, signals may flow from Phase 6 with the status
 "experimental" while the rules are improved.
 
 Phase 5 status (2026-11-24, at the owner's request): built, shadow mode by
-default, the Trading Economics key pending (the owner adds it to `.env`).
+default. (Trading Economics' calendar API turned out to need its Enterprise
+plan; the free `official` provider below replaces it.)
 The calendar sits behind one interface (`backend/app/news/`): a CSV file kept
 by hand or a test fixture, the Trading Economics adapter (one frugal request
 per refresh, a daily cap, back-off, the key only as a SecretStr) and a fake
@@ -381,9 +382,18 @@ sets `TRADEPILOT_CALENDAR_PROVIDER`. A keyless request to Trading Economics
 was refused (401) on 2026-11-24; the adapter is tested against fixtures in
 the documented shape only. The page's news panels were added on 2026-11-25
 (next-event tile, calendar card, window banner, digest status, all from
-`GET /api/news`; docs/WEB.md "News"). Still open for Phase 5's acceptance: a
-real Trading Economics run with the owner's key, and the backtest with and
-without the H1 filter.
+`GET /api/news`; docs/WEB.md "News"). Trading Economics' calendar API turned
+out to need its Enterprise plan, so on 2026-12-03 the owner approved a free,
+keyless provider, `official` (`backend/app/news/official/`): BEA's release
+schedule (GDP, PCE), the Federal Reserve Board's calendar (FOMC), the New York
+Fed's monthly Economic Indicators Calendar (the main US releases) and Forex
+Factory's weekly export (used only inside the filter), combined by kind and New
+York date; where sources disagree a window opens at each time, and a source that
+fails, or answers with a row it cannot read, never marks an event removed nor
+moves the time an agency gave (its last answer stands in, at most 3 days).
+Forex Factory's data never leaves TradePilot (the AI digest gets none of it).
+Refresh 3 h, one counted request per refresh, still shadow mode. Still open for Phase 5's acceptance: a real run of a calendar
+provider on the server, and the backtest with and without the H1 filter.
 
 Phase 8 status (2026-12-03, at the owner's request, step 3 of the outside
 news audit's section 6): built with a fake; the Gemini key is pending (the
@@ -412,7 +422,8 @@ Phase 8's acceptance: a real hourly digest with the owner's key.
 
 Status: Phases 0, 1, 2 and 4 are done (Phase 4 on 2026-11-24, waiting for the
 owner's review of the gate); Phase 5 is built, server and page (above), with a
-real Trading Economics run and the H1 backtest still open; Phase 8 is built
+real run of a calendar provider (official) on the server and the H1 backtest
+still open; Phase 8 is built
 with a fake (above), the Gemini key pending. Phase 3 code is done (2026-11-11); its
 acceptance checks wait on the owner: a 24-hour collection run
 (`collect_candles` then `check_candles`) and 20 MT5 readings

@@ -95,6 +95,26 @@ def test_the_input_holds_what_was_known_before_the_cutoff_and_future_events_only
     assert data.cutoff == SLOT
 
 
+def test_the_official_calendar_passes_on_no_forex_factory_data():
+    def official(ident: str, at: int, revision: str | None) -> dict[str, Any]:
+        return {**event(ident, at), "provider": "official", "provider_revision": revision}
+
+    rows = [
+        official("CPI:2032-03-24", SLOT + 3600, "NY Fed, Forex Factory"),  # an agency's time: kept, without numbers
+        official("CPI:2032-03-24:alt:1400", SLOT + 7200, "Forex Factory"),  # an alt time: left out
+        official("PPI:2032-03-24", SLOT + 3600, "Forex Factory"),  # a time only Forex Factory gave: left out
+        official("GDP:2032-03-25", SLOT + 5400, None),  # no source named: left out
+        {**event("TE-1", SLOT + 3600), "provider": "tradingeconomics", "provider_revision": "2032-03-20T10:00:00"},
+    ]
+    data = dg.build_input(SLOT, [], rows)
+    assert {i.id: i.detail for i in data.items} == {
+        "U:CPI:2032-03-24": {"currency": "USD"},
+        "U:TE-1": {"forecast": 0.3, "previous": 0.2, "currency": "USD"},
+    }
+    released = dg.build_input(SLOT, [], [{**official("CPI:2032-03-24", SLOT - 600, "NY Fed"), "actual": 0.4}])
+    assert [(i.id, i.detail) for i in released.items] == [("E:CPI:2032-03-24", {"actual": 0.4, "currency": "USD"})]
+
+
 def test_upcoming_events_alone_are_no_evidence():
     data = dg.build_input(SLOT, [], [event("later", SLOT + 3600)])
     assert data.items and not data.evidence

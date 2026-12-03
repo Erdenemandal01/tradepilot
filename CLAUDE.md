@@ -44,10 +44,13 @@ Signals only. Full plan: docs/PLAN.md.
   data/backtest_trades.csv and docs/reports/2026-11-24-phase4-backtest.md)
 - Public access (owner's PC): deploy/windows/start_tradepilot.ps1 behind `tailscale funnel --bg 8000`;
   deploy/windows/install_autostart.ps1 registers it at logon. Read docs/DEPLOY.md; do not run them unasked.
-- Calendar (Phase 5): TRADEPILOT_CALENDAR_PROVIDER=off|csv|tradingeconomics; a TEST event N minutes ahead
+- Calendar (Phase 5): TRADEPILOT_CALENDAR_PROVIDER=off|csv|tradingeconomics|official; a TEST event N minutes ahead
   in a CSV: python -m backend.scripts.calendar_test_event --minutes 20 --path data/calendar_fixture.csv
   The Trading Economics key lives only in .env (the owner adds it); never send a request without it,
-  never use another key, keep the daily cap (TRADEPILOT_CALENDAR_MAX_REQUESTS_PER_DAY).
+  never use another key, keep the daily cap (TRADEPILOT_CALENDAR_MAX_REQUESTS_PER_DAY); its calendar API needs
+  the Enterprise plan. official (backend/app/news/official/): free, keyless BEA ICS + Fed calendar.json + NY Fed
+  month page + Forex Factory week, refresh 3 h, one refresh = one counted request; tests use synthetic bodies
+  and a fake getter only; never copy downloaded calendar data (Forex Factory's above all) into the repo.
 - AI digest (Phase 8): TRADEPILOT_DIGEST_ENABLED=false by default. The Gemini key lives only in .env (the owner
   adds it); never send a request without it, never use another key, keep TRADEPILOT_DIGEST_MAX_REQUESTS_PER_DAY.
   Tests use FakeDigestProvider and answers in the documented shape; never call Google from a test.
@@ -92,10 +95,14 @@ Signals only. Full plan: docs/PLAN.md.
 - Phase 5 (calendar and news window): built on the server side 2026-11-24 at the owner's request.
   backend/app/news/ (CSV, Trading Economics, fake; background refresh, cache, revisions with observed_at,
   audit log data/news_decisions.db), core/newswindow.py + core/filters.py (pure, windows as input),
-  GET /api/news. Mode shadow by default; provider off by default; Trading Economics key pending.
+  GET /api/news. Mode shadow by default; provider off by default (Trading Economics' calendar needs its
+  Enterprise plan, so the owner's choice is the free "official" provider below).
   The page's news panels (2026-11-25): next-event tile, calendar card, window banner, digest status,
   all from GET /api/news (docs/WEB.md "News").
-  Not done: a real Trading Economics run, the H1 with/without backtest.
+  Official provider (2026-12-03, owner-approved after Trading Economics' calendar turned out Enterprise-only):
+  TRADEPILOT_CALENDAR_PROVIDER=official, free and keyless (BEA, Fed, NY Fed, Forex Factory combined; a failed
+  source never causes a "removed" revision; alt events where sources disagree); still shadow by default.
+  Not done: a real run on the server, the H1 with/without backtest.
 - Phase 8 (AI digest and grades): built 2026-12-03 at the owner's request (step 3 of the outside news audit),
   tested with a fake; OFF by default (TRADEPILOT_DIGEST_ENABLED=false); the Gemini key is pending (the owner
   adds TRADEPILOT_GEMINI_API_KEY to .env); no request was ever sent to Google. backend/app/news/headlines.py

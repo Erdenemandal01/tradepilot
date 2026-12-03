@@ -31,14 +31,25 @@ class CalendarError(RuntimeError):
     ``timeout``, ``unauthorized``, ``quota``, ``throttled``, ``bad_request``,
     ``bad_payload``, ``no_key``, ``file_missing``, ``bad_file``, ``http_<code>``);
     ``status`` the HTTP status when there was one; ``retry_after`` the wait the
-    service asked for, in seconds.
+    service asked for, in seconds. ``sources``: for a provider that combines
+    several sources and saw every one of them fail, how each one did (shown on
+    the page in place of the previous list); empty otherwise.
     """
 
-    def __init__(self, message: str, *, kind: str, status: int | None = None, retry_after: float | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        kind: str,
+        status: int | None = None,
+        retry_after: float | None = None,
+        sources: tuple[SourceStatus, ...] = (),
+    ) -> None:
         super().__init__(message)
         self.kind = kind
         self.status = status
         self.retry_after = retry_after
+        self.sources = tuple(sources)
 
 
 @dataclass(frozen=True)
@@ -69,9 +80,35 @@ class BadRow:
 
 
 @dataclass(frozen=True)
+class SourceStatus:
+    """How one source of a combined provider did in one refresh (the official calendar's four sources)."""
+
+    name: str  # the source's short name ("bea", "fed", "nyfed", "ff")
+    ok: bool  # read without an error
+    published: bool = True  # False: a month the source has not published yet (normal, not an error)
+    events: int = 0  # events it gave inside the range asked for
+    error_kind: str | None = None  # CalendarError.kind when ok is False
+    message: str | None = None  # short, written by this code: never a server's reply
+
+
+@dataclass(frozen=True)
 class FetchResult:
+    """One answer of a provider.
+
+    The last three fields are for a provider that combines several sources (the
+    official calendar); a one-source provider (Trading Economics, CSV) leaves them
+    empty and the service behaves as before. ``unsure_kinds`` holds kinds whose
+    absence from this answer proves nothing (a source that can report them failed):
+    an event whose id starts with ``"<KIND>:"`` is then never marked removed.
+    ``unsure_days`` does the same for one kind on one New York date, written
+    ``"<KIND>:<YYYY-MM-DD>"`` (a month or a year a source does not cover yet).
+    """
+
     events: tuple[CalendarEvent, ...]
     bad_rows: tuple[BadRow, ...] = field(default_factory=tuple)
+    sources: tuple[SourceStatus, ...] = field(default_factory=tuple)
+    unsure_kinds: frozenset[str] = field(default_factory=frozenset)
+    unsure_days: frozenset[str] = field(default_factory=frozenset)
 
 
 class CalendarProvider(ABC):

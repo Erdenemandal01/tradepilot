@@ -75,6 +75,9 @@ EVENT_LOOKBACK = 72 * 3600
 RISK_AHEAD = 24 * 3600
 MAX_HEADLINES = 30
 MAX_RESPONSE_BYTES = 1_000_000
+# The official calendar's provider name (news.official.provider.NAME). That package is imported only when an
+# official event is seen: it is loaded only when that provider is chosen.
+OFFICIAL_PROVIDER = "official"
 LOOK_BACK_FOR_GRADE = 6 * 3600  # slots this recent are the candidates for a grade, plus the newest one made before it
 
 # What the server accepts from the model.
@@ -170,6 +173,11 @@ def build_input(slot: int, headlines: Iterable[dict[str, Any]], events: Iterable
       (released before the cutoff), high or medium impact;
     - high-impact USD events scheduled in [cutoff, cutoff + 24 h), not cancelled or removed:
       risks only, with forecast and previous, never an actual.
+
+    Forex Factory's data never leaves TradePilot: an event of the official calendar
+    (provider ``official``) comes without forecast and previous (Forex Factory's numbers),
+    and only when an agency gave its time (``news.official.provider.shareable_time``: no alt event, no
+    time that only Forex Factory gave).
     """
     cutoff = int(slot)
     items: list[InputItem] = []
@@ -194,7 +202,14 @@ def build_input(slot: int, headlines: Iterable[dict[str, Any]], events: Iterable
         name = clean(str(event.get("name") or ""), 160)
         if not name:
             continue
-        values = {key: event.get(key) for key in ("forecast", "previous") if _finite(event.get(key)) is not None}
+        from_official = event.get("provider") == OFFICIAL_PROVIDER
+        if from_official and not _shareable(event):
+            continue  # an alt time, or a time only Forex Factory gave: never passed on
+        values = (
+            {}  # the official calendar's forecast / previous are Forex Factory's: never passed on
+            if from_official
+            else {key: event.get(key) for key in ("forecast", "previous") if _finite(event.get(key)) is not None}
+        )
         if cutoff - EVENT_LOOKBACK <= at < cutoff and _finite(event.get("actual")) is not None and event.get("impact") in ("high", "medium"):
             items.append(
                 InputItem(
@@ -215,6 +230,13 @@ def build_input(slot: int, headlines: Iterable[dict[str, Any]], events: Iterable
                 )  # fmt: skip
             )
     return DigestInput(slot=int(slot), cutoff=cutoff, items=tuple(items))
+
+
+def _shareable(event: dict[str, Any]) -> bool:
+    """Whether an official calendar event may be passed on (``news.official.provider.shareable_time``)."""
+    from backend.app.news.official import provider as official  # only when an official event is seen
+
+    return official.shareable_time(str(event.get("id") or ""), event.get("provider_revision"))
 
 
 def _finite(value: Any) -> float | None:

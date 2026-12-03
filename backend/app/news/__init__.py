@@ -2,11 +2,13 @@
 
 Providers behind one interface (``base.CalendarProvider``): a CSV file kept by
 hand or a fixture (``csv_provider``), Trading Economics (``tradingeconomics``),
-and a fake for tests (``fake``). ``calendar.CalendarService`` keeps the
-snapshot, its revisions and its cache, refreshed by a background thread;
-``filter.NewsFilter`` gives the live feed its gate and the API its answer;
-``audit.NewsAudit`` keeps every decision the filter touched. The windows
-themselves are worked out in ``core/newswindow.py`` (pure).
+the free, keyless official calendar (``official``: BEA, the Federal Reserve
+Board, the New York Fed and Forex Factory, combined), and a fake for tests
+(``fake``). ``calendar.CalendarService`` keeps the snapshot, its revisions and
+its cache, refreshed by a background thread; ``filter.NewsFilter`` gives the
+live feed its gate and the API its answer; ``audit.NewsAudit`` keeps every
+decision the filter touched. The windows themselves are worked out in
+``core/newswindow.py`` (pure).
 """
 
 from __future__ import annotations
@@ -14,9 +16,10 @@ from __future__ import annotations
 from backend.app.config import Settings
 from backend.app.news.calendar import CalendarService
 
-PROVIDERS = ("off", "csv", "tradingeconomics")
-DEFAULT_REFRESH_HOURS = {"csv": 1.0, "tradingeconomics": 6.0}
-MIN_REFRESH_HOURS = {"csv": 1.0 / 60.0, "tradingeconomics": 1.0}
+PROVIDERS = ("off", "csv", "tradingeconomics", "official")
+DEFAULT_REFRESH_HOURS = {"csv": 1.0, "tradingeconomics": 6.0, "official": 3.0}
+# official: Forex Factory's export changes hourly and is never asked more often than that.
+MIN_REFRESH_HOURS = {"csv": 1.0 / 60.0, "tradingeconomics": 1.0, "official": 1.0}
 
 __all__ = ["CalendarService", "PROVIDERS", "make_calendar", "refresh_hours"]
 
@@ -43,6 +46,10 @@ def make_calendar(settings: Settings) -> CalendarService:
         from backend.app.news.tradingeconomics import TradingEconomicsCalendar
 
         provider = TradingEconomicsCalendar(settings.calendar_api_key)
+    elif name == "official":
+        from backend.app.news.official.provider import OfficialCalendar
+
+        provider = OfficialCalendar()
     return CalendarService(
         provider,
         cache_path=settings.calendar_cache_path,
