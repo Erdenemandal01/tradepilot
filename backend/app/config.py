@@ -80,6 +80,25 @@ class Settings(BaseSettings):
     # Every live decision the news filter touched (SQLite, its own file).
     news_audit_path: str = "data/news_decisions.db"
 
+    # The hourly AI news digest (Phase 8, backend/app/news/digest.py, docs/WEB.md "News"). It only grades
+    # sent signals (A / B / C); it never creates, flips, blocks or changes one. Off by default: status
+    # "disabled", no request. With it on but no key: still "disabled" (no_key), no request.
+    digest_enabled: bool = False
+    gemini_api_key: SecretStr = SecretStr("")  # only in .env, never shown or logged (Google AI Studio)
+    # Empty: the default model named in backend/app/news/digest.py (DEFAULT_MODEL, chosen from Google's
+    # model list when Phase 8 was built); set it when Google retires that model.
+    gemini_model: str = ""
+    gemini_timeout_seconds: float = 30.0
+    digest_max_requests_per_day: int = 30  # one slot per hour needs 24; a slot is never retried
+    digest_expiry_extra_minutes: int = 60  # a slot's digest counts until its hour's end + this
+    digest_path: str = "data/news_digests.db"
+    # Official RSS / Atom headlines read for the digest (only while it is on and has a key). Names from the
+    # allow-list in backend/app/news/headlines.py (FEEDS): fed, fed_all, bls_empsit, bls_cpi, bls_ppi, bls_jolts.
+    headline_sources: str = "fed,bls_empsit,bls_cpi"
+    headline_refresh_minutes: float = 30.0
+    headline_max_requests_per_day: int = 150  # all feeds together, per UTC day, kept across restarts
+    headlines_path: str = "data/news_headlines.db"
+
     # Login. Both are written by `python -m backend.scripts.set_password`.
     password_hash: SecretStr = SecretStr("")
     session_secret: SecretStr = SecretStr("")
@@ -103,6 +122,12 @@ class Settings(BaseSettings):
     def _empty_is_default(cls, value: object) -> object:
         # TRADEPILOT_CALENDAR_REFRESH_HOURS= (left empty in .env) means "the provider's default".
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("gemini_model", mode="before")
+    @classmethod
+    def _model_text(cls, value: object) -> object:
+        # TRADEPILOT_GEMINI_MODEL= (left empty) means "the default model"; spaces around a name are dropped.
+        return value.strip() if isinstance(value, str) else value
 
 
 @lru_cache

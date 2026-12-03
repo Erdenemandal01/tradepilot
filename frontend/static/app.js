@@ -1399,7 +1399,10 @@
       chip = chipNode('Бүсээс гарсан', 'soft-warn');
       const where = el('div', 'meta-line');
       where.append(priceNode);
+      const chips = el('div', 'chips');
+      chips.appendChild(gradeChip(card)); // the stored grade, outside the zone as well
       nodes.push(
+        chips,
         boxNode([
           el('div', 'box-strong', 'Ханш орох бүсээс гарсан. Хөөж орохгүй.'),
           el('div', 'box-text', 'Ханш бүсэд буцаж орвол ' + until + ' хүртэл хүчинтэй.'),
@@ -1412,8 +1415,7 @@
       chip = chipNode('', 'up', 'clock');
 
       const chips = el('div', 'chips');
-      const grade = String(card.grade === undefined || card.grade === null ? DASH : card.grade);
-      chips.appendChild(chipNode(grade + ' зэрэглэл', '', null, grade === 'B' ? 'AI нэгтгэл байхгүй тул B' : ''));
+      chips.appendChild(gradeChip(card));
       if (experimental()) {
         chips.appendChild(chipNode('Туршилтын сигнал', 'warn'));
       }
@@ -1986,7 +1988,7 @@
         cell('num', fmtPrice(row.entry)),
         cell('num', fmtPrice(row.sl)),
         cell('num', fmtPrice(row.tp)),
-        cell('', String(row.grade === undefined || row.grade === null ? DASH : row.grade))
+        gradeCell(row)
       );
       return tr;
     });
@@ -4209,7 +4211,7 @@
    * journal works on its own thread, so a few seconds later), and otherwise now and then.
    * Nothing is asked for while the page is hidden. Server strings go through textContent only.
    */
-  const PANEL_EVERY_MS = { outcomes: 60000, legs: 120000, swing: 120000, backtest: 1800000 };
+  const PANEL_EVERY_MS = { outcomes: 60000, legs: 120000, swing: 120000, backtest: 1800000, grades: 120000 };
   const PANEL_AFTER_CLOSE_MS = 5000; // after a candle closed: the journal and the swing view have moved on
   const PANEL_FAIL_PAUSE_MS = 30000; // a failed answer is asked again this much later (or the server's Retry-After)
   const PANEL_RETRY_MIN_MS = 5000; // a Retry-After shorter than this is not obeyed more often
@@ -4234,6 +4236,8 @@
     legs: { map: new Map(), at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0 },
     swing: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, signalKey: null, viewKey: '', detailsOpen: false },
     bt: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, viewKey: '', helpOpen: false },
+    // GET /api/stats "by_grade" (Phase 8): the announced signals' outcomes per stored grade, all time.
+    grades: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, viewKey: '' },
     // GET /api/news: one answer for the tile, the calendar card, the banner and the digest card. serverAt:
     // the server's time when it answered (gotWall: Date.now() then); snapKey: the snapshot's news summary.
     news: {
@@ -4522,6 +4526,12 @@
         renderNewsAll(); // the answer, or the error line
       });
     }
+    const grades = panels.grades;
+    if (panels.open && panelDue(grades, PANEL_EVERY_MS.grades)) {
+      runPanelJob(grades, '/api/stats', takeGrades).then(function () {
+        safe(renderGrades); // the answer, or the error line
+      });
+    }
     const bt = panels.bt;
     if (panelDue(bt, PANEL_EVERY_MS.backtest) && (bt.at === 0 || Date.now() - bt.at >= PANEL_EVERY_MS.backtest || bt.data === null || bt.error)) {
       runPanelJob(bt, '/api/backtest', function (body) {
@@ -4725,7 +4735,8 @@
           cell('num', net),
           cell('', referenceNode(row.reference, now)),
           cell('', swingFlagsText(row.swing)),
-          cell('', originNode(row.origin))
+          cell('', originNode(row.origin)),
+          gradeCell(row)
         );
         return tr;
       })
@@ -4807,6 +4818,120 @@
         'Яагаад: урьдчилан бүртгэсэн 2 судалгаанд 33 хувилбараас аль нь ч тэнцээгүй; E1 хамгийн өндөр дундажтай байсан ч мөн тэнцээгүй.'
       )
     );
+    box.replaceChildren.apply(box, nodes);
+    show(box, true);
+  }
+
+  // ----- «Зэрэглэлээр» (GET /api/stats "by_grade"; /api/outcomes has no grade filter, so the split is the server's)
+
+  function takeGrades(body) {
+    const block = body && typeof body === 'object' ? body.by_grade : null;
+    if (!block || typeof block !== 'object' || typeof block.available !== 'boolean') {
+      throw new Error('stats: not the expected answer');
+    }
+    panels.grades.data = block;
+  }
+
+  /* "мэдээ саармаг 2 · AI нэгтгэл байхгүй 1": a grade's stored reasons, counted. */
+  function gradeReasonsText(reasons) {
+    if (!reasons || typeof reasons !== 'object') {
+      return DASH;
+    }
+    const parts = [];
+    for (const code of Object.keys(reasons)) {
+      const count = reasons[code];
+      if (Number.isInteger(count) && count > 0) {
+        parts.push((pick(GRADE_REASONS, code) || 'шалтгаан тодорхойгүй') + ' ' + fmtCount(count));
+      }
+    }
+    return parts.length ? parts.join(' · ') : DASH;
+  }
+
+  function gradeHeadCell(text, title) {
+    const th = el('th', null, text);
+    th.scope = 'col';
+    th.title = title;
+    return th;
+  }
+
+  function renderGrades() {
+    const job = panels.grades;
+    const box = $('out-grades');
+    const data = job.data;
+    const key = JSON.stringify([data, job.error, state.offset]);
+    if (key === job.viewKey) {
+      return;
+    }
+    job.viewKey = key;
+    const nodes = [];
+    const head = el('div', 'shadow-head');
+    head.appendChild(el('span', null, 'Зэрэглэлээр: зарласан дохионы симуляц'));
+    const tag = el('span', 'tag tag-neutral', 'Бүх хугацаа');
+    tag.title = 'Дээрх хугацаа, BUY / SELL, гарлын сонголт энэ хэсэгт хамаарахгүй: зөвхөн танд зарласан дохио, бүх хугацаа.';
+    head.appendChild(tag);
+    nodes.push(head);
+    if (!data) {
+      nodes.push(job.error ? panelErrorNode(job, 'Зэрэглэлийн статистикийг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
+    } else if (data.available !== true) {
+      nodes.push(el('div', 'empty', 'Дохионы журналыг уншиж чадсангүй: зэрэглэлийн статистик одоогоор алга.'));
+    } else {
+      if (job.error) {
+        nodes.push(panelErrorNode(job, 'Сүүлийн шинэчлэл амжилтгүй, доорх нь өмнөх хариу.'));
+      }
+      const started = isNum(data.grades_started_at) ? fmtDateTime(data.grades_started_at) + ' (' + zoneName() + ')' : null;
+      const legacy = Number.isInteger(data.legacy_signals) ? data.legacy_signals : 0;
+      nodes.push(
+        el(
+          'div',
+          'shadow-note',
+          'Зэрэглэлийг зөвхөн одооноос хэмжинэ' + (started ? ': ' + started + '-аас хойш шийдэгдсэн дохио.' : '.') +
+            (legacy > 0 ? ' Түүнээс өмнөх ' + fmtCount(legacy) + ' дохио (Phase 8-аас өмнөх, B) тоологдохгүй.' : '')
+        )
+      );
+      const graded = Number.isInteger(data.graded_signals) ? data.graded_signals : 0;
+      const grades = data.grades && typeof data.grades === 'object' ? data.grades : {};
+      if (graded === 0) {
+        nodes.push(el('div', 'empty', 'Зэрэглэлтэй зарласан дохио хараахан алга.'));
+      } else {
+        const table = el('table', 'table grade-table');
+        const thead = el('thead');
+        const hr = el('tr');
+        hr.append(
+          gradeHeadCell('Зэрэглэл', 'Сигнал шийдэгдэх үед тогтоосон зэрэглэл'),
+          gradeHeadCell('Дохио', 'Энэ зэрэглэлтэй зарласан дохионы тоо'),
+          gradeHeadCell('Хаагдсан', 'Ашигтай + алдагдалтай + тэнцсэн'),
+          gradeHeadCell('Win rate', 'Хаагдсан дохионы ашигтайн хувь'),
+          gradeHeadCell('Дундаж цэвэр R', 'Хаагдсан дохионы зардал хассан дундаж R'),
+          gradeHeadCell('Шалтгаан', 'Зэрэглэлийн хадгалсан шалтгаан, тоогоор')
+        );
+        thead.appendChild(hr);
+        const tbody = el('tbody');
+        for (const letter of GRADE_LETTERS) {
+          const item = pick(grades, letter);
+          const stats = item && item.stats && typeof item.stats === 'object' ? item.stats : {};
+          const tr = el('tr');
+          const mark = el('span', 'grade-mark', letter);
+          mark.setAttribute('data-grade', letter);
+          const r = el('span', 'tone-' + (toneOf(stats.avg_net_r) === 'zero' ? 'muted' : toneOf(stats.avg_net_r)), fmtR(stats.avg_net_r));
+          tr.append(
+            cell('grade-cell', mark),
+            cell('num', countOf(stats.total)),
+            cell('num', countOf(stats.n_closed)),
+            cell('num', fmtPct(stats.win_rate)),
+            cell('num', r),
+            cell('', gradeReasonsText(item && item.reasons))
+          );
+          tbody.appendChild(tr);
+        }
+        table.append(thead, tbody);
+        const wrap = el('div', 'table-wrap');
+        wrap.appendChild(table);
+        nodes.push(wrap);
+      }
+      nodes.push(
+        el('div', 'shadow-note', 'Зэрэглэл нь амжилтын магадлал биш: зэрэглэл үр дүнтэй холбоотой эсэхийг хангалттай хаагдсан дохио цугласны дараа л мэднэ.')
+      );
+    }
     box.replaceChildren.apply(box, nodes);
     show(box, true);
   }
@@ -5834,8 +5959,8 @@
     return isNum(value) ? String(Math.round(value * 1e6) / 1e6) : null;
   }
 
-  /* A source link the page may open: https, no credentials or port, a host on NEWS_LINK_HOSTS. */
-  function newsLink(url) {
+  /* A source link the page may open: https, no credentials or port, a host on NEWS_LINK_HOSTS (or `hosts`). */
+  function newsLink(url, hosts) {
     if (typeof url !== 'string' || url.length > 500) {
       return null;
     }
@@ -5849,7 +5974,7 @@
       return null;
     }
     const host = parsed.hostname.toLowerCase();
-    const allowed = NEWS_LINK_HOSTS.some(function (name) {
+    const allowed = (Array.isArray(hosts) ? hosts : NEWS_LINK_HOSTS).some(function (name) {
       return host === name || host.endsWith('.' + name);
     });
     return allowed ? parsed : null;
@@ -6301,24 +6426,296 @@
     }
   }
 
-  /* The digest card: the server's digest status (Phase 8 makes it), not a promise of the page. */
+  // The AI digest (Phase 8): states, the gold bias and the reasons of a grade, in words.
+  const DIGEST_STATUS_WORDS = {
+    disabled: 'унтраалттай',
+    ready: 'бэлэн',
+    stale: 'энэ цагийнх гараагүй',
+    error: 'алдаатай',
+    no_evidence: 'уншиж дүгнэх мэдээ алга',
+  };
+  // The digest's view of gold: [words, tag class, what it means for a signal's grade].
+  const DIGEST_BIAS = {
+    bullish: ['Алтанд эерэг', 'tag-up', 'Мэдээ алтны үнэ өсөх тал руу: BUY сигнал A, SELL сигнал C зэрэглэл авна.'],
+    bearish: ['Алтанд сөрөг', 'tag-down', 'Мэдээ алтны үнэ буурах тал руу: SELL сигнал A, BUY сигнал C зэрэглэл авна.'],
+    neutral: ['Алтанд саармаг', 'tag-neutral', 'Мэдээ нэг тал руу хазайгаагүй: бүх сигнал B зэрэглэл авна.'],
+  };
+  // The status line of the digest card, in plain words (the reason comes after it where there is one).
+  const DIGEST_HEADLINES = {
+    ready: ['AI нэгтгэл бэлэн', 'tag-info'],
+    stale: ['Өмнөх цагийн AI нэгтгэл', 'tag-warn'],
+    error: ['AI нэгтгэл алдаатай', 'tag-down'],
+    no_evidence: ['Уншиж дүгнэх мэдээ алга', 'tag-neutral'],
+    disabled: ['AI нэгтгэл унтраалттай', 'tag-neutral'],
+  };
+  // Why the digest is off, said after «AI нэгтгэл унтраалттай».
+  const DIGEST_OFF_WHY = { no_key: 'түлхүүр тохируулаагүй', off: 'тохиргоонд асаагаагүй' };
+  const DIGEST_NOTE = 'AI зөвхөн зэрэглэл өгнө: дохионы чиглэл, түвшинг өөрчлөхгүй.';
+  // Links in the digest's sources: https on these hosts only (the agencies the headlines come from and the calendar).
+  const DIGEST_LINK_HOSTS = ['federalreserve.gov', 'bls.gov', 'bea.gov', 'tradingeconomics.com'];
+  const GRADE_LETTERS = ['A', 'B', 'C']; // a grade the server sent; anything else is shown as a dash
+  // A stored grade's reason in plain words (core/grade.py); the tooltip reads «<letter>: <words>».
+  const GRADE_REASONS = {
+    agrees: 'мэдээ дохиотой нэг чиглэлтэй',
+    against: 'мэдээ дохионы эсрэг',
+    neutral: 'мэдээ саармаг',
+    no_digest: 'AI нэгтгэл байхгүй',
+    disabled: 'AI нэгтгэл унтраалттай байсан',
+    expired: 'хугацаа нь дууссан',
+    no_evidence: 'уншиж дүгнэх мэдээ байгаагүй',
+    error: 'AI нэгтгэл алдаатай байсан',
+    bad_sources: 'AI оролтод байгаагүй эх сурвалж нэрлэсэн тул нэгтгэлийг хүлээж аваагүй',
+    before_phase8: 'Phase 8-аас өмнөх',
+  };
+  const GRADE_LEGACY = 'before_phase8';
+  // Why a slot has no digest (digest.error_reason), in words; the server's codes are never shown raw.
+  const DIGEST_ERRORS = {
+    off: 'Сервер дээр AI нэгтгэл унтраалттай (TRADEPILOT_DIGEST_ENABLED=false, анхдагч).',
+    no_key: 'Gemini API түлхүүр тохируулаагүй тул хүсэлт илгээхгүй.',
+    no_store: 'Нэгтгэлийн файл тохируулаагүй.',
+    store_unavailable: 'Нэгтгэлийн файлыг одоо уншиж чадсангүй.',
+    not_generated_yet: 'AI нэгтгэл хараахан гараагүй.',
+    expired: 'Сүүлийн нэгтгэлийн хугацаа дууссан.',
+    no_evidence: 'Сүүлийн 72 цагт албан ёсны шинэ мэдээ, гарсан тоо байгаагүй тул AI-аас асуугаагүй.',
+    http_429: 'Gemini хэт олон хүсэлт гэж татгалзсан (429).',
+    timeout: 'Gemini хугацаандаа хариулаагүй.',
+    network: 'Gemini руу холбогдож чадсангүй.',
+    malformed: 'Gemini-ийн хариу буруу бүтэцтэй байсан.',
+    blocked: 'Gemini хүсэлтийг хаасан.',
+    bad_sources: 'AI оролтод байгаагүй эх сурвалж нэрлэсэн тул хүлээж аваагүй.',
+    bad_language: 'Хураангуй монголоор биш байсан тул хүлээж аваагүй.',
+    bad_enum: 'Чиглэлийн утга буруу байсан тул хүлээж аваагүй.',
+    bad_type: 'Хариуны талбар буруу төрөлтэй байсан тул хүлээж аваагүй.',
+    too_long: 'Хариу хэт урт байсан тул хүлээж аваагүй.',
+    daily_cap: 'Өдрийн хүсэлтийн дээд хязгаарт хүрсэн.',
+    interrupted: 'Сервер нэгтгэл хийж байхдаа зогссон.',
+    input_unavailable: 'Мэдээний оролтыг уншиж чадсангүй.',
+    internal: 'Серверийн дотоод алдаа.',
+    too_large: 'Хариу хэт том байсан.',
+  };
+
+  function digestErrorWords(reason) {
+    if (typeof reason !== 'string' || !reason) {
+      return null;
+    }
+    const known = pick(DIGEST_ERRORS, reason);
+    if (known) {
+      return known;
+    }
+    if (/^http_5[0-9][0-9]$/.test(reason)) {
+      return 'Gemini үйлчилгээний алдаа (' + reason.slice(5) + ').';
+    }
+    if (/^http_[0-9]{3}$/.test(reason)) {
+      return 'Gemini хүсэлтийг хүлээж аваагүй (' + reason.slice(5) + ').';
+    }
+    if (/^finish_[a-z_]{1,30}$/.test(reason)) {
+      return 'Gemini-ийн хариу дутуу тасарсан.';
+    }
+    return 'Тодорхойгүй алдаа.';
+  }
+
+  function gradeLetter(row) {
+    return row && typeof row.grade === 'string' && GRADE_LETTERS.indexOf(row.grade) !== -1 ? row.grade : null;
+  }
+
+  function isLegacyGrade(row) {
+    return Boolean(row) && row.grade_reason === GRADE_LEGACY;
+  }
+
+  /* «B: AI нэгтгэл байхгүй»: the stored letter and its stored reason in words ('' when the server gave neither). */
+  function gradeTitle(row) {
+    const letter = gradeLetter(row);
+    if (!letter) {
+      return '';
+    }
+    const words = pick(GRADE_REASONS, row.grade_reason);
+    return letter + ': ' + (words || 'шалтгаан тодорхойгүй');
+  }
+
+  /* The card's chip: the grade the server fixed when it decided the signal, with its reason. */
+  function gradeChip(card) {
+    const letter = gradeLetter(card);
+    const title = gradeTitle(card);
+    const chip = chipNode((letter || DASH) + ' зэрэглэл', '', null, title ? title + ' (сигнал шийдэгдэх үед тогтоосон, өөрчлөгдөхгүй)' : '');
+    chip.classList.add('grade-chip');
+    if (letter) {
+      chip.setAttribute('data-grade', letter);
+    }
+    return chip;
+  }
+
+  /* A table cell with the stored grade; a row from before Phase 8 says so in words. */
+  function gradeCell(row) {
+    const letter = gradeLetter(row);
+    const node = cell('grade-cell', null);
+    const mark = el('span', 'grade-mark', letter || DASH);
+    if (letter) {
+      mark.setAttribute('data-grade', letter);
+    }
+    node.appendChild(mark);
+    if (isLegacyGrade(row)) {
+      node.appendChild(el('span', 'grade-legacy', 'Phase 8-аас өмнөх'));
+    }
+    const title = gradeTitle(row);
+    if (title) {
+      node.title = title; // read as the cell's description; the letter stays its text
+    }
+    return node;
+  }
+
+  function digestList(title, lines) {
+    const items = Array.isArray(lines) ? lines.filter(function (line) { return typeof line === 'string' && line; }) : [];
+    if (!items.length) {
+      return null;
+    }
+    const box = el('div', 'digest-part');
+    box.appendChild(el('div', 'label', title));
+    const list = el('ul', 'digest-list');
+    for (const line of items) {
+      list.appendChild(el('li', null, line));
+    }
+    box.appendChild(list);
+    return box;
+  }
+
+  function digestSources(sources, now) {
+    const rows = Array.isArray(sources) ? sources.filter(function (s) { return s && typeof s === 'object' && typeof s.title === 'string' && s.title; }) : [];
+    if (!rows.length) {
+      return null;
+    }
+    const box = el('div', 'digest-part');
+    box.appendChild(el('div', 'label', 'Эх сурвалж'));
+    const list = el('ul', 'digest-list');
+    for (const s of rows) {
+      const li = el('li');
+      const link = newsLink(s.link, DIGEST_LINK_HOSTS);
+      const when = isNum(s.published_at) ? ' · ' + fmtStamp(s.published_at, now) : '';
+      if (link) {
+        const a = el('a', 'news-link', s.title);
+        a.href = link.href;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        li.appendChild(a);
+        li.appendChild(el('span', 'tone-muted', when));
+      } else {
+        li.textContent = s.title + when;
+      }
+      list.appendChild(li);
+    }
+    box.appendChild(list);
+    return box;
+  }
+
+  /* The card's status line: [words, tag class], with the reason where the status needs one. */
+  function digestHeadline(d, content) {
+    const base = pick(DIGEST_HEADLINES, d.status);
+    if (d.status === 'disabled') {
+      const why = pick(DIGEST_OFF_WHY, d.error_reason);
+      return [base[0] + (why ? ' (' + why + ')' : ''), base[1]];
+    }
+    if (d.status === 'stale' && !content) {
+      return d.error_reason === 'expired' ? ['AI нэгтгэлийн хугацаа дууссан', 'tag-warn'] : ['AI нэгтгэл хараахан гараагүй', 'tag-neutral'];
+    }
+    return base;
+  }
+
+  function digestNode(d, now) {
+    const box = el('div', 'digest');
+    const bias = pick(DIGEST_BIAS, d.gold_bias);
+    const content = Boolean((d.status === 'ready' || d.status === 'stale') && bias);
+    const line = digestHeadline(d, content);
+    const head = el('div', 'digest-head');
+    head.appendChild(el('span', 'tag ' + line[1], line[0]));
+    if (content) {
+      const chip = el('span', 'tag digest-bias ' + bias[1], bias[0]);
+      chip.title = bias[2];
+      head.appendChild(chip);
+    }
+    box.appendChild(head);
+    if (d.status === 'disabled') {
+      box.appendChild(el('div', 'empty', digestErrorWords(d.error_reason) || 'AI нэгтгэл унтраалттай.'));
+      box.appendChild(el('div', 'small tone-muted', 'Шинэ сигнал бүр B зэрэглэлтэй гарна (B: AI нэгтгэл унтраалттай). Сигнал өөрөө өөрчлөгдөхгүй.'));
+    } else if (content) {
+      if (typeof d.summary_mn === 'string' && d.summary_mn) {
+        box.appendChild(el('p', 'digest-summary', d.summary_mn));
+      }
+      for (const part of [digestList('Шалтгаан', d.reasons), digestList('Эрсдэл', d.risks), digestSources(d.sources, now)]) {
+        if (part) {
+          box.appendChild(part);
+        }
+      }
+      if (d.status === 'stale') {
+        const why = digestErrorWords(d.error_reason);
+        box.appendChild(
+          el('div', 'small tone-warn', 'Энэ цагийн нэгтгэл ' + (why ? 'гараагүй: ' + why : 'хараахан гараагүй.') + ' Өмнөх цагийнх хүчинтэй хэвээр.')
+        );
+      }
+    } else {
+      const why = d.status === 'error' ? 'Шалтгаан: ' + (digestErrorWords(d.error_reason) || 'тодорхойгүй.') : digestErrorWords(d.error_reason) || 'Энэ цагийн AI нэгтгэл алга.';
+      box.appendChild(el('div', 'empty', why));
+      box.appendChild(el('div', 'small tone-muted', 'Одоо гарах сигнал B зэрэглэл авна; сигнал өөрөө өөрчлөгдөхгүй.'));
+    }
+    const meta = [];
+    if (content) {
+      // The digest in force: when it was made, until when it counts, and the news it read.
+      if (isNum(d.generated_at)) {
+        meta.push('Гарсан: ' + fmtStamp(d.generated_at, now));
+      }
+      if (isNum(d.expires_at)) {
+        meta.push('Хүчинтэй: ' + fmtStamp(d.expires_at, now) + ' хүртэл');
+      }
+      if (isNum(d.input_cutoff)) {
+        meta.push('Мэдээ: ' + fmtStamp(d.input_cutoff, now) + '-аас өмнөх');
+      }
+    } else if (d.status === 'stale') {
+      // An old digest that no longer counts.
+      if (isNum(d.generated_at)) {
+        meta.push('Сүүлийн нэгтгэл гарсан: ' + fmtStamp(d.generated_at, now));
+      }
+      if (isNum(d.expires_at)) {
+        meta.push(fmtStamp(d.expires_at, now) + ' хүртэл хүчинтэй байсан');
+      }
+    } else if (isNum(d.generated_at)) {
+      meta.push('Оролдсон: ' + fmtStamp(d.generated_at, now)); // error / no_evidence: when the slot was tried
+    }
+    if (typeof d.model === 'string' && d.model && d.status !== 'disabled') {
+      meta.push('Загвар: ' + d.model);
+    }
+    if (isNum(d.next_slot_at) && !content) {
+      meta.push('Дараагийн оролдлого: ' + fmtStamp(d.next_slot_at, now));
+    }
+    if (meta.length) {
+      box.appendChild(el('div', 'small tone-muted digest-meta', meta.join(' · ') + ' (' + tzText() + ')'));
+    }
+    box.appendChild(el('div', 'digest-note', DIGEST_NOTE));
+    return box;
+  }
+
+  /*
+   * The digest card (Phase 8): the server's digest block of GET /api/news, drawn as it is. The page
+   * never makes a grade: every grade shown on the page is the one the server fixed for the signal.
+   * Server strings go through textContent; a source link opens only https on NEWS_LINK_HOSTS.
+   */
   function renderDigest() {
     const news = panels.news;
     const host = $('digest-body');
-    const digest = news.data && news.data.digest;
+    const digest = news.data && news.data.digest && typeof news.data.digest === 'object' ? news.data.digest : null;
     let node;
     if (!news.data) {
       node = news.error ? panelErrorNode(news, 'AI нэгтгэлийн төлөвийг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна');
-    } else if (digest && digest.status === 'disabled') {
-      const phase = typeof digest.reason === 'string' && /^Phase \d{1,2}$/.test(digest.reason) ? ' (' + digest.reason + ')' : '';
-      node = el('div', 'empty', 'AI нэгтгэл хараахан идэвхгүй' + phase + '.');
-    } else {
+    } else if (!digest || typeof digest.status !== 'string' || !pick(DIGEST_STATUS_WORDS, digest.status)) {
       node = el('div', 'empty', 'AI нэгтгэлийн төлөвийг тодорхойлж чадсангүй.');
+    } else {
+      node = digestNode(digest, newsNow());
     }
-    const key = JSON.stringify([digest || null, Boolean(news.data), news.error]);
+    const nodes = [node];
+    if (news.data && news.error) {
+      nodes.unshift(panelErrorNode(news, 'Сүүлийн шинэчлэл амжилтгүй, доорх нь өмнөх хариу.'));
+    }
+    const key = JSON.stringify([digest || null, Boolean(news.data), news.error, state.offset]);
     if (key !== news.digestKey) {
       news.digestKey = key;
-      host.replaceChildren(node);
+      host.replaceChildren.apply(host, nodes);
     }
   }
 
@@ -7010,6 +7407,7 @@
     renderOutFilters();
     setOutOpen(panels.open);
     safe(renderOutcomes);
+    safe(renderGrades);
     safe(renderSwing);
     safe(renderBacktest);
     safe(syncSwingLines);
@@ -7350,19 +7748,23 @@
     if (rules && rules.news_filter === 'off') {
       parts.push('мэдээний шүүлтүүр унтраалттай');
     }
-    if (rules && rules.digest === 'none') {
-      parts.push('AI нэгтгэлгүй (B)');
+    const digestWords = rules ? pick(DIGEST_STATUS_WORDS, rules.digest) : null;
+    if (digestWords) {
+      parts.push('AI нэгтгэл: ' + digestWords);
     }
     return parts.join(' · ');
   }
 
   function signalNotice(row, now, withPopup) {
     const dir = row.side === 'BUY' ? 1 : -1;
-    const title = state.symbol + ' ' + row.side + ' · ' + String(row.grade === undefined || row.grade === null ? DASH : row.grade) + ' зэрэглэл';
+    // The grade the server stored for this signal; none is made up here.
+    const grade = gradeTitle(row);
+    const title = state.symbol + ' ' + row.side + ' · ' + (gradeLetter(row) || DASH) + ' зэрэглэл';
     const body = [
       'Орох бүс: ' + fmtPrice(row.zone_low) + ' ' + EN_DASH + ' ' + fmtPrice(row.zone_high),
       'SL ' + fmtSigned(-dir * row.sl_distance) + ' · TP ' + fmtSigned(dir * row.tp_distance) + ' (орсон үнээс)',
       fmtClock(row.expires_at) + ' хүртэл хүчинтэй',
+      'Зэрэглэл ' + (grade || DASH),
       statusLine(),
     ].join('\n');
     if (withPopup) {

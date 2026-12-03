@@ -161,11 +161,15 @@ def test_the_signal_email_states_the_real_status(tmp_path, monkeypatch):
     assert "95%-ийн интервал бүр 0-ийг агуулна" in body
     # This feed has no news filter: off, said plainly (Phase 5 is built; the text no longer promises it).
     assert "Мэдээний шүүлтүүр: унтраалттай (off)." in body and "Shadow / enforce" not in body
-    assert "AI нэгтгэл одоогоор байхгүй: B зэрэглэл = нэгтгэлгүй" in body
+    # No digest wired to this feed: the grade fixed for the signal is B "disabled", said in words.
+    assert "AI нэгтгэл: унтраалттай. AI зөвхөн зэрэглэл тогтооно." in body
+    assert "Зэрэглэл B: AI нэгтгэл унтраалттай." in body and " · B зэрэглэл · " in subject
     assert "хийгдээгүй" not in body  # never "the backtest was not done"
     snap = world.feed.snapshot()
     assert snap["rules"]["backtest"] == BACKTEST and snap["rules"]["news_filter"] == "off"
-    assert snap["rules"]["digest"] == "none"
+    assert snap["rules"]["digest"] == "disabled" and snap["digest"]["status"] == "disabled"
+    row = world.feed.snapshot()["log"][0]
+    assert (row["grade"], row["grade_reason"], row["digest_id"]) == ("B", "disabled", None)
     world.feed.close()
 
 

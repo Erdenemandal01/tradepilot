@@ -586,3 +586,20 @@ def test_the_test_event_script_refuses_a_file_that_is_not_a_calendar(tmp_path):
     with pytest.raises(SystemExit):
         script.add(path, script.test_row(DEC, 20))
     assert path.read_text(encoding="utf-8") == "time,open,close\n1,2,3\n"
+
+
+def test_events_between_reaches_back_past_the_pages_24_hours(tmp_path):
+    now = DEC + 12 * 3600
+    hours = (2, 12, 23, 25, 30, 48, 70)
+    fake = FakeCalendar([event(f"ev{h}", now - h * 3600, actual=1.0) for h in hours] + [event("ahead", now + 3600)])
+    clock = Clock(now - 60 * 3600)
+    svc = service(fake, tmp_path, clock)
+    svc.refresh()  # an earlier fetch, when the older events were still inside the coverage
+    clock.now = now
+    svc.refresh()
+    shown = {e["id"] for e in svc.block()["events"]}
+    assert shown == {"ev2", "ev12", "ev23", "ahead"}  # the page: from 24 h back only (unchanged)
+    got = svc.events_between(now - 72 * 3600, now + 24 * 3600)
+    assert [e["id"] for e in got] == ["ev70", "ev48", "ev30", "ev25", "ev23", "ev12", "ev2", "ahead"]
+    assert got[0].keys() == svc.block()["events"][0].keys()  # the same row shape
+    assert [e["id"] for e in svc.events_between(now - 26 * 3600, now)] == ["ev25", "ev23", "ev12", "ev2"]

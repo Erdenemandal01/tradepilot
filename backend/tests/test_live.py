@@ -44,11 +44,11 @@ ALERT_SUBJECT = notify.alert_message("", "", 0, 0)[0]  # how every system alert'
 TICK_KEYS = {"v", "now", "feed", "age", "price", "bid", "ask", "market_closed", "bars", "card", "poll_seconds"}
 SNAPSHOT_KEYS = TICK_KEYS | {
     "symbol", "timeframe", "source", "reasons", "log", "today", "alerts", "email", "utc_offset_hours", "rules",
-    "alert_after_seconds", "news",
+    "alert_after_seconds", "news", "digest",
 }  # fmt: skip
 ROW_KEYS = {
     "time", "side", "entry", "zone_low", "zone_high", "sl", "tp", "sl_distance", "tp_distance",
-    "expires_at", "valid_seconds", "grade", "run", "score", "h1_score", "email", "news",
+    "expires_at", "valid_seconds", "grade", "grade_reason", "digest_id", "run", "score", "h1_score", "email", "news",
 }  # fmt: skip
 
 
@@ -418,7 +418,9 @@ def test_a_newly_closed_candle_with_a_signal_gives_one_alert_and_one_email(make_
     assert row["sl_distance"] == pytest.approx(row["entry"] - row["sl"]) and row["sl_distance"] > 0
     assert row["tp_distance"] == pytest.approx(row["tp"] - row["entry"]) and row["tp_distance"] > 0
     assert row["expires_at"] == row["time"] + 2 * M15 and row["valid_seconds"] == 1800
-    assert row["grade"] == "B" and row["outcome"] == {"kind": "valid"}
+    # This feed has no digest: the grade fixed for the signal is B "disabled" (Phase 8), never a guess.
+    assert (row["grade"], row["grade_reason"], row["digest_id"]) == ("B", "disabled", None)
+    assert row["outcome"] == {"kind": "valid"}
     # Emailed: the fake mail server took it (the send returned), so "sent", stamped by the source's clock.
     assert row["email"] == {"status": "sent", "reason": None, "at": world.clock.now}
 
@@ -1050,7 +1052,7 @@ def test_snapshot_and_tick_have_the_shape_docs_web_md_promises(make_world):
     assert snap["rules"] == {
         "status": "experimental", "filters_off": ["NEWS_WINDOW"], "market_hours": "approximate",
         "news_filter": "off", "news_unavailable_policy": "allow", "calendar": "disabled",  # this feed has no news filter
-        "digest": "none", "grade_without_digest": "B",
+        "digest": "disabled",  # this feed has no AI digest (Phase 8): every grade is B "disabled"
         "backtest": None,  # this feed was given no backtest summary
     }  # fmt: skip
     assert set(snap["card"]) == ROW_KEYS | {"kind", "state"}

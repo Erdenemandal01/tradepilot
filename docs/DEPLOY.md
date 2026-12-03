@@ -151,6 +151,31 @@ then changes the file in one transaction; the log says so (`journal: schema 1 fo
 was written ...`). Later starts change nothing. Keep the copy until the dashboard's outcomes look
 right; the older program cannot read the migrated file.
 
+## Turning the AI digest on (Phase 8)
+
+The digest starts **disabled** (`TRADEPILOT_DIGEST_ENABLED=false`): no headline is read, no request
+goes to Google, and every signal is graded B with the reason `disabled`. To turn it on:
+
+1. Get a Gemini API key in Google AI Studio (https://aistudio.google.com, "Get API key"), signed in
+   with the owner's Google account. Keep it to yourself: never paste it into a chat, an issue or git.
+2. Open `.env` on this PC and add, by hand:
+   `TRADEPILOT_GEMINI_API_KEY=<the key>` and `TRADEPILOT_DIGEST_ENABLED=true`
+   (optional: `TRADEPILOT_GEMINI_MODEL=` when the default model is retired; see `.env.example`).
+3. Restart the app. Two threads start: the headlines (Fed and BLS feeds every 30 minutes) and the
+   digest (one request per UTC hour, about 2 minutes past the hour; at most
+   `TRADEPILOT_DIGEST_MAX_REQUESTS_PER_DAY`, default 30). With the switch on but no key, nothing
+   runs: no headline is read, no file is created, and the digest says `disabled` (`no_key`).
+4. Check: the dashboard's «AI мэдээний нэгтгэл» card, or `/api/news` -> `digest.status`
+   (`ready`, `stale`, `error` with `error_reason`, `no_evidence`).
+
+The first start of this version migrates `data\signals.db` to schema 4 (grade columns), with a copy
+first (`signals.db.v3-backup-<UTC time>`); the rows already there become grade B `before_phase8`.
+New files: `data\news_digests.db` and `data\news_headlines.db` (created only once the digest is on and has a key).
+
+The Gemini adapter was built from Google's documentation and tested against answers in the documented
+shape only; it has never been run against the real service. If the first slots show `error` with
+`http_400`, the request shape may have changed: tell Claude, with the `error_reason` shown.
+
 ## Known limits
 
 - The site is up only while this PC is on, awake, online and logged on (with the task).

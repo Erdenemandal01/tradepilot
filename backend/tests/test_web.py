@@ -137,6 +137,9 @@ def site(tmp_path, monkeypatch):
                 "calendar_cache_path": str(tmp_path / "calendar_cache.json"),
                 "calendar_csv_path": str(tmp_path / "calendar.csv"),
                 "news_audit_path": str(tmp_path / "news_decisions.db"),
+                # Never the digest or headline files in data/ on this PC (Phase 8).
+                "digest_path": str(tmp_path / "news_digests.db"),
+                "headlines_path": str(tmp_path / "news_headlines.db"),
             }
             settings = Settings(_env_file=None, **{**base, **values})
         source = FakeSource(UP, cursor, FakeClock(opens_at(cursor - 1) + 3))
@@ -779,16 +782,17 @@ def test_before_the_first_load_the_api_says_starting_and_shows_no_price(site):
 def test_news_says_plainly_what_is_off_and_stats_have_no_invented_grades(site):
     member = site().member()
     news = member.get("/api/news").json()
-    # Default settings: no calendar provider, the filter in shadow mode, no digest before Phase 8.
+    # Default settings: no calendar provider, the filter in shadow mode, the AI digest off (Phase 8 default).
     assert news["calendar"]["status"] == "disabled" and news["calendar"]["provider"] == "off"
     assert news["calendar"]["filter_mode"] == "shadow" and news["calendar"]["events"] == []
-    assert news["digest"] == {"status": "disabled", "reason": "Phase 8"} and news["decisions"] == []
+    assert news["digest"]["status"] == "disabled" and news["digest"]["error_reason"] == "off" and news["decisions"] == []
+    assert news["digest"]["gold_bias"] is None and news["digest"]["sources"] == []
     stats = member.get("/api/stats").json()
     assert stats["available"] is True
     assert stats["backtest"] == {"available": False}  # this site has no backtest summary file
     assert stats["live"]["available"] is True and stats["live"]["origins"] == ["live"]
     assert stats["live"]["stats"]["total"] == 0
-    assert stats["by_grade"] == {"available": False, "reason": "not_available_until_phase_8", "phase": 8}
+    assert stats["by_grade"]["available"] is True and stats["by_grade"]["graded_signals"] == 0
 
 
 @pytest.mark.parametrize(

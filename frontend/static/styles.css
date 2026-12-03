@@ -3181,3 +3181,87 @@ html.chart-max body {
     animation: none !important;
   }
 }
+
+/* The AI digest card (Phase 8): server strings only, through textContent. */
+.digest-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.digest-summary {
+  margin: 0 0 8px;
+  line-height: 1.5;
+}
+.digest-part {
+  margin-bottom: 8px;
+}
+.digest-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.digest-list li {
+  margin-bottom: 2px;
+  overflow-wrap: anywhere;
+}
+
+.digest-head .tag {
+  white-space: normal;
+}
+.digest-bias {
+  cursor: help;
+}
+.digest-meta {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.digest-note {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--accent-fill);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* The stored grade (Phase 8): A green, C red, B plain; the reason is the element's tooltip. */
+.grade-mark {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--muted);
+  font-weight: 700;
+  text-align: center;
+}
+.grade-mark[data-grade="A"] {
+  background: var(--up-fill);
+  color: var(--up);
+}
+.grade-mark[data-grade="C"] {
+  background: var(--down-fill);
+  color: var(--down);
+}
+.grade-cell[title],
+.grade-chip[title] {
+  cursor: help;
+}
+.grade-legacy {
+  display: block;
+  margin-top: 2px;
+  color: var(--dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.grade-chip[data-grade="A"] {
+  color: var(--up);
+}
+.grade-chip[data-grade="C"] {
+  color: var(--down);
+}
+.grade-table td:last-child {
+  min-width: 12em;
+  white-space: normal;
+}

@@ -202,6 +202,12 @@ reasons, and nearby risks.
 The digest never creates or flips a signal. It only grades. Its weight is
 raised only after the log shows that grades relate to outcomes.
 
+Built in Phase 8 (2026-12-03): B always carries its reason (neutral,
+no_digest, disabled, expired, no_evidence, error, bad_sources); a digest
+counts only while generated_at <= decision < expires_at; the grade is fixed
+when the signal is decided and stored with it (core/grade.py, docs/WEB.md
+"The grade").
+
 Every number above (thresholds, 0.25, 30 and 15 minutes, 2 candles) is a
 proposed starting value, not a validated strategy. Change them only with a
 backtest, and bump `rules_version` each time.
@@ -379,9 +385,35 @@ the documented shape only. The page's news panels were added on 2026-11-25
 real Trading Economics run with the owner's key, and the backtest with and
 without the H1 filter.
 
+Phase 8 status (2026-12-03, at the owner's request, step 3 of the outside
+news audit's section 6): built with a fake; the Gemini key is pending (the
+owner adds it to `.env`), and the digest is OFF by default. Official
+headlines (`backend/app/news/headlines.py`: the Fed's monetary-policy press
+releases, RSS 2.0, and BLS Employment Situation and CPI releases, Atom; an
+allow-list, stdlib parsing with a size cap, DTDs and entities refused,
+de-duplicated in `data/news_headlines.db`, refreshed every 30 minutes by its
+own thread with a daily cap). One digest per UTC hour
+(`backend/app/news/digest.py`): input as of the slot's start (headlines
+published before it, calendar events already released with their actual
+values, the next 24 h of events as risks only), structured JSON checked again
+on the server (enum, types, lengths, Mongolian summary, every source id from
+the input or `bad_sources`), times, model and prompt version set by the
+server, every failure stored with its reason and no digest invented, one slot
+per hour across restarts and runners (the slot is the SQLite primary key).
+Grades (`core/grade.py`, pure): A / B / C with distinct B reasons, fixed when
+the signal is decided and stored in the journal (schema 4, a backup first,
+legacy rows B `before_phase8`); the card, log, API, notification and email
+show the same stored value; `/api/stats` "by_grade" counts announced signals
+graded after grading started. Grades are measured only from now on. The Gemini
+adapter follows Google's documentation (read 2026-12-03: generateContent with
+`generationConfig.responseFormat.text`) and was tested only against answers in
+that documented shape: NO request was ever sent to Google. Still open for
+Phase 8's acceptance: a real hourly digest with the owner's key.
+
 Status: Phases 0, 1, 2 and 4 are done (Phase 4 on 2026-11-24, waiting for the
 owner's review of the gate); Phase 5 is built, server and page (above), with a
-real Trading Economics run and the H1 backtest still open. Phase 3 code is done (2026-11-11); its
+real Trading Economics run and the H1 backtest still open; Phase 8 is built
+with a fake (above), the Gemini key pending. Phase 3 code is done (2026-11-11); its
 acceptance checks wait on the owner: a 24-hour collection run
 (`collect_candles` then `check_candles`) and 20 MT5 readings
 (`compare_prices`, then `--report`). Then a source is chosen.

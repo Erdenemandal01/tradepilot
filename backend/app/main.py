@@ -38,7 +38,9 @@ from backend.app.forecast import Forecaster
 from backend.app.live import HIGHER, LiveFeed
 from backend.app.news import make_calendar
 from backend.app.news.audit import NewsAudit
+from backend.app.news.digest import EVENT_LOOKBACK, RISK_AHEAD, SLOT_SECONDS, make_digest
 from backend.app.news.filter import NewsFilter
+from backend.app.news.headlines import HeadlineService, HeadlineStore, make_sources
 from backend.app.notify import Notifier, make_notifier
 from backend.app.panels import BacktestView, SwingView, backtest_status, stats_backtest
 
@@ -302,6 +304,7 @@ def create_app(
     notifier: Notifier | None = None,
     run_feed: bool | None = None,
     run_calendar: bool | None = None,
+    run_digest: bool | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="email")
@@ -311,11 +314,32 @@ def create_app(
     journal = jr.Journal(
         settings.journal_path, jr.Feed(price_source.name, price_source.symbol, settings.signal_timeframe)
     )
-    tracker = jr.Tracker(journal, price_source, cost_usd=settings.outcome_cost_usd, timeframe=settings.signal_timeframe)
     journal_worker = jr.Worker()
     backtest_view = BacktestView(settings.backtest_summary_path)
     # The economic calendar (refreshed by its own thread, never by the price loop) and the news filter.
     calendar = make_calendar(settings)
+    # The hourly AI digest (Phase 8): official headlines (their own thread) + released calendar numbers.
+    # It only grades sent signals. Off by default, or on without a key: then nothing is opened, read or sent
+    # (no headlines thread, no headlines file; the headlines exist only for the digest).
+    headline_store = HeadlineStore(settings.headlines_path)
+    headlines = HeadlineService(
+        make_sources(settings.headline_sources),
+        headline_store,
+        refresh_seconds=settings.headline_refresh_minutes * 60.0,
+        max_requests_per_day=settings.headline_max_requests_per_day,
+    )
+    digest = make_digest(
+        settings,
+        headline_store,
+        # Events of the digest's whole look-back (72 h back, the next 24 h): calendar.block() shows 24 h back only.
+        lambda: calendar.events_between(
+            time.time() - EVENT_LOOKBACK - 2 * SLOT_SECONDS, time.time() + RISK_AHEAD + 2 * SLOT_SECONDS
+        ),
+        headline_block=headlines.block,  # read only while the digest is active (switched on, with a key)
+    )
+    tracker = jr.Tracker(
+        journal, price_source, cost_usd=settings.outcome_cost_usd, timeframe=settings.signal_timeframe, grader=digest.grade_at
+    )
     news_audit = NewsAudit(
         settings.news_audit_path, (price_source.name, price_source.symbol, settings.signal_timeframe)
     )
@@ -334,6 +358,7 @@ def create_app(
         journal_worker=journal_worker,
         backtest_status=lambda: backtest_status(backtest_view.block()),
         news=news_filter,
+        digest=digest,
     )
     chart = ChartCandles(
         price_source,
@@ -367,6 +392,13 @@ def create_app(
         if calendar.provider is not None and (feed_on if run_calendar is None else run_calendar):
             calendar_thread = threading.Thread(target=calendar.run, args=(stop,), name="calendar", daemon=True)
             calendar_thread.start()
+        digest_threads: list[threading.Thread] = []
+        # Off, or on without a key: no headlines thread and no digest thread, so no request and no file.
+        if digest.active and (feed_on if run_digest is None else run_digest):
+            digest_threads.append(threading.Thread(target=headlines.run, args=(stop,), name="headlines", daemon=True))
+            digest_threads.append(threading.Thread(target=digest.run, args=(stop,), name="digest", daemon=True))
+            for worker in digest_threads:
+                worker.start()
         if feed_on:
             thread = threading.Thread(target=feed.run, args=(stop,), name="live-feed", daemon=True)
             thread.start()
@@ -382,9 +414,14 @@ def create_app(
                 thread.join(timeout=5)
             if calendar_thread is not None:
                 calendar_thread.join(timeout=2)  # a request in flight ends by its own timeout (daemon thread)
+            for worker in digest_threads:
+                worker.join(timeout=2)  # the same: daemon threads, requests with timeouts
             journal_worker.stop(timeout=2.0)
             journal.close()
             news_audit.close()
+            headline_store.close()
+            if digest.store is not None:
+                digest.store.close()
             executor.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(
@@ -402,6 +439,8 @@ def create_app(
     app.state.tracker = tracker
     app.state.calendar = calendar
     app.state.news = news_filter
+    app.state.digest = digest
+    app.state.headlines = headlines
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
@@ -649,8 +688,10 @@ def create_app(
 
     @api.get("/news")
     def news() -> dict[str, Any]:
-        """The economic calendar's snapshot, the news filter's recent decisions, the digest (Phase 8)."""
-        return news_filter.block(feed.now())
+        """The economic calendar's snapshot, the news filter's recent decisions, the AI digest (Phase 8)."""
+        body = news_filter.block(feed.now())
+        body["digest"] = digest.block()
+        return body
 
     def journal_unavailable(error: Exception) -> HTTPException:
         log.warning("the journal could not be read: %s", type(error).__name__)
@@ -662,17 +703,19 @@ def create_app(
 
     @api.get("/stats")
     def stats() -> dict[str, Any]:
-        """Backtest and live metrics (PLAN 7). Grades come with the AI digest (Phase 8): not invented here."""
+        """Backtest and live metrics (PLAN 7), and the announced signals' outcomes by grade (Phase 8)."""
         try:
             live = jr.live_stats(journal, feed.now(), settings.display_utc_offset_hours, settings.outcome_cost_usd)
+            grades = jr.by_grade(journal, feed.now(), settings.display_utc_offset_hours, settings.outcome_cost_usd)
         except sqlite3.Error as error:
             log.warning("stats: the journal could not be read: %s", type(error).__name__)
             live = {"available": False, "reason": "journal_unavailable"}
+            grades = {"available": False, "reason": "journal_unavailable"}
         return {
             "available": True,
             "backtest": stats_backtest(backtest_view.block()),
             "live": live,
-            "by_grade": {"available": False, "reason": "not_available_until_phase_8", "phase": 8},
+            "by_grade": grades,
         }
 
     @api.get("/outcomes")

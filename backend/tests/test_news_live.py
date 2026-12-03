@@ -333,7 +333,7 @@ def test_api_news_shape_with_a_csv_calendar(site, tmp_path):  # noqa: F811
     }  # fmt: skip
     assert (event["id"], event["scheduled_at"], event["revision"]) == ("TEST-1", soon, 1)
     assert block["next_event"]["id"] == "TEST-1" and block["active_window"]["events"][0]["id"] == "TEST-1"
-    assert news["digest"] == {"status": "disabled", "reason": "Phase 8"}
+    assert news["digest"]["status"] == "disabled" and news["digest"]["error_reason"] == "off"  # the default
     state = member.get("/api/state").json()
     assert state["news"]["calendar"] == "ready" and state["rules"]["filters_off"] == ["NEWS_WINDOW"]
 

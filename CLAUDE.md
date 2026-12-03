@@ -48,6 +48,9 @@ Signals only. Full plan: docs/PLAN.md.
   in a CSV: python -m backend.scripts.calendar_test_event --minutes 20 --path data/calendar_fixture.csv
   The Trading Economics key lives only in .env (the owner adds it); never send a request without it,
   never use another key, keep the daily cap (TRADEPILOT_CALENDAR_MAX_REQUESTS_PER_DAY).
+- AI digest (Phase 8): TRADEPILOT_DIGEST_ENABLED=false by default. The Gemini key lives only in .env (the owner
+  adds it); never send a request without it, never use another key, keep TRADEPILOT_DIGEST_MAX_REQUESTS_PER_DAY.
+  Tests use FakeDigestProvider and answers in the documented shape; never call Google from a test.
 - Worker: python -m backend.app.worker (from Phase 6)
 
 ## Conventions
@@ -93,7 +96,13 @@ Signals only. Full plan: docs/PLAN.md.
   The page's news panels (2026-11-25): next-event tile, calendar card, window banner, digest status,
   all from GET /api/news (docs/WEB.md "News").
   Not done: a real Trading Economics run, the H1 with/without backtest.
-  Do not start Phase 6 or 8 unasked.
+- Phase 8 (AI digest and grades): built 2026-12-03 at the owner's request (step 3 of the outside news audit),
+  tested with a fake; OFF by default (TRADEPILOT_DIGEST_ENABLED=false); the Gemini key is pending (the owner
+  adds TRADEPILOT_GEMINI_API_KEY to .env); no request was ever sent to Google. backend/app/news/headlines.py
+  (Fed / BLS RSS, data/news_headlines.db), backend/app/news/digest.py (hourly slot, Gemini adapter from the docs,
+  server-side checks, data/news_digests.db), core/grade.py (pure). Grades are fixed at the decision and stored in
+  the journal (schema 4; older rows B "before_phase8"); grades are measured only from now on (/api/stats by_grade).
+  Not done: a real digest with the owner's key. Do not start Phase 6 unasked.
 - Brought into the web app on 2026-11-24 at the owner's request: the signal journal
   (data/signals.db, backend/app/journal.py) with simulated outcomes («Симуляц», estimated cost
   TRADEPILOT_OUTCOME_COST_USD) and the old reference touch kept apart; /api/outcomes, /api/swing,
@@ -101,4 +110,4 @@ Signals only. Full plan: docs/PLAN.md.
 - Web (Phase 7) was brought forward at the owner's request on 2026-11-22: login, live
   dashboard, in-memory live feed with the H1 / duplicate / market-hours filters, browser
   and email notifications. Still to come in their phases: the separate worker (6),
-  AI digest (8), the rest of deployment (9: backups, 72 h run).
+  the rest of deployment (9: backups, 72 h run).

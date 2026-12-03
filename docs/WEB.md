@@ -1,9 +1,10 @@
 # Web app: how it works and what the API returns
 
 Built ahead of the plan's order at the owner's request (2026-11-22). The web
-process runs its own live loop for now; the separate worker (Phase 6) and the
-AI digest (Phase 8) still come in their phases. The economic calendar and the
-news window (Phase 5) are built: see "News".
+process runs its own live loop for now; the separate worker (Phase 6) still
+comes in its phase. The economic calendar and the news window (Phase 5) are
+built, and the hourly AI digest with the A / B / C grade (Phase 8, off by
+default, tested with a fake only: no Gemini key yet): see "News".
 
 ## Flow
 
@@ -110,7 +111,8 @@ Filters applied now: stale feed, market hours (a rule of thumb, see
 `core/pricecheck.probably_closed`, until the broker's hours are known), H1
 trend, duplicate, and the news window in the mode set by
 `TRADEPILOT_NEWS_FILTER_MODE` (default `shadow`: recorded, not blocked; see
-"News"). Every signal carries the status "experimental" and grade B (no digest).
+"News"). Every signal carries the status "experimental" and the grade fixed when it was decided
+(Phase 8, see "The grade" under "News"; B with the reason `disabled` while the digest is off).
 
 After a restart the last 192 closed candles are judged again for the log and
 the chart markers; nothing from that replay is announced or emailed. The
@@ -206,8 +208,8 @@ Known limits, accepted for a one-owner site:
 | `GET /api/candles?timeframe=<chart timeframe>&limit=1..1500` | the candles answer below; 422 for a timeframe the source cannot show, 503 with `Retry-After` when the source gives nothing right now (an empty answer included, and the signal timeframe before the feed's first answer) |
 | `GET /api/candles/stream?timeframe=<chart timeframe>` | server-sent events, event name `candles`, see "The chart's live stream"; 422 as above, 503 with `Retry-After: 10` beyond 8 open chart streams |
 | `GET /api/quote`, `/api/signal/latest`, `/api/signals?limit=` | parts of the snapshot |
-| `GET /api/news` | the economic calendar's snapshot, the news filter's recent decisions and the digest's state (Phase 8), see "News" |
-| `GET /api/stats` | the live rule's backtest rows and the live simulated outcomes of the announced signals, see "Statistics"; grades not before Phase 8 |
+| `GET /api/news` | the economic calendar's snapshot, the news filter's recent decisions and the AI digest (Phase 8), see "News" |
+| `GET /api/stats` | the live rule's backtest rows and the live simulated outcomes of the announced signals and the same by grade (Phase 8), see "Statistics" |
 | `POST /api/notify/test` | sends a test email; 409 when SMTP is not configured |
 | `GET /api/outcomes?period=today\|7d\|30d\|all&side=BUY\|SELL\|all&origin=announced\|all` | the signal journal's simulated outcomes, see "Signal outcomes"; 422 for another period, side or origin (`origin` defaults to `all`) |
 | `GET /api/swing` | the next-swing view, see "Next swing" |
@@ -251,8 +253,9 @@ card           the signal card, one of:
 
 Signal row: `time` (the candle's close), `side` (BUY / SELL), `entry`,
 `zone_low`, `zone_high`, `sl`, `tp`, `sl_distance`, `tp_distance` (positive
-amounts), `expires_at`, `valid_seconds`, `grade` ("B"), `run` (1 = first of a
-run of back-to-back signals of one side), `score`, `h1_score`, `email`, `news`.
+amounts), `expires_at`, `valid_seconds`, `grade` ("A" | "B" | "C"), `grade_reason`,
+`digest_id` (the grade fixed when the signal was decided; see "The grade" under "News"),
+`run` (1 = first of a run of back-to-back signals of one side), `score`, `h1_score`, `email`, `news`.
 
 `news` is null unless the news filter touched the signal: `{mode, action, code,
 checked, event_id, event_name, revision, event_ids, window_start, window_end,
@@ -300,13 +303,16 @@ news      {mode: "off" | "shadow" | "enforce", unavailable_policy: "allow" | "ho
            next_event: null | {id, name, currency, impact, scheduled_at, revision, in_seconds, window}}
           the same snapshot as GET /api/news, small; `v` grows when a window opens or closes,
           the next event changes or the calendar changes state
+digest    {status: "disabled" | "ready" | "stale" | "error" | "no_evidence", slot, gold_bias,
+           generated_at, expires_at, error_reason, id}   the AI digest now (Phase 8), small; the
+          same state as GET /api/news "digest", judged by the server's wall clock
 rules     {status: "experimental",
            filters_off: ["NEWS_WINDOW"],  # filters that block nothing now: the news window except in enforce mode ([] then)
            market_hours: "approximate",
            news_filter: "shadow",         # TRADEPILOT_NEWS_FILTER_MODE: off | shadow | enforce
            news_unavailable_policy: "allow",
            calendar: "disabled",          # the calendar's status, as in `news`
-           digest: "none", grade_without_digest: "B",   # no AI digest yet (Phase 8)
+           digest: "disabled",            # the AI digest's status, as in `digest` (it only grades)
            backtest: null | {state: "done" | "missing", variant: "current", rule_status,
                              costs: [0.13, 0.3, 0.6], gate_met: "all" | "some" | "none",
                              intervals_include_zero: "all" | "some" | "none", generated_at}}
@@ -811,7 +817,11 @@ and timeframe they already named and get the current feed where they had
 none; a kept M1 candle of another source keeps that source with an unknown
 symbol, so it is never used for this feed; M1 windows get the current feed.
 A failure rolls everything back. Opening the file again changes nothing (no
-second backup); a file of a newer schema is refused.
+second backup); a file of a newer schema is refused. Schema 4 (Phase 8,
+2026-12-03) adds `grade`, `grade_reason`, `digest_id`, `graded_at` the same
+way: a backup first (`signals.db.v3-backup-<UTC time>`), one transaction
+(columns added, the rows already there set to grade B `before_phase8`,
+`grades.started_at` written once into `meta`), idempotent.
 
 Every SENT signal (past the H1, duplicate, stale-feed and market-hours
 filters) gets one row in the signal journal, `data/signals.db`
@@ -907,6 +917,8 @@ as «Жишиг түвшний хүрэлт»; it is never counted in the statis
                  "costs", "resolved_by": "M15" | "M1" | null, "uncertain_reason", "uncertain_time",
                  "updated_at"},
      "email": {"status": "sent" | "failed" | "pending" | "not_configured" | null, "reason", "at"},
+     "grade": "A" | "B" | "C", "grade_reason": str, "digest_id": str | null,
+     "graded_at": float | null,                # the grade fixed at the decision (Phase 8); never changed
      "reference": {"label": "reference", "kind": "tp" | "sl" | null, "time": int | null,
                    "counted_in_pnl": false}}
   ],
@@ -958,7 +970,7 @@ transaction, idempotent).
 
 ## Statistics (`GET /api/stats`)
 
-PLAN 7 lists it as backtest and live metrics by grade. What exists now:
+PLAN 7 lists it as backtest and live metrics by grade.
 
 ```
 {
@@ -973,15 +985,25 @@ PLAN 7 lists it as backtest and live metrics by grade. What exists now:
            "feed": {...}, "stats": {...as in /api/outcomes...},
            "by_side": {"BUY": {...}, "SELL": {...}}}                         # all time, announced only
         | {"available": false, "reason": "journal_unavailable"},
-  "by_grade": {"available": false, "reason": "not_available_until_phase_8", "phase": 8}
+  "by_grade": {"available": true, "label": "simulation", "cost": {...}, "origins": ["live"],
+               "grades_started_at": float | null,   # when this journal file started keeping grades
+               "note": str,                         # grades are measured only on signals after Phase 8 started
+               "graded_signals": int,               # announced rows with a Phase 8 grade
+               "legacy_signals": int,               # announced rows before it (B "before_phase8"): not counted
+               "grades": {"A" | "B" | "C": {"stats": {...as in /api/outcomes...},
+                                            "reasons": {"<grade_reason>": count}}}}
+            | {"available": false, "reason": "journal_unavailable"}
 }
 ```
 
 The backtest part is the dashboard block of `GET /api/backtest` cut to the
 live rule (F1 / F2 stay on `/api/backtest`). The live part is the simulated
-outcomes of the announced signals (`origin=announced`, all time). Grades are
-not reported: every signal is B until the AI digest exists (Phase 8), so a
-"by grade" split would be invented.
+outcomes of the announced signals (`origin=announced`, all time). `by_grade`
+splits the same announced signals by the grade fixed at their decision
+(Phase 8). Grades are only measured on signals decided after grading started:
+rows journaled before are legacy B `before_phase8` and left out (counted in
+`legacy_signals`). A grade is a label, not a probability: whether grades
+relate to outcomes is only known once enough graded signals have closed.
 
 ## News (`GET /api/news`)
 
@@ -1046,7 +1068,7 @@ history before the calendar was first observed has no windows.
                 opens_window, window: null | {start, end}}]   # newest revision of each event, from yesterday on
   },
   "decisions": [ ...audit rows, newest first, up to 30... ] | null (the audit file cannot be read now),
-  "digest": {"status": "disabled", "reason": "Phase 8"}
+  "digest": { ...the AI digest, see "The AI digest" below... }
 }
 ```
 
@@ -1139,8 +1161,155 @@ the server's `last_success_at` / `fetched_at`, never the browser's request time.
   census.gov, dol.gov, federalreserve.gov, newyorkfed.org, treasury.gov, eia.gov,
   ismworld.org, conference-board.org, umich.edu, ecb.europa.eu; `rel="noopener
   noreferrer"`). Below it the last 10 audit rows («Мэдээний шүүлтүүрийн бүртгэл»).
-- «AI мэдээний нэгтгэл»: the server's `digest` («AI нэгтгэл хараахан идэвхгүй
-  (Phase 8)» for `disabled`).
+- «AI мэдээний нэгтгэл»: the server's `digest` (below): its state in words
+  («AI нэгтгэл бэлэн», «Өмнөх цагийн AI нэгтгэл», «AI нэгтгэлийн хугацаа дууссан»,
+  «AI нэгтгэл алдаатай» with the reason, «Уншиж дүгнэх мэдээ алга», «AI нэгтгэл
+  унтраалттай (түлхүүр тохируулаагүй)» / «(тохиргоонд асаагаагүй)»); for `ready` /
+  `stale` with a digest the gold bias as a coloured tag («Алтанд эерэг / сөрөг /
+  саармаг», its tooltip says which side gets A or C), the Mongolian summary,
+  reasons, risks and the cited sources (links only for https on federalreserve.gov,
+  bls.gov, bea.gov, tradingeconomics.com, `rel="noopener noreferrer"`; any other
+  link is plain text), the times in the display zone (generated, valid until, input
+  cutoff) and the model; without a digest the reason in Mongolian (`error_reason`
+  codes are never shown raw), when the slot was tried and that new signals get B.
+  Always the note «AI зөвхөн зэрэглэл өгнө: дохионы чиглэл, түвшинг өөрчлөхгүй.»
+  A failed refresh keeps the last answer under the usual error line.
+- Grades on the page: the signal card's chip (also when the price left the zone),
+  the signal log and the outcomes table show the stored letter (A green, C red, B
+  plain) with the stored reason as the tooltip, «<letter>: <reason in words>»
+  (e.g. «B: AI нэгтгэл байхгүй», «B: хугацаа нь дууссан», «A: мэдээ дохиотой нэг
+  чиглэлтэй», «C: мэдээ дохионы эсрэг»); a legacy row adds «Phase 8-аас өмнөх».
+  The browser notification's title carries the letter and its body the line
+  «Зэрэглэл <letter>: <reason>». The page never makes a grade.
+- «Зэрэглэлээр» under the outcomes table: `/api/outcomes` has no grade filter, so
+  the panel shows `/api/stats` `by_grade` (announced signals, all time, the period /
+  side / origin buttons do not apply): per grade the count, closed, win rate, mean
+  net R and the reasons counted, the note that grades are measured only from
+  `grades_started_at` on and how many legacy rows are left out, and that a grade is
+  not a probability. Asked every 2 minutes while the panel is open, with the
+  panels' error line and «Дахин оролдох».
+
+### The AI digest (Phase 8, `digest` in `GET /api/news`)
+
+Built 2026-12-03 with a fake provider; the owner's Gemini key is pending, and
+**no request has ever been sent to Google** by this project: the Gemini adapter
+follows the documentation (read 2026-12-03) and is tested against answers
+written in that documented shape only. Off by default.
+
+Code: `backend/app/news/headlines.py` (RSS / Atom headlines),
+`backend/app/news/digest.py` (input, providers, checks, store, schedule, grade
+lookup), `core/grade.py` (the grade, pure).
+
+Headlines: an allow-list of official feeds (`TRADEPILOT_HEADLINE_SOURCES`,
+default `fed,bls_empsit,bls_cpi`): the Fed's monetary-policy press releases
+(`https://www.federalreserve.gov/feeds/press_monetary.xml`, RSS 2.0; `fed_all`
+= all press releases) and BLS news releases (`https://www.bls.gov/feed/empsit.rss`,
+`cpi.rss`, `ppi.rss`, `jolts.rss`: Atom; BLS has no "all releases" feed).
+Parsed with the standard library: the answer capped at 1 MB, a 15 s timeout,
+any DTD or entity declaration refused before the tree is built (a byte search,
+then a first expat pass that stops at the `<!DOCTYPE` in any encoding expat
+reads, UTF-16 included, so no entity is declared or expanded), an item kept only with
+an id (guid / Atom id / link), a title and a time with a zone; a link kept
+only when https on the feed's own domain. Kept in `data/news_headlines.db`
+(`TRADEPILOT_HEADLINES_PATH`), de-duplicated by (source, item id), refreshed
+by its own thread every `TRADEPILOT_HEADLINE_REFRESH_MINUTES` (30) per feed,
+at most `TRADEPILOT_HEADLINE_MAX_REQUESTS_PER_DAY` (150) per UTC day across
+restarts, 15 minutes doubling after a failure, an hour after 403 / 429. Only
+while the digest is active (switched on and a key set): off or without a key,
+no headline thread runs and the file is never opened.
+
+The slot: one per UTC hour. About 2 minutes after the hour, the digest thread
+(never the price loop) claims the slot in `data/news_digests.db`
+(`TRADEPILOT_DIGEST_PATH`; the slot is the primary key, so a second runner or a
+restart finds it taken and sends nothing; a claim left by a crash is closed as
+`error` / `interrupted` after 10 minutes; a slot is never retried). Input as of
+the slot's cutoff (its start): headlines published in the 72 h before it
+(newest 30), calendar events released in those 72 h with their actual value
+(high / medium impact; from `CalendarService.events_between`, not the page's
+calendar list, which starts 24 h back; the calendar keeps events 3 days, and
+its fetch covers from yesterday 00:00 UTC, so the oldest ones are those an
+earlier fetch saw), and the next 24 h of high-impact USD events as risks
+only (no actual value). Nothing but upcoming events: `no_evidence`, no request.
+The request asks for JSON in a schema: `gold_bias` (bullish | bearish |
+neutral), `summary_mn` (Mongolian), `reasons`, `risks` (at most 5 each),
+`source_ids`. The server checks it all again: exactly those keys, types, the
+enum, lengths (summary 500, lines 240), a Cyrillic summary, every source id
+from the input (else `bad_sources`), a bias other than neutral citing at least
+one headline or released number. The server sets `generated_at`,
+`input_cutoff`, `expires_at` (the hour's end + `TRADEPILOT_DIGEST_EXPIRY_EXTRA_MINUTES`,
+60), `model` and `prompt_version`. Any failure is stored with its reason and no
+digest: `malformed`, `bad_enum`, `bad_type`, `too_long`, `bad_language`,
+`bad_sources`, `http_<code>` (429, 5xx, 400, 403 ...), `timeout`, `network`,
+`blocked`, `finish_<reason>`, `daily_cap` (`TRADEPILOT_DIGEST_MAX_REQUESTS_PER_DAY`,
+30), `interrupted`, `input_unavailable`.
+
+Gemini (`GeminiDigestProvider`): `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`,
+the key in the `x-goog-api-key` header (never in the URL), body
+`{"contents": [{"role": "user", "parts": [{"text": ...}]}], "generationConfig":
+{"responseFormat": {"text": {"mimeType": "APPLICATION_JSON", "schema": {...}}},
+"temperature": 0.2}}` as in the generateContent API reference
+(`GenerationConfig.responseFormat`: a `TextResponseFormat` with `mimeType`
+`APPLICATION_JSON` / `TEXT_PLAIN` and `schema`; read 2026-12-03 at
+https://ai.google.dev/api/generate-content, now served from
+aistudio.google.com/api-reference/generate-content). The structured-output guide
+(https://ai.google.dev/gemini-api/docs/structured-output, now
+aistudio.google.com/docs/structured-output) shows only the newer Interactions
+API (`POST /v1beta/interactions`, a top-level `response_format`), not this
+body. The answer's JSON from
+`candidates[0].content.parts[].text`, `finishReason` other than `STOP` and
+`promptFeedback.blockReason` refused, `modelVersion` kept. Model:
+`TRADEPILOT_GEMINI_MODEL`, empty = `gemini-3.5-flash-lite` (a stable Flash-Lite
+model on Google's model list on 2026-12-03). The key: `TRADEPILOT_GEMINI_API_KEY`,
+a SecretStr from `.env` only; no page, answer, log line, exception or stored row
+carries it (tested with a sentinel key). Disabled or without a key: status
+`disabled`, no request, no file opened.
+
+```
+"digest": {
+  "status": "disabled" | "ready" | "stale" | "error" | "no_evidence",
+  "id": "dg-20261203T09Z" | null, "slot": int | null,     # the slot's start (UTC seconds)
+  "generated_at", "input_cutoff", "expires_at",            # set by the server; null when there is none
+  "model": "gemini-3.5-flash-lite" | null, "model_version": str | null, "prompt_version": "p8-1",
+  "gold_bias": "bullish" | "bearish" | "neutral" | null,   # only for ready / stale
+  "summary_mn": str | null, "reasons": [str], "risks": [str],
+  "sources": [{"id": "H12" | "E:<event id>" | "U:<event id>", "source": "fed" | "bls_cpi" | "calendar" | ...,
+               "title", "link": https | null, "published_at": int}],
+  "error_reason": str | null,       # disabled: off | no_key; stale: the current slot's failure, expired,
+                                    # not_generated_yet; error / no_evidence: the slot's reason
+  "enabled": bool, "requests_today": int | null, "max_requests_per_day": 30,
+  "next_slot_at": float | null,
+  "headlines": {"sources": [{"name", "label", "last_success_at", "error": {"kind", "message"} | null,
+                             "bad_items": [str]}],
+                "items_kept", "refresh_seconds", "requests_today", "max_requests_per_day"}   # only when active (on, with a key)
+}
+```
+
+Status: `ready` the current slot's digest is valid now; `stale` an earlier
+slot's digest is still valid (the current one failed or is not made yet), or
+none is valid and nothing failed (`not_generated_yet`, `expired`); `error` /
+`no_evidence` the newest slot failed / had nothing to read and no digest is
+valid.
+
+### The grade
+
+`core/grade.py`, pure: A = BUY + bullish or SELL + bearish; C = BUY + bearish
+or SELL + bullish; B otherwise with the reason `neutral`, `no_digest`,
+`disabled`, `expired`, `no_evidence`, `error` or `bad_sources` (A: `agrees`, C:
+`against`). The digest used is the newest `ready` one valid at the decision
+(`generated_at <= decision < expires_at`); without one, the newest slot made
+before the decision, however old, says why the grade is B (so a digest that
+ran out hours ago gives `expired`, never `no_digest`; `no_digest` only when no
+slot at all was made before the decision). The page's `stale` /
+`expired` reads the same way. The live feed grades a sent
+signal when it decides it (announced and late signals at that moment; a
+replayed one from the journal when it is there, else at its candle's close),
+keeps the grade by signal id and hands it to the journal with the row
+(`grade`, `grade_reason`, `digest_id`, `graded_at`; written once, never
+updated). The card, the signal log, `/api/state`, `/api/outcomes`, the
+browser notification, the alert text and the email all show that one value; a
+later digest never changes it, and a restart shows the stored one. The grade
+never changes a side, a level, the validity, a filter or the news window
+(tested: decisions with and without a digest are identical).
 
 A failed request shows the panels' usual error line with «Дахин оролдох» and the
 previous answer under it; it is asked again after the server's Retry-After or 30 s.

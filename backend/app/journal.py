@@ -49,6 +49,17 @@ never back-filled; replayed and late rows never count. A shadow outcome is
 never announced: no card, no notification, no email, no chart marker; it is
 only read by GET /api/outcomes ("shadow").
 
+Grades (schema 4, Phase 8): every row carries the A / B / C grade of its signal, the reason and
+the digest it was graded with (``grade``, ``grade_reason``, ``digest_id``, ``graded_at`` = the decision
+time used), written with the row and NEVER changed afterwards (the insert leaves an existing row
+alone, and nothing updates these columns): a later digest never regrades an earlier signal. The
+live feed works the grade out (``core/grade.py`` via ``news/digest.py``) when it decides the signal
+and passes it here; the page, the API, the notification and the email show that same value. A
+file of schema 3 is migrated the same way as before (a backup ``<name>.v3-backup-<time>`` first,
+one transaction, idempotent): the existing rows become grade B with the reason ``before_phase8``
+(legacy, never counted "by grade"), and the moment grades start is written once into ``meta``
+(``grades.started_at``).
+
 Email: a live row keeps whether its signal email went out (``email_status``:
 ``sent`` only after the SMTP server accepted it, ``failed`` with a short
 reason that names no address or password, ``pending`` while on its way,
@@ -87,7 +98,7 @@ from backend.app.datasource.base import DataSource, DataSourceError
 
 log = logging.getLogger("tradepilot.journal")
 
-SCHEMA_VERSION = 3  # 2: every key carries the feed (source, symbol, signal timeframe); email status. 3: shadow outcomes
+SCHEMA_VERSION = 4  # 2: every key carries the feed (source, symbol, signal timeframe); email status. 3: shadow outcomes. 4: grades
 FINE_TIMEFRAME = "M1"
 FINE_PER_UPDATE = 3  # M1 requests at most per closed M15 candle
 FINE_SPACING = 1.0  # seconds between two M1 requests
@@ -130,6 +141,9 @@ OUTCOME_COLUMNS = (
 )  # fmt: skip
 EXTRA_COLUMNS = ("cost_usd", "outcome_at", "ref_kind", "ref_time")
 EMAIL_COLUMNS = ("email_status", "email_reason", "email_at")
+GRADE_COLUMNS = ("grade", "grade_reason", "digest_id", "graded_at")
+LEGACY_GRADE = ("B", "before_phase8")  # rows journaled before Phase 8 (core/grade.LEGACY_REASON)
+GRADES_KEY = "grades.started_at"  # meta key: when this file started keeping grades (UTC seconds)
 FEED_KEY = "source = ? AND source_symbol = ? AND timeframe = ?"
 FINE_KEY = "source = ? AND source_symbol = ? AND feed_timeframe = ?"
 
@@ -158,6 +172,7 @@ CREATE TABLE {name} (
     uncertain_reason TEXT, uncertain_time INTEGER,
     cost_usd REAL, outcome_at REAL, ref_kind TEXT, ref_time INTEGER,
     email_status TEXT, email_reason TEXT, email_at REAL,
+    grade TEXT, grade_reason TEXT, digest_id TEXT, graded_at REAL,
     PRIMARY KEY (source, source_symbol, timeframe, id)
 )"""
 _FINE_TABLE = """
@@ -186,6 +201,21 @@ CREATE TABLE shadow_outcomes (
 )"""
 _META_TABLE = "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
 _V3_STEPS: list[tuple[str, tuple[Any, ...]]] = [(_SHADOW_TABLE, ()), (_META_TABLE, ())]
+# Schema 4: the grade columns (a file of schema 1 gets them with the rebuilt table instead).
+_V4_COLUMNS: list[tuple[str, tuple[Any, ...]]] = [
+    (f"ALTER TABLE signals ADD COLUMN {name} {kind}", ())
+    for name, kind in (("grade", "TEXT"), ("grade_reason", "TEXT"), ("digest_id", "TEXT"), ("graded_at", "REAL"))
+]
+
+
+def _v4_fill(now: float) -> list[tuple[str, tuple[Any, ...]]]:
+    """Rows without a grade are legacy B ``before_phase8``; the start of grading is written once."""
+    return [
+        ("UPDATE signals SET grade = ?, grade_reason = ? WHERE grade IS NULL", LEGACY_GRADE),
+        ("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (GRADES_KEY, repr(float(now)))),
+    ]
+
+
 SHADOW_KEY = "shadow.{name}.started_at"  # meta key of a shadow variant's observation start (UTC seconds)
 # Schema 1's signal columns other than the feed's, copied as they are.
 _V1_KEPT = tuple(
@@ -227,14 +257,16 @@ def _transaction(db: sqlite3.Connection, statements: list[tuple[str, tuple[Any, 
 
 
 def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], float] = time.time) -> Path | None:
-    """Bring the file to schema 3. Returns the backup copy made, or None when nothing had to be copied.
+    """Bring the file to schema 4. Returns the backup copy made, or None when nothing had to be copied.
 
     Schema 1 kept no feed in its keys. Its rows get the current feed where they had none (a signal row
     of schema 1 already names its source, symbol and timeframe and keeps them); a kept M1 candle that
     names another source keeps that source with an unknown symbol (''), so this feed never uses it.
-    Schema 3 adds the shadow outcomes and the meta table (empty). The copy is made first (SQLite's
-    backup: a consistent copy); the whole change, 1 to 3 or 2 to 3, is one transaction, so a failure
-    leaves the file as it was. A file at schema 3 is left alone; a newer one is refused.
+    Schema 3 adds the shadow outcomes and the meta table (empty). Schema 4 adds the grade columns:
+    existing rows become legacy B ``before_phase8`` and ``grades.started_at`` is written once. The copy
+    is made first (SQLite's backup: a consistent copy); the whole change, 1, 2 or 3 to 4, is one
+    transaction, so a failure leaves the file as it was. A file at schema 4 is left alone; a newer one
+    is refused.
     """
     version = int(db.execute("PRAGMA user_version").fetchone()[0])
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -251,13 +283,17 @@ def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], 
                 (_WINDOWS_TABLE.format(name="fine_windows"), ()),
                 (_INDEX, ()),
                 *_V3_STEPS,
+                *_v4_fill(clock()),
                 (f"PRAGMA user_version = {SCHEMA_VERSION}", ()),
             ],
         )
         return None
     copy = _backup(db, path, clock(), max(version, 1))
+    if version == 3:
+        _transaction(db, [*_V4_COLUMNS, *_v4_fill(clock()), (f"PRAGMA user_version = {SCHEMA_VERSION}", ())])
+        return copy
     if version == 2:
-        _transaction(db, [*_V3_STEPS, (f"PRAGMA user_version = {SCHEMA_VERSION}", ())])
+        _transaction(db, [*_V3_STEPS, *_V4_COLUMNS, *_v4_fill(clock()), (f"PRAGMA user_version = {SCHEMA_VERSION}", ())])
         return copy
     src, sym, tf = feed.key()
     kept = ", ".join(_V1_KEPT)
@@ -297,6 +333,7 @@ def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], 
         ("DROP INDEX IF EXISTS signals_time", ()),
         (_INDEX, ()),
         *_V3_STEPS,
+        *_v4_fill(clock()),
         (f"PRAGMA user_version = {SCHEMA_VERSION}", ()),
     ]
     _transaction(db, steps)
@@ -387,7 +424,7 @@ class Journal:
         rows = sorted(rows, key=lambda row: int(row["signal_time"]))
         if not rows:
             return 0
-        columns = (*SIGNAL_COLUMNS, *EMAIL_COLUMNS)
+        columns = (*SIGNAL_COLUMNS, *EMAIL_COLUMNS, *GRADE_COLUMNS)
         names = ", ".join(columns)
         marks = ", ".join(f":{name}" for name in columns)
         insert = (
@@ -474,6 +511,33 @@ class Journal:
                 args = [*args, *kept]
             found = self._conn().execute(query + " ORDER BY signal_time, id", args).fetchall()
         return [dict(row) for row in found]
+
+    def grades(self, row_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """The stored grade of each of these rows that exists: {id: {grade, reason, digest_id, graded_at}}."""
+        wanted = list(dict.fromkeys(row_ids))
+        found: dict[str, dict[str, Any]] = {}
+        with self._lock:
+            key = self._key()
+            for start in range(0, len(wanted), 400):
+                chunk = wanted[start : start + 400]
+                rows = self._conn().execute(
+                    f"SELECT id, grade, grade_reason, digest_id, graded_at FROM signals WHERE {FEED_KEY} "
+                    f"AND id IN ({', '.join('?' for _ in chunk)})",
+                    (*key, *chunk),
+                ).fetchall()
+                for row in rows:
+                    if row["grade"] is not None:
+                        found[row["id"]] = {
+                            "grade": row["grade"], "reason": row["grade_reason"],
+                            "digest_id": row["digest_id"], "graded_at": row["graded_at"],
+                        }  # fmt: skip
+        return found
+
+    def grades_started_at(self) -> float | None:
+        """When this file started keeping grades (Phase 8), or None."""
+        with self._lock:
+            row = self._conn().execute("SELECT value FROM meta WHERE key = ?", (GRADES_KEY,)).fetchone()
+        return None if row is None else float(row[0])
 
     def get(self, row_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -672,6 +736,7 @@ class Tracker:
         sleep: Callable[[float], None] = time.sleep,
         fine_spacing: float = FINE_SPACING,
         shadow_variants: tuple[shd.ShadowVariant, ...] = shd.VARIANTS,
+        grader: Callable[[str, float], Any] | None = None,
     ) -> None:
         if not math.isfinite(cost_usd) or cost_usd < 0:
             raise ValueError("outcome_cost_usd must be a finite, non-negative amount")
@@ -693,16 +758,35 @@ class Tracker:
         # their observation start is written (once, on the first update; the file keeps it).
         self.shadow_variants = tuple(shadow_variants)
         self._shadow_ready = False
+        # Grades a row that came without one (the live feed always passes the grade it worked out and
+        # showed; this is for other callers). None: B "disabled", as when no digest exists.
+        self._grader = grader
         journal.bind(Feed(source.name, source.symbol, timeframe))
 
     # --- writing ---------------------------------------------------------------------------
 
-    def row_for(self, decision: fl.Decision, frame: pd.DataFrame, origin: str, decided_at: float) -> dict[str, Any]:
-        """The journal row of a sent decision (levels as decided; leg id and F1 / F2 as of its own time)."""
+    def grade_for(self, decision: fl.Decision, at: float) -> dict[str, Any]:
+        """A grade for a row that came without one: the tracker's grader, else B ``disabled``."""
+        if self._grader is not None:
+            try:
+                info = self._grader(str(decision.result.signal), at)
+                return info.to_dict() if hasattr(info, "to_dict") else dict(info)
+            except Exception as error:  # noqa: BLE001 - a grade never costs a row
+                log.warning("journal: no grade for %s (%s)", decision.result.signal_time, type(error).__name__)
+                return {"grade": "B", "reason": "error", "digest_id": None, "graded_at": float(at)}
+        return {"grade": "B", "reason": "disabled", "digest_id": None, "graded_at": float(at)}
+
+    def row_for(
+        self, decision: fl.Decision, frame: pd.DataFrame, origin: str, decided_at: float, grade: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """The journal row of a sent decision (levels as decided; leg id and F1 / F2 as of its own time;
+        the grade as fixed when it was decided)."""
         result = decision.result
         levels = result.levels
         assert decision.sent and levels is not None and result.signal_time is not None and result.expires_at is not None
         at = int(result.signal_time)
+        if grade is None:  # graded at the decision: a replayed row at its close, others when decided
+            grade = self.grade_for(decision, float(at) if origin == ORIGIN_REPLAY else float(decided_at))
         leg_id: str | None = None
         f1 = f2 = None
         try:
@@ -737,10 +821,15 @@ class Tracker:
             "leg_id": leg_id,
             "f1": f1,
             "f2": f2,
+            "grade": grade["grade"],
+            "grade_reason": grade["reason"],
+            "digest_id": grade.get("digest_id"),
+            "graded_at": grade.get("graded_at"),
         }
 
-    def update(self, frame: pd.DataFrame, sent: list[tuple[fl.Decision, str]], now: float) -> None:
-        """Record the newly sent decisions (with their origin), then work the open outcomes out again."""
+    def update(self, frame: pd.DataFrame, sent: list[tuple[Any, ...]], now: float) -> None:
+        """Record the newly sent decisions (``(decision, origin)`` or ``(decision, origin, grade)``), then
+        work the open outcomes out again. A row already in the file keeps its grade (never regraded)."""
         with self._lock:
             if not self._shadow_ready:
                 # The observation start: the first time the tracker runs on this file, never moved after.
@@ -750,7 +839,9 @@ class Tracker:
                 self._shadow_ready = True
             if sent:
                 with self._email_lock:
-                    self.journal.record(self.row_for(d, frame, origin, now) for d, origin in sent)
+                    self.journal.record(
+                        self.row_for(entry[0], frame, entry[1], now, entry[2] if len(entry) > 2 else None) for entry in sent
+                    )
                     for row_id, (status, reason, at) in list(self._email_waiting.items()):
                         if self.journal.save_email(row_id, status, reason, at):
                             del self._email_waiting[row_id]
@@ -994,6 +1085,11 @@ def api_row(row: dict[str, Any], cost_usd: float | None = None) -> dict[str, Any
             "experimental": True,
         },
         "outcome": outcome,
+        # The grade fixed when the signal was decided (Phase 8); "before_phase8": a legacy row.
+        "grade": row.get("grade"),
+        "grade_reason": row.get("grade_reason"),
+        "digest_id": row.get("digest_id"),
+        "graded_at": row.get("graded_at"),
         # Whether the signal email went out (live rows; null for rows this server never emailed).
         "email": {"status": row.get("email_status"), "reason": row.get("email_reason"), "at": row.get("email_at")},
         "reference": {
@@ -1106,6 +1202,41 @@ def shadow_body(
 
 def _feed_body(feed: Feed | None) -> dict[str, str] | None:
     return None if feed is None else {"source": feed.source, "symbol": feed.symbol, "timeframe": feed.timeframe}
+
+
+BY_GRADE_NOTE = (
+    "simulated outcomes of the announced signals by the grade fixed at their decision; grades are measured "
+    "only on signals decided after grading started (Phase 8, grades_started_at); older rows are legacy B "
+    "'before_phase8' and are not counted here"
+)
+
+
+def by_grade(journal: Journal, now: float, offset_hours: int, cost_usd: float) -> dict[str, Any]:
+    """The ``by_grade`` part of GET /api/stats: announced (live) rows graded since Phase 8, per grade."""
+    announced = journal.rows(None, None, None, ANNOUNCED)
+    found = [r for r in announced if r.get("grade_reason") not in (None, LEGACY_GRADE[1])]
+    legacy = len(announced) - len(found)
+    grades: dict[str, Any] = {}
+    for grade in ("A", "B", "C"):
+        rows = [r for r in found if r.get("grade") == grade]
+        reasons: dict[str, int] = {}
+        for r in rows:
+            reasons[str(r.get("grade_reason"))] = reasons.get(str(r.get("grade_reason")), 0) + 1
+        grades[grade] = {
+            "stats": sim.summarize([priced(r, cost_usd) for r in rows], start=None, end=None, side=None).to_dict(),
+            "reasons": reasons,
+        }
+    return {
+        "available": True,
+        "label": "simulation",
+        "cost": {"usd": cost_usd, "label": COST_LABEL},
+        "origins": list(ANNOUNCED),
+        "grades_started_at": journal.grades_started_at(),
+        "note": BY_GRADE_NOTE,
+        "graded_signals": len(found),
+        "legacy_signals": legacy,
+        "grades": grades,
+    }
 
 
 def live_stats(journal: Journal, now: float, offset_hours: int, cost_usd: float) -> dict[str, Any]:

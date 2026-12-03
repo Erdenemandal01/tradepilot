@@ -9,8 +9,10 @@ The signal texts state the real status (``status_lines``): the rules are
 experimental; what the Phase 4 backtest found (read from its summary, never
 "not done"); the news filter's mode (off, shadow or enforce) with the
 calendar's state, and a note when the signal is inside a news window (shadow)
-or the calendar was unavailable (enforce, policy allow); no AI digest yet, so
-every grade is B.
+or the calendar was unavailable (enforce, policy allow); the AI digest's state.
+The grade in a signal text is the one the live feed fixed when it decided the
+signal (the journal keeps the same value), with its reason in words; it is never
+worked out here.
 """
 
 from __future__ import annotations
@@ -24,8 +26,27 @@ from typing import Any, Callable
 from backend.app.config import Settings
 from backend.app.core.filters import Decision
 
-GRADE_WITHOUT_DIGEST = "B"  # plan 5.4: no digest means grade B
-DIGEST = "none"  # no AI digest yet (Phase 8)
+# A grade's reason in words (core/grade.py; "before_phase8" for legacy journal rows).
+GRADE_REASON_WORDS = {
+    "agrees": "AI мэдээний чиглэл сигналтай нийцсэн",
+    "against": "AI мэдээний чиглэл сигналын эсрэг",
+    "neutral": "AI мэдээний чиглэл саармаг",
+    "no_digest": "тухайн үед AI нэгтгэл гараагүй байсан",
+    "disabled": "AI нэгтгэл унтраалттай",
+    "expired": "AI нэгтгэлийн хугацаа дууссан байсан",
+    "no_evidence": "уншиж дүгнэх мэдээ байгаагүй",
+    "error": "AI нэгтгэл алдаатай байсан",
+    "bad_sources": "AI оролтод байгаагүй эх сурвалж нэрлэсэн тул нэгтгэлийг хүлээж аваагүй",
+    "before_phase8": "зэрэглэл хэрэгжихээс өмнөх сигнал",
+}
+DIGEST_WORDS = {
+    "disabled": "унтраалттай",
+    "ready": "бэлэн",
+    "stale": "өмнөх цагийнх (хүчинтэй)",
+    "error": "алдаатай",
+    "no_evidence": "уншиж дүгнэх мэдээ алга",
+}
+BIAS_WORDS = {"bullish": "өсөх тал руу", "bearish": "буурах тал руу", "neutral": "саармаг"}
 
 ALERT_TEXTS = {
     "started": "Систем аслаа. Ханш ирж байна.",
@@ -228,12 +249,27 @@ def hit_line(hit: Any) -> str | None:
     return None
 
 
-def status_lines(backtest: dict[str, Any] | None, news: dict[str, Any] | None = None) -> list[str]:
+def grade_words(reason: Any) -> str:
+    return GRADE_REASON_WORDS.get(str(reason), "шалтгаан тодорхойгүй")
+
+
+def digest_line(digest: dict[str, Any] | None) -> str:
+    """The AI digest's state in one line. ``digest``: {status, gold_bias, ...}; None = disabled."""
+    status = str((digest or {}).get("status") or "disabled")
+    words = DIGEST_WORDS.get(status, "тодорхойгүй")
+    if status in ("ready", "stale") and (digest or {}).get("gold_bias") in BIAS_WORDS:
+        return f"AI нэгтгэл: {words}; алтны чиглэл {BIAS_WORDS[digest['gold_bias']]}. AI зөвхөн зэрэглэл тогтооно."
+    return f"AI нэгтгэл: {words}. AI зөвхөн зэрэглэл тогтооно."
+
+
+def status_lines(
+    backtest: dict[str, Any] | None, news: dict[str, Any] | None = None, digest: dict[str, Any] | None = None
+) -> list[str]:
     """The status block of a signal message: rules, backtest, news filter, AI digest."""
     return [
         "Төлөв: туршилтын дүрэм. " + backtest_line(backtest),
         news_line(news),
-        f"AI нэгтгэл одоогоор байхгүй: {GRADE_WITHOUT_DIGEST} зэрэглэл = нэгтгэлгүй.",
+        digest_line(digest),
     ]
 
 
@@ -245,8 +281,14 @@ def signal_message(
     offset_hours: int,
     backtest: dict[str, Any] | None = None,
     news: dict[str, Any] | None = None,
+    *,
+    grade: dict[str, Any] | None = None,
+    digest: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
-    """Subject and body of a signal email (plan section 5.5, in Mongolian)."""
+    """Subject and body of a signal email (plan section 5.5, in Mongolian).
+
+    ``grade``: the grade the live feed fixed for this signal ({grade, reason, digest_id}); without one
+    the email says "?" rather than inventing a letter."""
     result = decision.result
     levels = result.levels
     if not decision.sent or levels is None or result.expires_at is None or result.signal_time is None:
@@ -254,9 +296,9 @@ def signal_message(
     side = result.signal
     direction = 1 if side == "BUY" else -1
     minutes = (result.expires_at - result.signal_time) // 60
-    grade = GRADE_WITHOUT_DIGEST
+    letter = str((grade or {}).get("grade") or "?")
     lines = [
-        f"{symbol} · {timeframe} · {side} · {grade} зэрэглэл",
+        f"{symbol} · {timeframe} · {side} · {letter} зэрэглэл",
         f"Орох бүс ({source} ханшаар): {levels.zone_low:.2f} – {levels.zone_high:.2f} (жишиг {levels.entry:.2f})",
         f"SL: орсон үнээс {signed(-direction * levels.sl_distance)} ({source} {levels.stop_loss:.2f})",
         f"TP: орсон үнээс {signed(direction * levels.tp_distance)} ({source} {levels.take_profit:.2f})",
@@ -266,12 +308,14 @@ def signal_message(
     ]
     if decision.run > 1:
         lines.append(f"Дараалсан {decision.run} дахь {side}")
+    if grade:
+        lines.append(f"Зэрэглэл {letter}: {grade_words(grade.get('reason'))}.")
     note = hit_line(decision.news)
     if note:
         lines.append(note)
-    lines += status_lines(backtest, news)
+    lines += status_lines(backtest, news, digest)
     lines += [
         f"Түвшнүүд {source}-ийн ханшаар. SL, TP-г MT5 дээр орсон үнээсээ зайгаар нь тавина.",
         "Санхүүгийн зөвлөгөө биш. Систем захиалга илгээдэггүй.",
     ]
-    return f"[TradePilot] {symbol} {side} · {grade} зэрэглэл · {levels.entry:.2f}", "\n".join(lines)
+    return f"[TradePilot] {symbol} {side} · {letter} зэрэглэл · {levels.entry:.2f}", "\n".join(lines)

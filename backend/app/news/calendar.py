@@ -375,11 +375,23 @@ class CalendarService:
                 "events": shown,
             }
 
+    def events_between(self, start: float, end: float) -> list[dict[str, Any]]:
+        """Every kept event scheduled in ``[start, end)``, in the shape of ``block()["events"]``, oldest first.
+
+        For the AI digest, whose input looks 72 h back (``block()`` shows events from 24 h back only).
+        Events older than ``KEEP_SECONDS`` (3 days) are not kept, so nothing older can come back.
+        """
+        with self._lock:
+            return [row for row in self._event_rows(start) if row["scheduled_at"] < end]
+
     def _shown_events(self, now: float) -> list[dict[str, Any]]:
+        return self._event_rows(now - DAY)[:EVENTS_SHOWN]
+
+    def _event_rows(self, since: float) -> list[dict[str, Any]]:
         rows = []
         for event_id, entry in self._events.items():
             last = entry["revisions"][-1]
-            if int(last["scheduled_at"]) < now - DAY:
+            if int(last["scheduled_at"]) < since:
                 continue
             revision = nw.EventRevision(
                 event_id, int(last["revision"]), int(last["scheduled_at"]), last["impact"], last.get("currency"),
@@ -416,7 +428,7 @@ class CalendarService:
                 }
             )
         rows.sort(key=lambda r: (r["scheduled_at"], r["id"]))
-        return rows[:EVENTS_SHOWN]
+        return rows
 
     def _next_event(self, now: float) -> dict[str, Any] | None:
         best = None

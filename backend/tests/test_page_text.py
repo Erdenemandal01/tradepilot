@@ -66,11 +66,41 @@ def test_server_strings_never_reach_inner_html():
     assert not re.search(r"\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML", APP)
 
 
+def test_the_page_shows_the_servers_grade_and_never_makes_one():
+    # Phase 8: every grade on the page is the server's stored value; no "B" is assumed anywhere.
+    assert "grade === 'B'" not in APP and "rules.digest === 'none'" not in APP
+    assert "function gradeChip(card)" in APP and "gradeCell(row)" in APP
+    assert APP.count("gradeCell(row)") >= 2  # the signal log and the outcomes table
+    for word in ("'Алтанд эерэг'", "'Алтанд сөрөг'", "'Алтанд саармаг'", "'Эх сурвалж'", "'Эрсдэл'",
+                 "'AI оролтод байгаагүй эх сурвалж нэрлэсэн тул нэгтгэлийг хүлээж аваагүй'",
+                 "'AI зөвхөн зэрэглэл өгнө: дохионы чиглэл, түвшинг өөрчлөхгүй.'", "no_key: 'түлхүүр тохируулаагүй'",
+                 "'AI нэгтгэл унтраалттай'", "no_digest: 'AI нэгтгэл байхгүй'", "expired: 'хугацаа нь дууссан'",
+                 "agrees: 'мэдээ дохиотой нэг чиглэлтэй'", "against: 'мэдээ дохионы эсрэг'", "'Phase 8-аас өмнөх'"):
+        assert word in APP, word
+    # The tooltip is «<stored letter>: <stored reason in words>».
+    assert "return letter + ': ' + (words || 'шалтгаан тодорхойгүй');" in APP
+    # The digest's source links: https on its own short allow-list, opened without the opener.
+    assert "const DIGEST_LINK_HOSTS = ['federalreserve.gov', 'bls.gov', 'bea.gov', 'tradingeconomics.com'];" in APP
+    start = APP.index("function digestSources(")
+    part = APP[start:APP.index("function digestNode(", start)]
+    assert "newsLink(s.link, DIGEST_LINK_HOSTS)" in part and "a.rel = 'noopener noreferrer'" in part
+    # The browser notification carries the stored grade and its reason.
+    notice = APP[APP.index("function signalNotice("):]
+    notice = notice[:notice.index("\n  }\n")]
+    assert "gradeLetter(row)" in notice and "'Зэрэглэл ' + (grade || DASH)" in notice
+
+
+def test_the_outcomes_panel_shows_the_servers_split_by_grade():
+    # /api/outcomes has no grade filter: the panel shows /api/stats "by_grade", measured from Phase 8 on.
+    assert "runPanelJob(grades, '/api/stats', takeGrades)" in APP and "panelErrorNode(job, 'Зэрэглэлийн статистикийг авч чадсангүй.')" in APP
+    assert "'Зэрэглэлийг зөвхөн одооноос хэмжинэ'" in APP and 'id="out-grades"' in PAGE
+
+
 def test_the_news_panels_are_fed_by_api_news_and_name_the_mode():
     # One answer of /api/news feeds the tile, the calendar card, the banner and the digest card.
     assert "runPanelJob(news, '/api/news', takeNews)" in APP and "NEWS_EVERY_MS = 60000" in APP
     for word in ("'Ажиглалтын горим: сигналыг хаахгүй, зөвхөн тэмдэглэнэ.'", "'Шинэ сигнал түр хаагдсан'",
-                 "'Мэдээний цонх эхэлтэл '", "'Мэдээний цонх идэвхтэй ('", "'AI нэгтгэл хараахан идэвхгүй'",
+                 "'Мэдээний цонх эхэлтэл '", "'Мэдээний цонх идэвхтэй ('", "'Gemini API түлхүүр тохируулаагүй тул хүсэлт илгээхгүй.'",
                  "'CSV туршилтын өгөгдөл'", "'Trading Economics'", "panelErrorNode(news,"):
         assert word in APP, word
     for node in ('id="news-banner"', 'id="news-tile"', 'id="news-list"', 'id="digest-body"', 'data-currency="usd" aria-pressed="true"'):
@@ -143,7 +173,7 @@ def test_the_outcomes_panel_explains_its_words_and_shows_the_e1_block():
             assert "Тодорхойгүй хэвээр үлдэнэ." in line and "дахин шалгана" not in line, reason
     assert "tag.title = pick(UNCERTAIN_WHY, outcome.uncertain_reason)" in APP
     head = PAGE[PAGE.index('<table class="table out-table'):PAGE.index('<tbody id="out-rows">')]
-    assert head.count("<th ") == head.count(' title="') == 10  # every column header has a tooltip
+    assert head.count("<th ") == head.count(' title="') == 11  # every column header has a tooltip (11th: the grade)
     assert 'id="out-shadow"' in PAGE
     for word in ("' ATR) · зарлагдахгүй'", "'Ажиглалт: '", "SHADOW_ENOUGH = 100",
                  "'Энэ нь баталгаа биш: шинэ өгөгдөл цуглуулж байна. Хангалттай (100-аас дээш хаагдсан) болохоос өмнө дүгнэлт хийхгүй.'",

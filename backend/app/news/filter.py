@@ -100,8 +100,5 @@ class NewsFilter:
             except Exception as error:  # noqa: BLE001 - the calendar is still worth showing
                 log.warning("news: the audit log could not be read (%s)", type(error).__name__)
                 decisions = None
-        return {
-            "calendar": calendar,
-            "decisions": decisions,
-            "digest": {"status": "disabled", "reason": "Phase 8"},
-        }
+        # The ``digest`` part is added by the app (backend/app/news/digest.py).
+        return {"calendar": calendar, "decisions": decisions}

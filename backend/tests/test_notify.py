@@ -64,13 +64,45 @@ def test_a_sell_email_puts_the_stop_above_and_the_target_below_the_fill_price():
 
 
 def test_the_email_names_symbol_timeframe_side_grade_zone_and_source():
-    subject, lines = message(sent(BUY))
-    grade = f" {notify.GRADE_WITHOUT_DIGEST} "  # no digest yet: every signal is grade B
-    assert notify.GRADE_WITHOUT_DIGEST == "B"
-    assert all(part in lines[0] for part in ("XAUUSD", "M15", "BUY", grade))
-    assert grade in subject
+    # The grade is the one the live feed fixed for the signal (Phase 8), never one made up here.
+    graded = {"grade": "A", "reason": "agrees", "digest_id": "dg-20261203T09Z"}
+    subject, body = notify.signal_message(sent(BUY), "XAUUSD", "M15", "binance", 8, grade=graded)
+    lines = body.splitlines()
+    assert all(part in lines[0] for part in ("XAUUSD", "M15", "BUY", " A "))
+    assert " A " in subject
+    assert "Зэрэглэл A: AI мэдээний чиглэл сигналтай нийцсэн." in lines
     zone = lines[1]
     assert "3999.00" in zone and "4001.00" in zone and "4000.00" in zone and "binance" in zone
+
+
+@pytest.mark.parametrize(
+    ("grade", "reason", "words"),
+    [
+        ("C", "against", "сигналын эсрэг"),
+        ("B", "neutral", "саармаг"),
+        ("B", "expired", "хугацаа дууссан"),
+        ("B", "bad_sources", "эх сурвалж"),
+        ("B", "no_evidence", "мэдээ байгаагүй"),
+        ("B", "error", "алдаатай"),
+        ("B", "no_digest", "гараагүй"),
+        ("B", "disabled", "унтраалттай"),
+    ],
+)
+def test_the_email_says_the_stored_grade_and_its_reason(grade, reason, words):
+    subject, body = notify.signal_message(sent(SELL), "XAUUSD", "M15", "binance", 8, grade={"grade": grade, "reason": reason})
+    assert f" {grade} зэрэглэл" in subject and f"Зэрэглэл {grade}: " in body and words in body
+
+
+def test_without_a_stored_grade_the_email_invents_no_letter():
+    subject, body = notify.signal_message(sent(BUY), "XAUUSD", "M15", "binance", 8)
+    assert " ? зэрэглэл" in subject and "Зэрэглэл" not in body
+
+
+def test_the_status_lines_name_the_digest_state():
+    assert notify.digest_line(None) == "AI нэгтгэл: унтраалттай. AI зөвхөн зэрэглэл тогтооно."
+    assert "буурах" in notify.digest_line({"status": "ready", "gold_bias": "bearish"})
+    assert "өмнөх цагийнх" in notify.digest_line({"status": "stale", "gold_bias": "neutral"})
+    assert "алдаатай" in notify.digest_line({"status": "error"})
 
 
 def test_the_validity_is_a_clock_time_in_the_display_zone_with_its_length():

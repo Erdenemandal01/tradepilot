@@ -36,6 +36,14 @@ Rules kept here:
   journal row as sent). Every live decision the filter touched goes to the
   audit log, and the history replay after a restart keeps what was recorded
   there, so it never re-decides old candles with today's calendar.
+- The grade (Phase 8): every sent signal gets its A / B / C grade, the reason and
+  the digest id when the feed decides it (``digest.grade_at``: the digest valid at
+  that moment; announced and late signals at the dispatch moment, a replayed one
+  from the journal when it is there, else at its candle's close). The value is
+  kept by signal id, handed to the journal with the row and never worked out
+  again: the card, the log, the notification text and the email all show it. The
+  grade is only a label: it never changes a side, a level, the validity, a filter
+  or the news window.
 """
 
 from __future__ import annotations
@@ -62,6 +70,7 @@ from backend.app.core.pricecheck import probably_closed
 from backend.app.core.signal import params_for
 from backend.app.core import newswindow as nw
 from backend.app.datasource.base import DataSource, DataSourceError, Quote
+from backend.app.journal import signal_id
 from backend.app.news.audit import audit_row, hit_dict
 
 log = logging.getLogger("tradepilot.live")
@@ -113,8 +122,13 @@ class LiveFeed:
         journal_worker: Any = None,
         backtest_status: Callable[[], dict[str, Any]] | None = None,
         news: Any = None,
+        digest: Any = None,
     ) -> None:
         self._source = source
+        # The hourly AI digest (backend/app/news/digest.py): grades only. None: every grade is B "disabled".
+        self._digest = digest
+        # Each sent signal's grade as fixed when it was decided, by signal id: {grade, reason, digest_id, graded_at}.
+        self._grades: dict[str, dict[str, Any]] = {}
         # The news filter (backend/app/news/filter.py: mode, policy, calendar, audit log). None: off.
         self._news = news
         self._news_seen: tuple | None = None
@@ -444,6 +458,7 @@ class LiveFeed:
                 recorded=self._news_recorded(int(frame["time"].iloc[0])),
             )
             self._last_sent = next((d for d in reversed(self._decisions) if d.sent), None)
+            self._grade_history([d for d in self._decisions if d.sent])
             self._decided = newest
             # Nothing that closed before this first answer is announced, also when the answer
             # came from a copy of the source that is behind: the clock sets the line as well.
@@ -494,25 +509,31 @@ class LiveFeed:
         # By count, not by the clock alone: a signal lives for ``valid_bars`` candles, so a
         # decision older than that many closed candles has run out whatever the clock says.
         oldest_valid = newest - self._valid_bars * self._step
-        journal_rows: list[tuple[fl.Decision, str]] = []
+        journal_rows: list[tuple[fl.Decision, str, dict[str, Any]]] = []
         news_rows: list[dict[str, Any]] = []
         if first_load:
-            journal_rows = [(d, "replay") for d in self._decisions if d.sent]
+            journal_rows = [(d, "replay", self._grade_of(d)) for d in self._decisions if d.sent]
+        replayed = [d for d in fresh if d.sent and (d.result.signal_time or 0) <= self._announced]
+        if replayed:
+            self._grade_history(replayed)
         for decision in fresh:
             at = decision.result.signal_time or 0
             if at <= self._announced:
                 if decision.sent:
-                    journal_rows.append((decision, "replay"))
+                    journal_rows.append((decision, "replay", self._grade_of(decision)))
                 if decision.news is not None:
                     news_rows.append(audit_row(decision, "replay", False, now))
                 continue
             self._announced = at
             timely = at > oldest_valid and fl.signal_state(decision, None, now) != fl.EXPIRED
+            if decision.sent:
+                # Graded now, at the moment the feed decides it, before anything is announced.
+                self._grades[self._id(decision)] = self._grade(decision, now)
             if decision.sent and timely:
                 self._announce(decision)
-                journal_rows.append((decision, "live"))
+                journal_rows.append((decision, "live", self._grade_of(decision)))
             elif decision.sent:
-                journal_rows.append((decision, "late"))
+                journal_rows.append((decision, "late", self._grade_of(decision)))
             if decision.news is not None:
                 news_rows.append(audit_row(decision, "live" if timely else "late", decision.sent and timely, now))
                 if timely:
@@ -525,7 +546,67 @@ class LiveFeed:
             kept = {d.result.signal_time for d in self._decisions}
             self._outcomes = {key: value for key, value in self._outcomes.items() if key in kept}
             self._emails = {key: value for key, value in self._emails.items() if key in kept}
+        if len(self._grades) > KEEP_DECISIONS:
+            kept_ids = {self._id(d) for d in self._decisions if d.sent}
+            self._grades = {key: value for key, value in self._grades.items() if key in kept_ids}
         self._forecast(frame)
+
+    # --- the grade (Phase 8) ------------------------------------------------------------
+
+    @staticmethod
+    def _id(decision: fl.Decision) -> str:
+        result = decision.result
+        return signal_id(result.rules_version, str(result.signal), int(result.signal_time or 0))
+
+    def _grade(self, decision: fl.Decision, at: float) -> dict[str, Any]:
+        """The grade of a sent decision decided at ``at``, from the digest valid then. Never raises."""
+        side = str(decision.result.signal)
+        if self._digest is None:
+            return {"grade": "B", "reason": "disabled", "digest_id": None, "graded_at": float(at)}
+        try:
+            info = self._digest.grade_at(side, float(at))
+            return info.to_dict() if hasattr(info, "to_dict") else dict(info)
+        except Exception:  # noqa: BLE001 - a grade never costs a signal
+            log.exception("live feed: the grade failed")
+            return {"grade": "B", "reason": "error", "digest_id": None, "graded_at": float(at)}
+
+    def _grade_of(self, decision: fl.Decision) -> dict[str, Any]:
+        """The grade fixed for this decision; one decided before any grade was kept gets it at its close."""
+        key = self._id(decision)
+        found = self._grades.get(key)
+        if found is None:
+            found = self._grades[key] = self._grade(decision, float(decision.result.signal_time or 0))
+        return found
+
+    def _grade_history(self, decisions: list[fl.Decision]) -> None:
+        """Replayed signals: the grade the journal kept for each (as announced), else graded at its close."""
+        stored: dict[str, dict[str, Any]] = {}
+        tracker = self._journal
+        book = getattr(tracker, "journal", None)
+        if book is not None and hasattr(book, "grades"):
+            try:
+                stored = book.grades([self._id(d) for d in decisions])
+            except Exception as error:  # noqa: BLE001 - then graded at their close
+                log.warning("live feed: the stored grades could not be read (%s)", type(error).__name__)
+        for decision in decisions:
+            key = self._id(decision)
+            if key in stored:
+                self._grades[key] = stored[key]
+            elif key not in self._grades:
+                self._grades[key] = self._grade(decision, float(decision.result.signal_time or 0))
+
+    def _digest_summary(self, now: float) -> dict[str, Any]:
+        """{status, slot, gold_bias, ...} of the digest for the snapshot and the email, judged by the digest's
+        own clock (the same as GET /api/news). Never raises."""
+        if self._digest is None:
+            return {"status": "disabled", "slot": None, "gold_bias": None, "generated_at": None, "expires_at": None,
+                    "error_reason": "off", "id": None}  # fmt: skip
+        try:
+            return self._digest.summary()
+        except Exception:  # noqa: BLE001
+            log.exception("live feed: the digest summary failed")
+            return {"status": "error", "slot": None, "gold_bias": None, "generated_at": None, "expires_at": None,
+                    "error_reason": "summary_failed", "id": None}  # fmt: skip
 
     # --- the news filter -------------------------------------------------------------
 
@@ -764,7 +845,8 @@ class LiveFeed:
 
     def _announce(self, decision: fl.Decision) -> None:
         at = int(decision.result.signal_time or 0)
-        words = {"side": decision.result.signal, "grade": notify.GRADE_WITHOUT_DIGEST}
+        grade = self._grade_of(decision)
+        words = {"side": decision.result.signal, "grade": grade["grade"]}
         if not self._notifier.enabled:
             self._alert("ok", "signal", **words)
             self._note_email(decision, "not_configured", None)
@@ -774,7 +856,7 @@ class LiveFeed:
         self._note_email(decision, "pending", None)
         message = notify.signal_message(
             decision, self.symbol, self.timeframe, self._source.name, self._offset_hours, self.backtest(),
-            self._news_state(),
+            self._news_state(), grade=grade, digest=self._digest_summary(self.now()),
         )
 
         def done(reason: str | None) -> None:
@@ -847,6 +929,7 @@ class LiveFeed:
         result = decision.result
         levels = result.levels
         assert levels is not None and result.signal_time is not None and result.expires_at is not None
+        grade = self._grade_of(decision)
         return {
             "time": result.signal_time,
             "side": result.signal,
@@ -859,7 +942,10 @@ class LiveFeed:
             "tp_distance": levels.tp_distance,
             "expires_at": result.expires_at,
             "valid_seconds": result.expires_at - result.signal_time,
-            "grade": notify.GRADE_WITHOUT_DIGEST,
+            # The grade fixed when the signal was decided (the journal keeps the same value).
+            "grade": grade["grade"],
+            "grade_reason": grade["reason"],
+            "digest_id": grade.get("digest_id"),
             "run": decision.run,
             "score": result.score,
             "h1_score": decision.h1_score,
@@ -996,6 +1082,7 @@ class LiveFeed:
             today = [d for d in sent if (d.result.signal_time or 0) >= day_start]
             log_rows = [{**self._row(d), "outcome": self._outcome(d, now)} for d in reversed(sent[-LOG_ROWS:])]
             news = self._news_summary(now)
+            digest = self._digest_summary(now)
             return {
                 **tick,
                 "symbol": self.symbol,
@@ -1014,6 +1101,8 @@ class LiveFeed:
                 "alert_after_seconds": self._alert_after,
                 # The news filter and the calendar (Phase 5): mode, policy, state, window now, next event.
                 "news": news,
+                # The hourly AI digest now (Phase 8): {status, slot, gold_bias, generated_at, expires_at, error_reason, id}.
+                "digest": digest,
                 "rules": {
                     "status": "experimental",
                     # Filters that do not block signals now: the news window except in enforce mode.
@@ -1022,8 +1111,8 @@ class LiveFeed:
                     "news_filter": news["mode"],  # off | shadow | enforce (TRADEPILOT_NEWS_FILTER_MODE)
                     "news_unavailable_policy": news["unavailable_policy"],
                     "calendar": news["calendar"],  # disabled | loading | ready | stale | error
-                    "digest": notify.DIGEST,  # no AI digest yet: every grade is B
-                    "grade_without_digest": notify.GRADE_WITHOUT_DIGEST,
+                    # The AI digest's state (Phase 8): disabled | ready | stale | error | no_evidence. It only grades.
+                    "digest": digest["status"],
                     "backtest": self.backtest(),  # what Phase 4 found (panels.backtest_status) or null
                 },
             }

@@ -17,7 +17,7 @@ from backend.tests.test_outcomes_web import ORIGIN, SUMMARY, check, open_market,
 from backend.tests.test_web import site  # noqa: F401 - the fixture
 
 
-def test_stats_hold_the_live_rules_backtest_rows_and_the_announced_outcomes_and_no_grades(site, tmp_path):
+def test_stats_hold_the_live_rules_backtest_rows_the_announced_outcomes_and_the_grades(site, tmp_path):
     s = site()
     s.load()
     journal: jr.Journal = s.app.state.journal
@@ -27,7 +27,9 @@ def test_stats_hold_the_live_rules_backtest_rows_and_the_announced_outcomes_and_
     assert body["available"] is True and body["backtest"] == {"available": False}
     assert body["live"]["origins"] == ["live"] and body["live"]["label"] == "simulation"
     assert body["live"]["stats"]["total"] == 0  # replayed rows were never announced: not counted
-    assert body["by_grade"]["available"] is False and body["by_grade"]["reason"] == "not_available_until_phase_8"
+    # By grade (Phase 8): announced signals only, graded since grading started; replayed rows never count.
+    assert body["by_grade"]["available"] is True and body["by_grade"]["graded_signals"] == 0
+    assert body["by_grade"]["grades_started_at"] is not None and "Phase 8" in body["by_grade"]["note"]
 
     # One announced signal in the journal: counted, by side as well.
     tracker = s.app.state.tracker
@@ -37,6 +39,10 @@ def test_stats_hold_the_live_rules_backtest_rows_and_the_announced_outcomes_and_
     body = member.get("/api/stats").json()
     assert body["live"]["stats"]["total"] == 1
     assert body["live"]["by_side"]["BUY"]["total"] == 1 and body["live"]["by_side"]["SELL"]["total"] == 0
+    # The digest is off on this site: the row's grade is B "disabled", counted under B with that reason.
+    grades = body["by_grade"]["grades"]
+    assert body["by_grade"]["graded_signals"] == 1 and grades["B"]["stats"]["total"] == 1
+    assert grades["B"]["reasons"] == {"disabled": 1} and grades["A"]["stats"]["total"] == grades["C"]["stats"]["total"] == 0
     assert body["live"]["feed"] == {"source": s.source.name, "symbol": s.source.symbol, "timeframe": "M15"}
 
     (tmp_path / "backtest_summary.json").write_text(json.dumps(SUMMARY, ensure_ascii=False), encoding="utf-8")

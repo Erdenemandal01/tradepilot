@@ -170,7 +170,9 @@ def test_a_restart_keeps_the_start_and_writes_no_duplicates(tmp_path):
     assert again.journal.shadow_started_at("E1") == START
     with sqlite3.connect(again.journal.path) as db:
         assert db.execute("SELECT COUNT(*) FROM shadow_outcomes").fetchone()[0] == 1
-        assert db.execute("SELECT COUNT(*) FROM meta").fetchone()[0] == 1
+        # One observation start (and the grades' start, Phase 8): nothing written twice.
+        assert db.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'shadow.%'").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM meta").fetchone()[0] == 2
     assert shadow_of(again, jr.signal_id(1, BUY, T0 + STEP)) == before
 
 
@@ -253,8 +255,11 @@ def test_e1_never_reaches_notifications_the_card_or_the_markers(tmp_path, monkey
 
 # --- migration -------------------------------------------------------------------------------------------------
 
+# Schema 2 and 3 had no grade columns (schema 4, Phase 8).
+V3_SIGNALS = jr._SIGNALS_TABLE.replace("    grade TEXT, grade_reason TEXT, digest_id TEXT, graded_at REAL,\n", "")
+assert V3_SIGNALS != jr._SIGNALS_TABLE
 V2_ONLY = [
-    jr._SIGNALS_TABLE.format(name="signals"),
+    V3_SIGNALS.format(name="signals"),
     jr._FINE_TABLE.format(name="fine_candles"),
     jr._WINDOWS_TABLE.format(name="fine_windows"),
     jr._INDEX,
@@ -284,7 +289,7 @@ def test_a_schema_2_file_is_backed_up_then_gets_the_shadow_tables_once(tmp_path)
     assert dump(journal.backup) == original  # the untouched schema-2 file
     journal.close()
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4  # 2 -> 4 (shadow tables, then grades)
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"shadow_outcomes", "meta"} <= tables
         assert db.execute("SELECT COUNT(*) FROM shadow_outcomes").fetchone()[0] == 0  # nothing back-filled
@@ -326,7 +331,7 @@ def test_a_schema_1_file_goes_to_3_in_one_step_with_one_backup(tmp_path):
     journal.close()
     assert len([p for p in tmp_path.iterdir() if "-backup-" in p.name]) == 1
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_api_outcomes_carries_the_shadow_block_and_api_state_never_does(site):
