@@ -1,0 +1,161 @@
+# Running TradePilot on your own PC behind Tailscale Funnel
+
+The web app runs on this Windows PC at `127.0.0.1:8000` (loopback only: nothing on your
+network can reach it directly). Tailscale Funnel gives it a public HTTPS address:
+
+    https://desktop-k6v59e8.tailc19013.ts.net
+
+Tailscale holds the HTTPS certificate and forwards each request to `127.0.0.1:8000`. Nothing
+here was run by Claude: the commands below are for you to type. Signals only: no broker
+connection, no MT5 connection, no orders anywhere.
+
+## What is public
+
+Everything behind the login, except `GET /api/health` (status, version, symbol, feed state,
+source name, last candle age: no prices, no signals). The login page and the three files it
+needs (`styles.css`, `login.js`, `favicon.svg`) load without a session. Every other page and
+API route answers 401 (or sends you to `/login`) without a session cookie.
+
+Anyone on the internet can reach the login page. What protects the site:
+
+- the password (stored as a scrypt hash in `.env`);
+- the login brake: after 5 wrong passwords from one address, that address waits 30 s, then
+  60 s, 120 s ... up to 15 minutes. Each address has its own count, so one stranger's address
+  cannot pause yours. When more than 30 wrong passwords arrive within 15 minutes from all addresses
+  together, every check waits 3 seconds after the last wrong one (it slows mass guessing). Someone
+  with many addresses can keep that 3-second slot busy and so keep a new browser out while the
+  attack runs; a browser you have logged in with before carries a `tp_device` mark (90 days) and
+  is never held by it, only by its own address's pause. So log in once from each device you use.
+  The counts are kept in memory: a restart forgets them;
+- the session cookie: `HttpOnly`, `SameSite=Strict`, and `Secure` (sent only over HTTPS).
+
+Use a long password (`python -m backend.scripts.set_password`, at least 16 characters).
+
+## Measured facts about Funnel (2026-11-24, a header logger behind Funnel)
+
+- The app sees every request as coming from `127.0.0.1` (Tailscale on this PC).
+- The `Host` header is preserved (`desktop-k6v59e8.tailc19013.ts.net`).
+- `X-Forwarded-For` carries the real client address; `X-Forwarded-Proto: https`;
+  `X-Forwarded-Host` is set.
+- Public requests carry `Tailscale-Funnel-Request: ?1`.
+- Requests from your own tailnet carry `Tailscale-User-*` identity headers. The app never trusts
+  them for anything (a header can be typed by anyone who reaches the port another way).
+
+Because of the first point the app needs two settings, which `start_tradepilot.ps1` sets:
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `TRADEPILOT_COOKIE_SECURE` | `true` | the site is HTTPS; the session cookie must never travel over plain HTTP |
+| `TRADEPILOT_TRUST_PROXY_HEADERS` | `true` | the login brake counts each visitor by the LAST `X-Forwarded-For` entry (the one Tailscale adds), and only when the direct peer is a loopback address |
+
+The script starts uvicorn with `--no-proxy-headers`, so the app's own rule above is the only
+place that reads `X-Forwarded-For`. (uvicorn's default, used by the plain command in the
+README, also replaces a `127.0.0.1` peer by the last `X-Forwarded-For` entry; the brake is then
+per visitor as well. Checked on uvicorn 0.54.0.)
+
+### Secure cookies and opening the site on this PC
+
+With `TRADEPILOT_COOKIE_SECURE=true` the browser keeps the session cookie only on HTTPS pages
+and on pages it treats as secure. Checked on 2026-11-24 in a Chromium browser (the Claude
+desktop app's browser) on a copy of the app with secure cookies: logging in at
+`http://localhost:<port>` worked (the cookie was set with `Secure` and sent back; the dashboard
+and the API answered). `http://127.0.0.1:8000` was NOT tried (not allowed in that check, so as
+not to touch your own session). Chromium usually treats `127.0.0.1` as secure too, but this is
+not verified. On this PC use `http://localhost:8000` or the public HTTPS address. Other browsers
+(older Firefox, Safari) may refuse a `Secure` cookie on plain `http://`: then use the HTTPS
+address.
+
+## One-time setup
+
+1. Tailscale is installed and logged in on this PC (it already is).
+2. In the Tailscale admin console (https://login.tailscale.com/admin/machines), open this
+   machine (`desktop-k6v59e8`), menu "...", **Disable key expiry**. Otherwise the machine drops
+   off the tailnet when its key expires (every 180 days by default) and the site goes down.
+3. Funnel must be allowed for this machine in the tailnet policy (the admin console asks for it
+   the first time you run the funnel command and shows a link).
+4. Keep the PC awake while plugged in (run in an administrator PowerShell; check with
+   `powercfg /query` afterwards):
+
+       powercfg /change standby-timeout-ac 0
+       powercfg /change hibernate-timeout-ac 0
+
+   The screen may still turn off (`monitor-timeout-ac` does not matter). On battery the PC can
+   still sleep; the site is down while it sleeps.
+
+## Start the app
+
+Manually, in a PowerShell window in the repository folder:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\start_tradepilot.ps1
+
+It sets the two settings above, starts uvicorn on `127.0.0.1:8000`, writes everything to
+`data\logs\tradepilot-YYYYMMDD.log` and starts the server again if it stops. If port 8000 is
+already in use it does nothing (no second copy). Secrets stay in `.env`.
+
+Automatically at your logon (registers a Task Scheduler task; read the script first):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File deploy\windows\install_autostart.ps1
+
+Remove it again with `-Uninstall`. The task runs as your user, only while you are logged on.
+To keep the site up after a reboot without logging on you would need a task that runs whether
+the user is logged on or not (it asks for your Windows password); not set up here.
+
+## Turn Funnel on, check it, turn it off
+
+    tailscale funnel --bg 8000        # public HTTPS -> 127.0.0.1:8000; --bg keeps it after a reboot
+    tailscale funnel status           # shows the public URL and what it forwards to
+    tailscale funnel --https=443 off  # turns the public address off (or: tailscale funnel reset)
+
+`tailscale serve status` shows the same configuration.
+
+## Checks after starting
+
+1. On this PC: `curl http://127.0.0.1:8000/api/health` answers `"status":"ok"`.
+2. From a phone on mobile data (not your Wi-Fi): open the public address. The login page loads
+   over HTTPS. `https://desktop-k6v59e8.tailc19013.ts.net/api/state` without logging in answers
+   `{"detail":"login required"}`.
+3. Log in from the phone. The dashboard shows a live price and "ok".
+4. Log out on the phone; the page goes back to the login page.
+5. One wrong password from the phone, then the right one from this PC: the PC gets in at once
+   (the brake counts the phone's address only).
+6. In the log (`data\logs\...`) no error lines after start-up.
+7. After a reboot and logon (with the task installed): steps 1 and 2 again.
+
+## After the .env was shared (in an archive, for example)
+
+The `.env` holds the login hash, the session secret and any SMTP password or API key. If a copy
+of it left this PC, change them. On this PC, in the repository folder:
+
+1. New session secret (every session cookie made with the old one stops working; only the
+   `TRADEPILOT_SESSION_SECRET` line changes, every other line stays byte for byte; the new value
+   is not shown):
+
+       .\.venv\Scripts\python.exe -m backend.scripts.rotate_session_secret
+       (another file: ... -m backend.scripts.rotate_session_secret --env D:\path\to\.env)
+
+2. New password (it also writes another new session secret):
+
+       .\.venv\Scripts\python.exe -m backend.scripts.set_password
+
+3. Replace every other secret that was in the file at its provider (the SMTP / Gmail app
+   password, a Twelve Data key) and put the new values into `.env` by hand.
+4. Restart the app (stop the window or task running `start_tradepilot.ps1`, start it again).
+   Every browser has to log in again.
+5. Next time share `.env.example` only, never `.env`.
+
+## The journal file is migrated once
+
+The first start of the version of 2026-11-24 (evening) migrates `data\signals.db` to schema 2
+(the feed is part of every key). It writes a copy first, `data\signals.db.v1-backup-<UTC time>`,
+then changes the file in one transaction; the log says so (`journal: schema 1 found; a backup
+was written ...`). Later starts change nothing. Keep the copy until the dashboard's outcomes look
+right; the older program cannot read the migrated file.
+
+## Known limits
+
+- The site is up only while this PC is on, awake, online and logged on (with the task).
+- Sessions ended with "log out" are remembered in memory: a restart of the app forgets them
+  (a copied cookie of such a session would work again until it expires, 12 hours at most).
+- The login brake's counts are in memory as well.
+- Offering signals to the public is regulated in some countries (docs/PLAN.md section 9): the
+  site is for the owner.

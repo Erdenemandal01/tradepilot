@@ -53,6 +53,14 @@ FIELDS = [
     "seconds",
     "zone_half_width",
     "flag",
+    # Added for the web page's MT5 check (backend/app/mt5check.py); empty in older rows. ``difference``
+    # keeps its meaning (source minus MT5 mid). bid_diff / ask_diff are MT5 minus source, as on the page.
+    "source_bid",
+    "source_ask",
+    "bid_diff",
+    "ask_diff",
+    "origin",  # cli (this script) or web (the page)
+    "checked_at",
 ]
 TARGET_READINGS = 20
 MIN_HOURS = 6  # a verdict needs readings in at least this many different clock hours
@@ -231,6 +239,8 @@ def record(
                 "seconds": round(seconds, 1),
                 "zone_half_width": "" if zone is None else round(zone, 5),
                 "flag": flag,
+                "origin": "cli",
+                "checked_at": f"{now:.3f}",
             },
         )
         done += 1

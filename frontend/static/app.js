@@ -84,6 +84,13 @@
     broken: 'tradepilot.notifyBroken', // '1': this browser granted notifications and could not show one
     tf: 'tradepilot.chart.timeframe',
     favorites: 'tradepilot.chart.favorites',
+    tab: 'tradepilot.side.tab', // 'swing' | 'signal': the right panel's open tab
+    swingLines: 'tradepilot.swing.lines', // '1': the swing levels are drawn on the chart
+    outOpen: 'tradepilot.outcomes.open', // '0': the outcomes panel is folded
+    outPeriod: 'tradepilot.outcomes.period',
+    outSide: 'tradepilot.outcomes.side',
+    outOrigin: 'tradepilot.outcomes.origin', // 'announced' | 'all'
+    newsAll: 'tradepilot.news.all', // '1': the calendar card lists every currency, not USD only
   };
   const MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace';
   const COLOR = {
@@ -98,6 +105,12 @@
     upSoft: 'rgba(45, 212, 191, 0.16)', // the body of a candle that is still forming
     downSoft: 'rgba(251, 113, 133, 0.16)',
     page: '#0B1220',
+    warn: '#FBBF24',
+    // An old signal's levels (a history or outcomes row clicked) and the swing levels.
+    history: '#A78BFA',
+    historyTp: 'rgba(45, 212, 191, 0.75)',
+    historySl: 'rgba(251, 113, 133, 0.75)',
+    invalidate: '#FB923C',
     // Volume bars: the candle's colour, dimmer than the candles; dimmer still while it forms.
     upVolume: 'rgba(45, 212, 191, 0.30)',
     downVolume: 'rgba(251, 113, 133, 0.30)',
@@ -160,9 +173,18 @@
     STALE_FEED: 'Ханш тасарсан',
     DUPLICATE: 'Ижил чиглэлийн сигнал хүчинтэй байгаа',
     NEWS_WINDOW: 'Мэдээний цонх',
+    NEWS_UNAVAILABLE: 'Мэдээний календарь бэлэн биш (түр саатуулсан)',
   };
   const LEVEL_WORDS = { ok: 'Хэвийн', warn: 'Анхаарах', down: 'Зогссон' };
   const SOURCE_NAMES = { binance: 'Binance', twelvedata: 'Twelve Data', csv: 'CSV' };
+  const FEED_SHORT = {
+    starting: 'Ачаалж байна',
+    ok: 'Ханш хэвийн',
+    late: 'Ханш хоцорч байна',
+    wait: 'Дахин холбогдож байна',
+    down: 'Ханш тасарсан',
+    lost: 'Сервертэй холбоо тасарсан',
+  };
   const STATUS_WORDS = {
     ok: 'Төлөв: хэвийн.',
     late: 'Төлөв: анхаарах. Ханш хоцорч байна.',
@@ -247,6 +269,8 @@
     slotsKey: '', // which future candles the time axis reaches to; '' when none
     anchored: null, // whether a zoom keeps the right edge (the newest candle in view); see updateFollowButton
     narrow: false, // the chart is narrow (a phone): the axis label shows the close only, the time left is in the legend
+    openGroups: new Set(), // grouped signal markers the user opened (updateMarkers)
+    fontScale: 1, // the chart's font against its normal 11 px (larger in full screen)
   };
 
   const stream = { source: null, broken: false, timer: null, delay: 2000, restartedAt: 0 };
@@ -714,6 +738,16 @@
         failure.status = response.status;
         const wait = Number(response.headers && response.headers.get ? response.headers.get('Retry-After') : NaN);
         failure.retryAfter = isNum(wait) && wait >= 0 ? wait : null; // a 503 says when to ask again
+        try {
+          // {"detail": {"code": "journal_unavailable"}}: the reason, as a code the page has words for.
+          const data = await response.json();
+          const detail = data && data.detail;
+          if (detail && typeof detail === 'object' && typeof detail.code === 'string' && detail.code.length <= 40) {
+            failure.code = detail.code;
+          }
+        } catch (error) {
+          /* no JSON body */
+        }
         throw failure;
       }
       return response.json();
@@ -1007,6 +1041,9 @@
     safe(updatePriceLabel); // the time left until the newest candle closes
     safe(renderClock);
     safe(paintTitle); // a flag in the tab title ends by the clock, with or without ticks
+    safe(panelTick); // outcomes, swing, backtest: asked again when due (no timer of their own)
+    safe(renderSwing); // «Хуучирсан» follows the feed and the clock (drawn again only when it changes)
+    safe(renderNewsClock); // the news countdowns and the window banner follow the clock
   }
 
   // ------------------------------------------------------- live parts (ticks)
@@ -1053,6 +1090,18 @@
       pill.className = className;
     }
     setText(text, label);
+    // The same state, shorter, in the chart's header (it stays in view in full screen).
+    const chip = $('chart-feed');
+    if (chip) {
+      const chipClass = 'feed-chip is-' + kind;
+      if (chip.className !== chipClass) {
+        chip.className = chipClass;
+      }
+      setText($('chart-feed-text'), pick(FEED_SHORT, kind) || label);
+      if (chip.title !== label) {
+        chip.title = label;
+      }
+    }
 
     if (kind !== state.statusKind) {
       const before = state.statusKind;
@@ -1114,6 +1163,15 @@
       }
     }
     tile.classList.toggle('is-stale', kind === 'down');
+    const head = $('chart-price');
+    if (head) {
+      setText(head, fmtPrice(tick.price));
+      head.classList.toggle('is-stale', kind !== '');
+      const title = kind ? words : 'Эх үүсвэрийн сүүлийн ханш (брокерын Bid / Ask биш)';
+      if (head.title !== title) {
+        head.title = title;
+      }
+    }
     const key = kind + '|' + words;
     if (key !== view.flagKey) {
       view.flagKey = key;
@@ -1202,6 +1260,42 @@
   }
 
   // -------------------------------------------------------------- signal card
+
+  /* Why an email did not go out, from the kind of failure the server kept (never an address). */
+  function emailReasonText(reason) {
+    if (typeof reason !== 'string' || reason === '') {
+      return 'шалтгаан тодорхойгүй';
+    }
+    if (/timeout/i.test(reason)) {
+      return 'мэйл сервер хугацаандаа хариу өгсөнгүй';
+    }
+    if (reason === 'SMTPAuthenticationError') {
+      return 'мэйл сервер нэвтрэлтийг хүлээж авсангүй (хэрэглэгч, нууц үгийг шалгана уу)';
+    }
+    if (/^SMTP/.test(reason)) {
+      return 'мэйл сервер татгалзсан (' + reason + ')';
+    }
+    return 'алдаа: ' + reason;
+  }
+
+  /* The signal card's email chip: sent only after the mail server took it (docs/WEB.md). */
+  function emailChip(email) {
+    if (!email || typeof email !== 'object') {
+      return null;
+    }
+    switch (email.status) {
+      case 'sent':
+        return chipNode('И-мэйл илгээгдсэн', '', 'check', 'Мэйл сервер хүлээн авсан.');
+      case 'pending':
+        return chipNode('И-мэйл илгээж байна', '', 'clock', 'Мэйл сервер хариу өгөхийг хүлээж байна.');
+      case 'failed':
+        return chipNode('И-мэйл илгээгдсэнгүй', 'warn', 'warn', emailReasonText(email.reason));
+      case 'not_configured':
+        return chipNode('И-мэйл тохируулаагүй', '', null, 'Сигнал зөвхөн энэ хуудсанд, хөтчийн мэдэгдлээр гарна.');
+      default:
+        return null;
+    }
+  }
 
   function chipNode(text, variant, iconName, title) {
     const chip = el('div', variant ? 'chip chip-' + variant : 'chip');
@@ -1322,6 +1416,10 @@
       chips.appendChild(chipNode(grade + ' зэрэглэл', '', null, grade === 'B' ? 'AI нэгтгэл байхгүй тул B' : ''));
       if (experimental()) {
         chips.appendChild(chipNode('Туршилтын сигнал', 'warn'));
+      }
+      const mail = emailChip(card.email);
+      if (mail) {
+        chips.appendChild(mail);
       }
       if (isNum(card.run) && card.run > 1) {
         chips.appendChild(
@@ -1594,7 +1692,7 @@
         .concat([
           card.state, card.side, card.time, card.zone_low, card.zone_high, card.sl, card.tp,
           card.sl_distance, card.tp_distance, card.expires_at, card.valid_seconds, card.grade, card.run,
-          experimental() ? 1 : 0,
+          experimental() ? 1 : 0, card.email && typeof card.email === 'object' ? card.email.status + ':' + card.email.reason : '',
         ])
         .join('|');
     }
@@ -1677,6 +1775,7 @@
       }
     }
     section.classList.toggle('is-stale', stale);
+    safe(renderTabDot); // a valid signal while the swing tab is open: a dot on «Одоогийн дохио»
 
     if (tick && view.cardUpdate) {
       view.cardUpdate(tick);
@@ -1781,7 +1880,7 @@
     }
     if (rules.status === 'experimental') {
       setText($('rules-status'), 'Туршилтын');
-      setText($('rules-note'), 'Backtest хийгдээгүй');
+      setText($('rules-note'), backtestNote());
     } else {
       setText($('rules-status'), String(rules.status === undefined ? DASH : rules.status));
       setText($('rules-note'), '');
@@ -1874,8 +1973,12 @@
     view.logKey = key;
 
     const body = $('log-body');
-    const list = rows.map(function (row) {
+    const list = rows.map(function (row, i) {
       const tr = el('tr');
+      // A click (or Enter) moves the chart to this signal and draws its levels (focusSignal).
+      tr.setAttribute('data-i', String(i));
+      tr.setAttribute('tabindex', '0');
+      tr.title = 'Графикт энэ дохиог харуулах';
       tr.append(
         cell('time', fmtStamp(row.time, now)),
         cell('', sideWord(row.side)),
@@ -1901,6 +2004,7 @@
       parts.push('мэдээний шүүлтүүргүй');
     }
     setText($('log-count'), parts.join(' · '));
+    safe(markFocusedRows);
   }
 
   function renderAlerts() {
@@ -2141,6 +2245,12 @@
       setText(leftNode, narrow && leftText !== '' ? 'хаагдах хүртэл ' + leftText : '');
       show(leftNode, narrow && leftText !== '');
     }
+    // In the header too, beside the price (on a narrow chart it is in the O H L C row instead).
+    const headLeft = $('chart-left');
+    if (headLeft) {
+      setText(headLeft, !narrow && leftText !== '' ? chart.tf + ' хаагдах хүртэл ' + leftText : '');
+      show(headLeft, !narrow && leftText !== '');
+    }
     const key = text + '|' + back + '|' + label.price;
     if (key === label.key) {
       return;
@@ -2213,7 +2323,10 @@
           textColor: COLOR.dim,
           fontFamily: MONO,
           fontSize: 11,
-          attributionLogo: true, // the licence asks for the attribution
+          // The licence asks for the attribution: the page draws its own link under the chart
+          // (index.html .chart-attr, plain https, rel noopener noreferrer). The library's logo
+          // would put this page's host name into its link's query string.
+          attributionLogo: false,
         },
         grid: { vertLines: { color: COLOR.grid }, horzLines: { color: COLOR.grid } },
         // The candles keep the lower fifth for the volume bars, which have a scale of their own.
@@ -2251,10 +2364,11 @@
         priceLineStyle: LWC.LineStyle.SparseDotted, // thinner and sparser than the entry zone's lines
         priceLineWidth: 1,
         lastValueVisible: true,
-        // Keep SL and TP of the current signal inside the visible price range.
+        // Keep SL and TP of the current signal inside the visible price range, and the levels
+        // the user asked to see: an old signal's (focusSignal) and the swing levels (when on).
         autoscaleInfoProvider: function (original) {
           const info = original();
-          const levels = chart.levels;
+          const levels = allLevels();
           if (info !== null && info.priceRange && levels) {
             info.priceRange.minValue = Math.min(info.priceRange.minValue, levels.min);
             info.priceRange.maxValue = Math.max(info.priceRange.maxValue, levels.max);
@@ -2277,6 +2391,18 @@
         chart.api.timeScale().subscribeVisibleLogicalRangeChange(function () {
           safe(updateFollowButton);
         });
+      });
+      safe(function () {
+        // Full screen in or out: the chart's new size keeps the candles that were in view.
+        chart.api.timeScale().subscribeSizeChange(function () {
+          safe(applyHeldView);
+        });
+      });
+      safe(function () {
+        // A click on a grouped signal marker opens or closes its group (updateMarkers).
+        if (typeof chart.api.subscribeClick === 'function') {
+          chart.api.subscribeClick(onChartClick);
+        }
       });
     } catch (error) {
       chart.api = null;
@@ -2415,6 +2541,7 @@
     updateMarkers();
     renderLegend();
     safe(syncForecast);
+    safe(focusAfterLoad); // an old signal asked for on another timeframe: move to it now
   }
 
   function rememberBar(bar) {
@@ -2912,6 +3039,12 @@
     safe(updateFollowButton);
   }
 
+  /*
+   * The signal markers of the log, on the candle each signal falls in. Signals of one swing (the
+   * same leg id in /api/outcomes) are one marker with their count ("BUY ×3 ▸"); a click on it
+   * opens the group into its own markers ("BUY ×3 ▾" on the first), and a click on one of those
+   * closes it again (onChartClick). A signal without a known leg id is a marker of its own, as before.
+   */
   function updateMarkers() {
     if (!chart.markers) {
       return;
@@ -2919,10 +3052,11 @@
     const tf = chart.loadedTf;
     const log = state.snap && Array.isArray(state.snap.log) ? state.snap.log : [];
     const out = [];
+    chart.groupSpots = new Map(); // candle time -> [{key, side}]: where a click opens or closes a group
     if (tf && chart.bars.length) {
       const first = chart.bars[0].time;
       const last = chart.bars[chart.bars.length - 1].time;
-      const byKey = new Map();
+      const groups = new Map();
       let newest = true; // the log is newest first
       for (const row of log) {
         if (!row || !isNum(row.time) || (row.side !== 'BUY' && row.side !== 'SELL')) {
@@ -2938,29 +3072,118 @@
         if (at < first || at > last || !chart.index.has(at)) {
           continue;
         }
-        const key = at + row.side;
-        const known = byKey.get(key);
-        if (known) {
-          known.worded = known.worded || worded;
-        } else {
-          byKey.set(key, { at: at, side: row.side, worded: worded });
+        const leg = legOf(row.side, row.time);
+        const key = leg ? 'leg|' + row.side + '|' + leg : 'one|' + row.side + '|' + at;
+        let group = groups.get(key);
+        if (!group) {
+          group = { key: key, side: row.side, leg: leg, items: [] };
+          groups.set(key, group);
+        }
+        group.items.push({ at: at, worded: worded });
+      }
+      const singles = new Map();
+      for (const group of groups.values()) {
+        const many = group.leg !== null && group.items.length > 1;
+        let oldest = Infinity;
+        for (const item of group.items) {
+          oldest = Math.min(oldest, item.at);
+        }
+        if (many) {
+          for (const item of group.items) {
+            const spots = chart.groupSpots.get(item.at) || [];
+            spots.push({ key: group.key, side: group.side });
+            chart.groupSpots.set(item.at, spots);
+          }
+        }
+        if (many && !chart.openGroups.has(group.key)) {
+          out.push(markerOf(oldest, group.side, group.side + ' ×' + group.items.length + ' ▸', 'grp:' + group.key, 1.4));
+          continue;
+        }
+        // Opened: each signal of the swing numbered from the oldest ("BUY 1/3 ▾", "2/3", "3/3").
+        const order = group.items
+          .map(function (item) {
+            return item.at;
+          })
+          .sort(function (a, b) {
+            return a - b;
+          });
+        for (const item of group.items) {
+          const id = many ? 'grp:' + group.key + '#' + item.at : 'one:' + item.at + group.side;
+          let text = item.worded ? group.side : '';
+          if (many) {
+            const n = order.indexOf(item.at) + 1;
+            text = n === 1 ? group.side + ' 1/' + order.length + ' ▾' : n + '/' + order.length;
+          }
+          const known = singles.get(id);
+          if (known) {
+            known.text = known.text || text;
+          } else {
+            singles.set(id, { at: item.at, side: group.side, text: text, id: id });
+          }
         }
       }
-      for (const item of byKey.values()) {
-        const buy = item.side === 'BUY';
-        out.push({
-          time: toChartTime(item.at),
-          position: buy ? 'belowBar' : 'aboveBar',
-          shape: buy ? 'arrowUp' : 'arrowDown',
-          color: buy ? COLOR.up : COLOR.down,
-          text: item.worded ? item.side : '',
-        });
+      for (const item of singles.values()) {
+        out.push(markerOf(item.at, item.side, item.text, item.id, 1));
       }
       out.sort(function (a, b) {
         return a.time - b.time;
       });
     }
     chart.markers.setMarkers(out);
+  }
+
+  function markerOf(at, side, text, id, size) {
+    const buy = side === 'BUY';
+    return {
+      time: toChartTime(at),
+      position: buy ? 'belowBar' : 'aboveBar',
+      shape: buy ? 'arrowUp' : 'arrowDown',
+      color: buy ? COLOR.up : COLOR.down,
+      text: text,
+      id: id,
+      size: size,
+    };
+  }
+
+  /* The leg id (swing) of a sent signal, from the outcomes answers; null when not known. */
+  function legOf(side, time) {
+    const leg = panels.legs.map.get(side + '|' + time);
+    return typeof leg === 'string' && leg !== '' ? leg : null;
+  }
+
+  /*
+   * A click on the chart: on a grouped marker it opens or closes that group. The library names
+   * the marker under the pointer (hoveredObjectId) only on its arrow; a click in the band where
+   * the arrow and its words stand (below a BUY candle, above a SELL candle) counts too, so the
+   * small arrow need not be hit exactly (a finger on a phone).
+   */
+  function onChartClick(param) {
+    const id = param && param.hoveredObjectId;
+    let key = null;
+    if (typeof id === 'string' && id.indexOf('grp:') === 0) {
+      key = id.slice(4).split('#')[0];
+    } else if (param && isNum(param.time) && param.point && isNum(param.point.y) && chart.groupSpots) {
+      const time = param.time - chart.shift;
+      const at = chart.index.get(time);
+      const bar = at === undefined ? null : chart.bars[at];
+      for (const spot of bar ? chart.groupSpots.get(time) || [] : []) {
+        const y = chart.series.priceToCoordinate(spot.side === 'BUY' ? bar.low : bar.high);
+        const reach = 44 * (chart.fontScale || 1); // the arrow and one line of words
+        if (isNum(y) && (spot.side === 'BUY' ? param.point.y >= y && param.point.y <= y + reach : param.point.y <= y && param.point.y >= y - reach)) {
+          key = spot.key;
+          break;
+        }
+      }
+    }
+    if (key === null) {
+      return;
+    }
+    if (chart.openGroups.has(key)) {
+      chart.openGroups.delete(key);
+    } else {
+      chart.openGroups.add(key);
+    }
+    safe(updateMarkers);
   }
 
   /* TP and SL (dashed) and the entry zone (dotted) while the card is a signal; nothing otherwise. */
@@ -3629,6 +3852,9 @@
     }
     const width = chart.api.timeScale().width();
     const last = chart.bars[chart.bars.length - 1];
+    const k = chart.fontScale || 1; // full screen: larger labels
+    const boxWidth = LEVEL_BOX_WIDTH * k;
+    const boxHeight = LEVEL_BOX_HEIGHT * k;
     const ys = [levels.min, levels.max].map(function (price) {
       return chart.series.priceToCoordinate(price);
     });
@@ -3637,17 +3863,17 @@
       return null; // not laid out yet: no pixel answer
     }
     return ys.map(function (y, i) {
-      const box = { left: width - LEVEL_BOX_WIDTH, top: y - LEVEL_BOX_HEIGHT / 2, bottom: y + LEVEL_BOX_HEIGHT / 2 };
+      const box = { left: width - boxWidth, top: y - boxHeight / 2, bottom: y + boxHeight / 2 };
       others.forEach(function (other, j) {
-        if (j === i || !isNum(other) || Math.abs(other - y) >= LEVEL_BOX_HEIGHT) {
+        if (j === i || !isNum(other) || Math.abs(other - y) >= boxHeight) {
           return;
         }
         // Crowded: the label is moved away from the other one (either way when they are level).
         if (other <= y) {
-          box.bottom += LEVEL_BOX_HEIGHT;
+          box.bottom += boxHeight;
         }
         if (other >= y) {
-          box.top -= LEVEL_BOX_HEIGHT;
+          box.top -= boxHeight;
         }
       });
       return box;
@@ -3683,6 +3909,7 @@
       const arrows = card && card.kind === 'signal' ? card.side : null;
       const start = arrows === 'SELL' ? 'belowBar' : arrows === 'BUY' ? 'aboveBar' : down ? 'aboveBar' : 'belowBar';
       places.push({ time: p.made_at - STEP[FORECAST_TF], price: p.base_price, first: start });
+      const k = chart.fontScale || 1;
       for (const place of places) {
         const x = chart.api.timeScale().timeToCoordinate(toChartTime(place.time));
         const y = chart.series.priceToCoordinate(place.price);
@@ -3690,10 +3917,10 @@
           continue;
         }
         for (const side of place.first === 'aboveBar' ? ['aboveBar', 'belowBar'] : ['belowBar', 'aboveBar']) {
-          const top = side === 'aboveBar' ? y - WORD_FAR : y + WORD_NEAR;
-          const bottom = side === 'aboveBar' ? y - WORD_NEAR : y + WORD_FAR;
+          const top = side === 'aboveBar' ? y - WORD_FAR * k : y + WORD_NEAR * k;
+          const bottom = side === 'aboveBar' ? y - WORD_NEAR * k : y + WORD_FAR * k;
           const covered = boxes.some(function (box) {
-            return x + WORD_HALF_WIDTH > box.left && bottom > box.top && top < box.bottom;
+            return x + WORD_HALF_WIDTH * k > box.left && bottom > box.top && top < box.bottom;
           });
           if (!covered) {
             return { time: place.time, side: side };
@@ -3968,6 +4195,2826 @@
     }
     safe(renderLiveState);
     safe(syncForecast); // another timeframe, or M15 not loaded yet: no line until it fits again
+  }
+
+  // ---------------------------------------- panels: outcomes, swing, backtest (docs/WEB.md)
+
+  /*
+   * Three answers of the server shown beside the chart. None of them takes part in a signal:
+   *  - GET /api/outcomes: the signal journal's simulated outcomes («Симуляц»), with the old
+   *    reference touch kept apart («Жишиг түвшний хүрэлт», never in the P&L numbers);
+   *  - GET /api/swing: the next-swing view of the last closed M15 candle (experimental);
+   *  - GET /api/backtest: the Phase 4 backtest summary.
+   * They are asked for by the watchdog when due (panelTick): after an M15 candle closed (the
+   * journal works on its own thread, so a few seconds later), and otherwise now and then.
+   * Nothing is asked for while the page is hidden. Server strings go through textContent only.
+   */
+  const PANEL_EVERY_MS = { outcomes: 60000, legs: 120000, swing: 120000, backtest: 1800000 };
+  const PANEL_AFTER_CLOSE_MS = 5000; // after a candle closed: the journal and the swing view have moved on
+  const PANEL_FAIL_PAUSE_MS = 30000; // a failed answer is asked again this much later (or the server's Retry-After)
+  const PANEL_RETRY_MIN_MS = 5000; // a Retry-After shorter than this is not obeyed more often
+  const PANEL_RETRY_MAX_MS = 300000;
+  const OUT_ROWS_SHOWN = 200; // rows drawn in the outcomes table; the counts cover them all
+  const PERIODS = ['today', '7d', '30d', 'all'];
+  const SIDES = ['BUY', 'SELL', 'all'];
+  const ORIGINS = ['announced', 'all']; // «Зөвхөн зарласан» (the signals this server announced) or «Бүгд»
+  const BACKTEST_REPORT = 'docs/reports/2026-11-24-phase4-backtest.md'; // backend/scripts/backtest.py REPORT
+
+  function storedChoice(key, allowed, fallback) {
+    const kept = readStore(key);
+    return allowed.indexOf(kept) !== -1 ? kept : fallback;
+  }
+
+  const panels = {
+    candle: null, // open time of the newest closed M15 candle the ticks showed
+    candleWall: 0, // Date.now() when it changed
+    // Each job: seq = the number of its latest request (an older answer is dropped); error = why the
+    // latest one failed ({kind, status, code}), shown with «Дахин оролдох»; retryAt = when it is due again.
+    out: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, want: false, key: '', viewKey: '' },
+    legs: { map: new Map(), at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0 },
+    swing: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, signalKey: null, viewKey: '', detailsOpen: false },
+    bt: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, viewKey: '', helpOpen: false },
+    // GET /api/news: one answer for the tile, the calendar card, the banner and the digest card. serverAt:
+    // the server's time when it answered (gotWall: Date.now() then); snapKey: the snapshot's news summary.
+    news: {
+      data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, want: false, version: 0,
+      serverAt: null, gotWall: 0, snapKey: null, viewKey: '', bannerKey: '', digestKey: '',
+      all: readStore(STORE.newsAll) === '1',
+    },
+    open: readStore(STORE.outOpen) !== '0',
+    period: storedChoice(STORE.outPeriod, PERIODS, '7d'),
+    side: storedChoice(STORE.outSide, SIDES, 'all'),
+    origin: storedChoice(STORE.outOrigin, ORIGINS, 'announced'),
+    tab: storedChoice(STORE.tab, ['swing', 'signal'], 'signal'),
+  };
+
+  function fmtPct(share, digits) {
+    return isNum(share) ? (share * 100).toFixed(digits === undefined ? 1 : digits) + '%' : DASH;
+  }
+
+  function fmtR(value) {
+    return isNum(value) ? fmtSigned(value, 2) + ' R' : DASH;
+  }
+
+  function fmtInterval(pair, format) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !isNum(pair[0]) || !isNum(pair[1])) {
+      return '';
+    }
+    return '[' + format(pair[0]) + ' … ' + format(pair[1]) + ']';
+  }
+
+  function zoneName() {
+    return state.offset === 8 ? 'Улаанбаатар' : 'UTC' + fmtSigned(state.offset, 0);
+  }
+
+  /* "08:30:05 UTC" */
+  function fmtUtcClock(seconds) {
+    if (!isNum(seconds)) {
+      return DASH;
+    }
+    const d = new Date(seconds * 1000);
+    return pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()) + ':' + pad2(d.getUTCSeconds()) + ' UTC';
+  }
+
+  function countOf(value) {
+    return Number.isInteger(value) && value >= 0 ? fmtCount(value) : DASH;
+  }
+
+  /* What went wrong with a panel's request: {kind: 'timeout' | 'network' | 'http' | 'shape', status, code}. */
+  function panelFailure(error) {
+    if (error && isNum(error.status)) {
+      return { kind: 'http', status: error.status, code: typeof error.code === 'string' ? error.code : null };
+    }
+    if (error && error.message === 'timeout') {
+      return { kind: 'timeout', status: null, code: null };
+    }
+    if (error instanceof TypeError) {
+      return { kind: 'network', status: null, code: null }; // fetch itself failed: no connection
+    }
+    return { kind: 'shape', status: null, code: null }; // an answer the page cannot read
+  }
+
+  /*
+   * One GET for a panel. Each request gets the next sequence number; only the answer to the latest
+   * one is taken, so a late answer to an older request (an earlier filter) never overwrites the
+   * newest choice. A failure is kept as job.error (the panel shows it with «Дахин оролдох») and the
+   * job is due again after PANEL_FAIL_PAUSE_MS or the server's Retry-After. A 401 leaves the page.
+   * Resolves to true when the answer was taken.
+   */
+  async function runPanelJob(job, url, take) {
+    const seq = job.seq + 1;
+    job.seq = seq;
+    job.busy = true;
+    job.at = Date.now();
+    try {
+      const body = await getJSON(url);
+      if (seq !== job.seq) {
+        return false; // a newer request was sent meanwhile: this answer is old
+      }
+      take(body);
+      job.fail = 0;
+      job.error = null;
+      job.retryAt = 0;
+      return true;
+    } catch (error) {
+      if (seq === job.seq && !(error instanceof AuthError)) {
+        const now = Date.now();
+        const asked = error && isNum(error.retryAfter) ? error.retryAfter * 1000 : PANEL_FAIL_PAUSE_MS;
+        job.fail = now;
+        job.error = panelFailure(error);
+        job.retryAt = now + Math.min(PANEL_RETRY_MAX_MS, Math.max(PANEL_RETRY_MIN_MS, asked));
+      }
+      return false;
+    } finally {
+      if (seq === job.seq) {
+        job.busy = false;
+      }
+    }
+  }
+
+  /* «Дахин оролдох»: the job is due at once. */
+  function retryPanel(job) {
+    job.retryAt = 0;
+    job.fail = 0;
+    job.at = 0;
+    if (job === panels.out || job === panels.news) {
+      job.want = true;
+    }
+    safe(panelTick);
+  }
+
+  function panelErrorText(error) {
+    if (!error) {
+      return '';
+    }
+    if (error.kind === 'timeout') {
+      return 'Сервер ' + Math.round(REQUEST_TIMEOUT_MS / 1000) + ' секундэд хариу өгсөнгүй.';
+    }
+    if (error.kind === 'network') {
+      return 'Сервертэй холбогдож чадсангүй.';
+    }
+    if (error.kind === 'shape') {
+      return 'Серверийн хариуг уншиж чадсангүй.';
+    }
+    if (error.code === 'journal_unavailable') {
+      return 'Дохионы журналын файлыг (data/signals.db) уншиж чадсангүй: өөр программ түгжсэн байж магадгүй.';
+    }
+    if (error.code === 'readings_unavailable') {
+      return 'Уншилтын файлыг (data/price_compare.csv) нээж чадсангүй: өөр программ (жишээ нь Excel) түгжсэн байж магадгүй.';
+    }
+    if (error.status === 503) {
+      return 'Сервер энэ хэсгийг одоогоор өгч чадахгүй байна (503).';
+    }
+    if (error.status >= 500) {
+      return 'Серверийн алдаа (код ' + error.status + ').';
+    }
+    return 'Хариу авч чадсангүй (код ' + error.status + ').';
+  }
+
+  /* The error line of a panel: what failed, when it is asked again, and «Дахин оролдох». `later`: the
+     words for when it is asked again by itself (default: on the panel's own schedule). */
+  function panelErrorNode(job, lead, later) {
+    const box = el('div', 'panel-error');
+    box.setAttribute('role', 'status');
+    box.appendChild(icon('warn', 16, 2.4));
+    box.appendChild(
+      el('span', 'panel-error-text', lead + ' ' + panelErrorText(job.error) + ' ' + (later || 'Автоматаар дахин оролдоно.'))
+    );
+    const button = el('button', 'btn btn-small', 'Дахин оролдох');
+    button.type = 'button';
+    button.addEventListener('click', function () {
+      retryPanel(job);
+    });
+    box.appendChild(button);
+    return box;
+  }
+
+  function panelDue(job, every) {
+    if (job.busy || state.leaving) {
+      return false;
+    }
+    const now = Date.now();
+    if (job.retryAt && now < job.retryAt) {
+      return false;
+    }
+    if (job.error) {
+      return true; // the pause after a failure is over: asked again now, not a whole interval later
+    }
+    if (job.at === 0) {
+      return true;
+    }
+    if (panels.candleWall > job.at && now - panels.candleWall >= PANEL_AFTER_CLOSE_MS) {
+      return true; // an M15 candle closed after the last answer
+    }
+    return now - job.at >= every;
+  }
+
+  /* The newest closed M15 candle of the tick: when it changes, the panels are due again. */
+  function noteCandle() {
+    const list = state.tick && state.tick.bars && Array.isArray(state.tick.bars.M15) ? state.tick.bars.M15 : [];
+    let newest = null;
+    for (const bar of list) {
+      if (bar && isNum(bar.time) && bar.closed !== false && (newest === null || bar.time > newest)) {
+        newest = bar.time;
+      }
+    }
+    if (newest !== null && newest !== panels.candle) {
+      if (panels.candle !== null) {
+        panels.candleWall = Date.now();
+      }
+      panels.candle = newest;
+    }
+  }
+
+  function outcomesUrl(period, side, origin) {
+    return (
+      '/api/outcomes?period=' + encodeURIComponent(period) + '&side=' + encodeURIComponent(side) +
+      '&origin=' + encodeURIComponent(origin)
+    );
+  }
+
+  /* Leg ids of the rows of an outcomes answer, for grouping the markers. */
+  function takeLegs(body) {
+    if (!body || !Array.isArray(body.rows)) {
+      return;
+    }
+    const map = panels.legs.map;
+    if (map.size > 5000) {
+      map.clear();
+    }
+    let changed = false;
+    for (const row of body.rows) {
+      if (!row || (row.side !== 'BUY' && row.side !== 'SELL') || !isNum(row.signal_time)) {
+        continue;
+      }
+      const key = row.side + '|' + row.signal_time;
+      const leg = typeof row.leg_id === 'string' && row.leg_id !== '' && row.leg_id.length <= 64 ? row.leg_id : null;
+      if (map.get(key) !== leg) {
+        map.set(key, leg);
+        changed = true;
+      }
+    }
+    panels.legs.at = Date.now();
+    panels.legs.fail = 0;
+    if (changed) {
+      safe(updateMarkers);
+    }
+  }
+
+  function panelTick() {
+    if (!state.snap || state.leaving || document.visibilityState === 'hidden') {
+      return; // nobody looks: asked again when the page shows
+    }
+    noteCandle();
+    const out = panels.out;
+    const key = panels.period + '|' + panels.side + '|' + panels.origin;
+    const markersFromOut = panels.open && key === '7d|all|all'; // the table's answer gives the legs too
+    // A new choice is asked for at once, also while an older request is on its way (its answer is
+    // then dropped: runPanelJob's sequence number).
+    if (panels.open && (out.key !== key || (!out.busy && (out.want || panelDue(out, PANEL_EVERY_MS.outcomes))))) {
+      out.want = false;
+      out.key = key;
+      const period = panels.period;
+      const side = panels.side;
+      const origin = panels.origin;
+      runPanelJob(out, outcomesUrl(period, side, origin), function (body) {
+        if (!body || typeof body !== 'object' || !body.stats || typeof body.stats !== 'object') {
+          throw new Error('outcomes: not the expected answer');
+        }
+        if (origin === 'all') {
+          takeLegs(body); // the markers group every sent signal, announced or not
+        }
+        if (period === panels.period && side === panels.side && origin === panels.origin) {
+          out.data = body;
+        }
+      }).then(function () {
+        safe(renderOutcomes); // the answer, or the error line
+      });
+    }
+    const legs = panels.legs;
+    if (!markersFromOut && panelDue(legs, PANEL_EVERY_MS.legs)) {
+      runPanelJob(legs, outcomesUrl('7d', 'all', 'all'), takeLegs);
+    }
+    const swing = panels.swing;
+    const card = state.tick && state.tick.card;
+    const signalKey = card && card.kind === 'signal' ? card.side + '|' + card.time : '';
+    if (!swing.busy && (swing.signalKey !== signalKey || panelDue(swing, PANEL_EVERY_MS.swing))) {
+      swing.signalKey = signalKey; // the agreement belongs to the signal on the card
+      runPanelJob(swing, '/api/swing', function (body) {
+        if (!body || typeof body !== 'object') {
+          throw new Error('swing: not the expected answer');
+        }
+        swing.data = body;
+        safe(syncSwingLines);
+      }).then(function () {
+        safe(renderSwing); // the answer, or the error line
+      });
+    }
+    const news = panels.news;
+    const snapKey = newsSnapKey();
+    if (news.snapKey !== null && snapKey !== news.snapKey) {
+      news.want = true; // a window began or ended, the next event or the calendar state changed
+    }
+    news.snapKey = snapKey;
+    if (!news.busy && (news.want || panelDue(news, NEWS_EVERY_MS))) {
+      news.want = false;
+      runPanelJob(news, '/api/news', takeNews).then(function () {
+        renderNewsAll(); // the answer, or the error line
+      });
+    }
+    const bt = panels.bt;
+    if (panelDue(bt, PANEL_EVERY_MS.backtest) && (bt.at === 0 || Date.now() - bt.at >= PANEL_EVERY_MS.backtest || bt.data === null || bt.error)) {
+      runPanelJob(bt, '/api/backtest', function (body) {
+        if (!body || typeof body !== 'object') {
+          throw new Error('backtest: not the expected answer');
+        }
+        bt.data = body;
+      }).then(function () {
+        safe(renderBacktest);
+        safe(renderRules);
+      });
+    }
+  }
+
+  // ----- «Дохионы үр дүн»
+
+  const OUT_COUNTS = [
+    ['total', 'Нийт'],
+    ['pending_entry', 'Орохыг хүлээж буй'],
+    ['no_entry', 'Оролтгүй дууссан'],
+    ['open', 'Нээлттэй'],
+    ['win', 'Ашигтай'],
+    ['loss', 'Алдагдалтай'],
+    ['breakeven', 'Тэнцсэн'],
+    ['uncertain', 'Тодорхойгүй'],
+  ];
+  const OUT_STATE = {
+    pending_entry: ['Орохыг хүлээж буй', 'tag-neutral'],
+    no_entry: ['Оролтгүй дууссан', 'tag-neutral'],
+    open: ['Нээлттэй', 'tag-warn'],
+    win: ['Ашигтай', 'tag-up'],
+    loss: ['Алдагдалтай', 'tag-down'],
+    breakeven: ['Тэнцсэн', 'tag-neutral'],
+    uncertain: ['Тодорхойгүй', 'tag-warn'],
+  };
+  const EXIT_WORDS = { tp: 'TP', sl: 'SL', time: '24 цаг өнгөрсөн' };
+  // The row's origin as a small badge: [word, tag class, explanation].
+  const ORIGIN_BADGES = {
+    live: ['Зарласан', 'tag-info', 'Сервер ажиллаж байхад хаагдсан лаан дээр гарч, тэр даруй зарлагдсан (хуудас, хөтчийн мэдэгдэл, и-мэйл).'],
+    late: ['Хоцорсон', 'tag-warn', 'Сервер шийдэх үед хүчинтэй хугацаа нь аль хэдийн дууссан: зарлаагүй.'],
+    replay: ['Дахин тооцсон', 'tag-neutral', 'Сервер асах үед түүхээс дахин тооцсон: энэ удаа зарлаагүй.'],
+  };
+  const ORIGIN_NAMES = { live: 'зарласан', late: 'хоцорсон', replay: 'дахин тооцсон' };
+
+  function originNode(origin) {
+    const badge = pick(ORIGIN_BADGES, origin);
+    if (!badge) {
+      return el('span', 'dim', DASH);
+    }
+    const tag = el('span', 'tag ' + badge[1], badge[0]);
+    tag.title = badge[2];
+    return tag;
+  }
+
+  /* Which origins the counts include, in words. */
+  function originsText(data) {
+    const list = Array.isArray(data.origins) ? data.origins.filter(function (o) { return pick(ORIGIN_NAMES, o); }) : [];
+    if (!list.length) {
+      return 'гарал тодорхойгүй';
+    }
+    if (data.origin === 'announced' && list.length === 1 && list[0] === 'live') {
+      return 'зөвхөн зарласан дохио';
+    }
+    return 'гарал: ' + list.map(function (o) { return ORIGIN_NAMES[o]; }).join(', ');
+  }
+  const PERIOD_WORDS = { today: 'Өнөөдөр', '7d': 'Сүүлийн 7 хоног', '30d': 'Сүүлийн 30 хоног', all: 'Бүх хугацаа' };
+
+  // Why an outcome is uncertain (core/simulate.py); only no_fine_data, fine_incomplete and
+  // missing_candles are tried again (journal.RETRY_REASONS), the other two stay as they are.
+  const UNCERTAIN_WHY = {
+    no_fine_data: 'Нэг M15 лаанд хоёр үйл явдал давхцсан, M1 лаа хараахан алга. Дараа дахин шалгана.',
+    fine_incomplete: 'Нэг M15 лаанд хоёр үйл явдал давхцсан, M1 лаа 15 минутыг бүрэн хамраагүй. Дараа дахин шалгана.',
+    missing_candles: '15 минутын лаа дутсан (арилжаа нээлттэй үед, эсвэл орох хугацаанд). Дараа дахин шалгана.',
+    fine_tie: 'Нэг M1 лаанд ч хоёр үйл явдал давхцсан тул аль нь түрүүлснийг мэдэх боломжгүй. Тодорхойгүй хэвээр үлдэнэ.',
+    fine_mismatch: 'M1 лаа M15 лаатай таарахгүй байна. Тодорхойгүй хэвээр үлдэнэ.',
+  };
+
+  function outStateNode(outcome) {
+    const word = pick(OUT_STATE, outcome.state);
+    const tag = el('span', 'tag ' + (word ? word[1] : 'tag-neutral'), word ? word[0] : DASH);
+    if (outcome.resolved_by === 'M1') {
+      tag.title = 'Нэг M15 лаанд хоёр үйл явдал давхцсаныг M1 лаагаар шийдсэн';
+      tag.textContent = tag.textContent + ' · M1';
+    } else if (outcome.state === 'uncertain') {
+      tag.title = pick(UNCERTAIN_WHY, outcome.uncertain_reason) || 'Лаагаар үр дүнг шийдэж чадаагүй.';
+    }
+    return tag;
+  }
+
+  function exitText(outcome, now) {
+    const reason = pick(EXIT_WORDS, outcome.exit_reason);
+    if (!reason || !isNum(outcome.exit_price)) {
+      return DASH;
+    }
+    return reason + ' ' + fmtPrice(outcome.exit_price) + (isNum(outcome.exit_time) ? ' · ' + fmtStamp(outcome.exit_time, now) : '');
+  }
+
+  function referenceNode(reference, now) {
+    if (!reference || (reference.kind !== 'tp' && reference.kind !== 'sl')) {
+      return el('span', 'dim', DASH);
+    }
+    // Neutral on purpose: a reference touch is not a result of the simulation.
+    return el(
+      'span',
+      'tag tag-neutral',
+      (reference.kind === 'tp' ? 'TP-д хүрсэн' : 'SL-д хүрсэн') + (isNum(reference.time) ? ' · ' + fmtStamp(reference.time, now) : '')
+    );
+  }
+
+  function swingFlagsText(swing) {
+    if (!swing || typeof swing !== 'object') {
+      return DASH;
+    }
+    const word = function (value) {
+      return value === true ? 'тийм' : value === false ? 'үгүй' : DASH;
+    };
+    return 'F1 ' + word(swing.f1) + ' · F2 ' + word(swing.f2);
+  }
+
+  function renderOutcomes() {
+    const out = panels.out;
+    const data = out.data;
+    const now = estimatedNow();
+    const key = JSON.stringify([data, state.offset, now === null ? '' : dayIndex(now), panels.open, out.error]);
+    if (key === out.viewKey) {
+      return;
+    }
+    out.viewKey = key;
+    const stats = data && data.stats && typeof data.stats === 'object' ? data.stats : null;
+    show($('out-sim'), Boolean(data) && data.label === 'simulation');
+    const cost = data && data.cost && typeof data.cost === 'object' ? data.cost : null;
+    setText(
+      $('out-cost'),
+      cost && isNum(cost.usd)
+        ? (typeof cost.label === 'string' ? cost.label : 'зардал') + ' ' + cost.usd.toFixed(2) + ' USD/oz'
+        : ''
+    );
+    const host = $('out-stats');
+    if (!stats) {
+      // The first answer for this choice: loading, or why it could not be had (not the same words).
+      host.replaceChildren(out.error ? panelErrorNode(out, 'Дохионы үр дүнг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
+      show($('out-wrap'), false);
+      show($('out-empty'), false);
+      renderShadow(null);
+      return;
+    }
+    const counts = el('div', 'out-counts');
+    for (const item of OUT_COUNTS) {
+      const box = el('div', 'out-count');
+      box.append(el('span', 'out-count-label', item[1]), el('span', 'out-count-value', countOf(stats[item[0]])));
+      counts.appendChild(box);
+    }
+    const closed = Number.isInteger(stats.n_closed) ? stats.n_closed : null;
+    const summary = el('div', 'out-summary');
+    const rate = el('span');
+    rate.append('Win rate ', el('strong', null, fmtPct(stats.win_rate)), ' (n = ' + (closed === null ? DASH : fmtCount(closed)) + ' хаагдсан)');
+    const avg = el('span');
+    avg.append('Дундаж цэвэр R ', el('strong', 'tone-' + (toneOf(stats.avg_net_r) === 'zero' ? 'muted' : toneOf(stats.avg_net_r)), fmtR(stats.avg_net_r)), ' (n = ' + (closed === null ? DASH : fmtCount(closed)) + ')');
+    const share = el('span');
+    share.append('Оролтгүй дууссан ', el('strong', null, fmtPct(stats.no_entry_share)));
+    summary.append(rate, avg, share);
+    const period = data.period && typeof data.period === 'object' ? data.period : {};
+    let span = pick(PERIOD_WORDS, period.name) || DASH;
+    if (isNum(period.start) && isNum(period.end)) {
+      // The end of today, 7 and 30 days is the moment of the answer: "now".
+      const end = isNum(now) && Math.abs(period.end - now) < 300 ? 'одоо' : fmtStamp(period.end, now);
+      span += ': ' + fmtStamp(period.start, now) + ' – ' + end + ' (' + zoneName() + ')';
+    }
+    const sideWords = data.side === 'BUY' ? 'зөвхөн BUY' : data.side === 'SELL' ? 'зөвхөн SELL' : 'BUY ба SELL';
+    const note = el(
+      'div',
+      'panel-note',
+      span + ' · ' + sideWords + ' · ' + originsText(data) +
+        ' · хаагдсан = ашигтай + алдагдалтай + тэнцсэн; win rate, дундаж R нь зөвхөн тэдгээр дээр'
+    );
+    const parts = [counts, summary, note];
+    if (out.error) {
+      parts.unshift(panelErrorNode(out, 'Сүүлийн шинэчлэл амжилтгүй, доорх нь өмнөх хариу.'));
+    }
+    host.replaceChildren.apply(host, parts);
+
+    const rows = Array.isArray(data.rows) ? data.rows.filter(function (row) { return row && typeof row === 'object'; }) : [];
+    const shown = rows.slice(0, OUT_ROWS_SHOWN);
+    const body = $('out-rows');
+    body.replaceChildren.apply(
+      body,
+      shown.map(function (row, i) {
+        const outcome = row.outcome && typeof row.outcome === 'object' ? row.outcome : {};
+        const tr = el('tr');
+        tr.setAttribute('data-i', String(i));
+        tr.setAttribute('tabindex', '0');
+        tr.title = 'Графикт энэ дохиог харуулах';
+        const net = el('span', 'tone-' + (toneOf(outcome.net_r) === 'zero' ? 'muted' : toneOf(outcome.net_r)), fmtR(outcome.net_r));
+        tr.append(
+          cell('time', fmtStamp(row.signal_time, now)),
+          cell('', sideWord(row.side)),
+          cell('', outStateNode(outcome)),
+          cell('num', fmtPrice(row.zone_low) + EN_DASH + fmtPrice(row.zone_high)),
+          cell('num', fmtPrice(outcome.fill_price)),
+          cell('', exitText(outcome, now)),
+          cell('num', net),
+          cell('', referenceNode(row.reference, now)),
+          cell('', swingFlagsText(row.swing)),
+          cell('', originNode(row.origin))
+        );
+        return tr;
+      })
+    );
+    out.rows = shown;
+    show($('out-wrap'), shown.length > 0);
+    const empty = $('out-empty');
+    setText(
+      empty,
+      rows.length === 0
+        ? (data.origin === 'announced' ? 'Энэ хугацаанд зарласан дохио алга. «Бүгд»-ийг сонговол хоцорсон, дахин тооцсон дохио ч харагдана.' : 'Энэ хугацаанд илгээгдсэн дохио алга.')
+        : rows.length > shown.length
+          ? 'Сүүлийн ' + shown.length + ' мөрийг харуулж байна (нийт ' + rows.length + '). Тоонууд бүгдийг хамарна.'
+          : ''
+    );
+    show(empty, rows.length === 0 || rows.length > shown.length);
+    renderShadow(data);
+    safe(markFocusedRows);
+  }
+
+  // ----- «Ажиглалт: E1» (GET /api/outcomes "shadow"; observed only, never announced)
+
+  const SHADOW_ENOUGH = 100; // closed trades before any conclusion (the owner's rule of 2026-11-25)
+
+  function shadowLine(label, stats) {
+    const line = el('div');
+    const closed = Number.isInteger(stats.n_closed) ? stats.n_closed : null;
+    line.append(
+      el('strong', null, label + ': '),
+      'хаагдсан ' + (closed === null ? DASH : fmtCount(closed)) + ' · win rate ' + fmtPct(stats.win_rate) + ' · дундаж цэвэр R ',
+      el('strong', 'tone-' + (toneOf(stats.avg_net_r) === 'zero' ? 'muted' : toneOf(stats.avg_net_r)), fmtR(stats.avg_net_r))
+    );
+    return line;
+  }
+
+  function renderShadow(data) {
+    const box = $('out-shadow');
+    const shadow = data && data.shadow && typeof data.shadow === 'object' ? data.shadow : null;
+    const e1 = shadow && shadow.e1 && typeof shadow.e1 === 'object' ? shadow.e1 : null;
+    if (!e1 || e1.announced !== false) {
+      box.replaceChildren();
+      show(box, false);
+      return;
+    }
+    const tp = isNum(e1.tp_atr) ? e1.tp_atr.toFixed(1) : DASH;
+    const head = el('div', 'shadow-head');
+    head.append(el('span', null, 'Ажиглалт: ' + (typeof e1.label === 'string' ? e1.label : 'E1') + ' (TP ' + tp + ' ATR) · зарлагдахгүй'));
+    const tag = el('span', 'tag tag-neutral', 'Зөвхөн хэмжилт');
+    tag.title = 'Энэ хувилбар дохио үүсгэхгүй, өөрчлөхгүй; карт, мэдэгдэл, и-мэйл, графикийн тэмдэглэгээ байхгүй.';
+    head.appendChild(tag);
+    const nodes = [head];
+    nodes.push(
+      el(
+        'div',
+        'shadow-note',
+        'Ижил дохио, зөвхөн TP-г холдуулсан: TP = ' + tp + ' × ATR, SL = ' + (isNum(e1.sl_atr) ? e1.sl_atr.toFixed(1) : DASH) +
+          ' × ATR (одоогийн дүрэм TP = 2.0 × ATR). Зөвхөн танд зарласан дохиог тоолно.'
+      )
+    );
+    if (!isNum(e1.started_at)) {
+      nodes.push(el('div', null, 'Ажиглалт хараахан эхлээгүй: сервер дараагийн шинэчлэлээр эхлүүлнэ.'));
+    } else {
+      nodes.push(el('div', null, 'Эхэлсэн: ' + fmtDateTime(e1.started_at) + ' (' + zoneName() + '). Түүнээс өмнөх дохиог тоолохгүй.'));
+      const stats = e1.stats && typeof e1.stats === 'object' ? e1.stats : {};
+      const main = e1.main_stats_same_signals && typeof e1.main_stats_same_signals === 'object' ? e1.main_stats_same_signals : {};
+      const rows = el('div', 'shadow-rows');
+      rows.append(shadowLine('E1', stats), shadowLine('Одоогийн дүрэм (ижил дохио дээр)', main));
+      nodes.push(rows);
+      const closed = Number.isInteger(stats.n_closed) ? stats.n_closed : 0;
+      nodes.push(el('div', 'shadow-note', 'Одоогоор ' + fmtCount(closed) + ' / ' + SHADOW_ENOUGH + ' хаагдсан (энэ хугацааны шүүлтүүрээр).'));
+    }
+    nodes.push(
+      el('div', null, 'Энэ нь баталгаа биш: шинэ өгөгдөл цуглуулж байна. Хангалттай (100-аас дээш хаагдсан) болохоос өмнө дүгнэлт хийхгүй.')
+    );
+    nodes.push(
+      el(
+        'div',
+        'shadow-note',
+        'Яагаад: урьдчилан бүртгэсэн 2 судалгаанд 33 хувилбараас аль нь ч тэнцээгүй; E1 хамгийн өндөр дундажтай байсан ч мөн тэнцээгүй.'
+      )
+    );
+    box.replaceChildren.apply(box, nodes);
+    show(box, true);
+  }
+
+  function setOutOpen(open) {
+    panels.open = open;
+    writeStore(STORE.outOpen, open ? '1' : '0');
+    const toggle = $('out-toggle');
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    show($('out-body'), open);
+    if (open) {
+      safe(panelTick);
+    }
+  }
+
+  function renderOutFilters() {
+    for (const button of $('out-period').querySelectorAll('[data-period]')) {
+      button.setAttribute('aria-pressed', button.getAttribute('data-period') === panels.period ? 'true' : 'false');
+    }
+    for (const button of $('out-side').querySelectorAll('[data-side]')) {
+      button.setAttribute('aria-pressed', button.getAttribute('data-side') === panels.side ? 'true' : 'false');
+    }
+    for (const button of $('out-origin').querySelectorAll('[data-origin]')) {
+      button.setAttribute('aria-pressed', button.getAttribute('data-origin') === panels.origin ? 'true' : 'false');
+    }
+  }
+
+  function chooseOutFilter(period, side, origin) {
+    if (PERIODS.indexOf(period) === -1 || SIDES.indexOf(side) === -1 || ORIGINS.indexOf(origin) === -1) {
+      return;
+    }
+    if (period === panels.period && side === panels.side && origin === panels.origin) {
+      return;
+    }
+    panels.period = period;
+    panels.side = side;
+    panels.origin = origin;
+    writeStore(STORE.outPeriod, period);
+    writeStore(STORE.outSide, side);
+    writeStore(STORE.outOrigin, origin);
+    renderOutFilters();
+    panels.out.data = null; // the old filter's numbers must not stand under the new buttons
+    panels.out.error = null; // nor the old filter's error: "loading" until this choice is answered
+    panels.out.retryAt = 0;
+    panels.out.viewKey = '';
+    safe(renderOutcomes);
+    safe(panelTick);
+  }
+
+  // ----- «Phase 4 backtest»
+
+  const VARIANTS = [
+    ['current', 'Одоогийн дүрэм'],
+    ['F1', 'F1 (туршилтын)'],
+    ['F2', 'F2 (туршилтын)'],
+  ];
+  const COST_WORDS = { '0.13': 'нэг удаагийн хэмжсэн spread', '0.30': 'тооцоолсон зардал', '0.60': 'тооцоолсон зардал' };
+
+  function costKey(usd) {
+    return usd.toFixed(2);
+  }
+
+  /* The non-reference gate rows of the backtest: [{variant, cost, gate}]. */
+  function gateRows(data) {
+    const rows = [];
+    const gate = data && data.gate && typeof data.gate === 'object' ? data.gate : {};
+    for (const variant of VARIANTS) {
+      const byCost = pick(gate, variant[0]);
+      if (!byCost || typeof byCost !== 'object') {
+        continue;
+      }
+      for (const cost of Object.keys(byCost)) {
+        const row = byCost[cost];
+        if (row && typeof row === 'object' && row.reference_only !== true) {
+          rows.push({ variant: variant[0], cost: cost, gate: row });
+        }
+      }
+    }
+    return rows;
+  }
+
+  /* The rules tile's line about the backtest. */
+  function backtestNote() {
+    const data = panels.bt.data;
+    if (!data) {
+      return panels.bt.error ? 'Backtest-ийн дүнг авч чадсангүй' : DASH;
+    }
+    if (data.available !== true) {
+      return 'Backtest-ийн дүн алга';
+    }
+    const rows = gateRows(data);
+    if (rows.length && rows.every(function (r) { return r.gate.interval === 'includes 0'; })) {
+      return 'Backtest хийгдсэн: давуу тал батлагдаагүй';
+    }
+    return 'Backtest хийгдсэн';
+  }
+
+  function btHours(text) {
+    if (typeof text === 'string' && text.indexOf('assumed spot-gold hours') === 0) {
+      return (
+        'Тооцоолсон арилжааны цаг (MOT Capital-ийн бодит хуваарь биш): Нью-Йоркийн цагаар баасан 17:00-аас ням 18:00 хүртэл, ' +
+        'мөн өдөр бүр 17:00–18:00 хаалттай гэж тооцсон; АНУ-ын зуны цагийг огноогоор; баярын өдрийг тооцоогүй.'
+      );
+    }
+    return 'Тооцоолсон арилжааны цаг (брокерын бодит хуваарь биш).';
+  }
+
+  function renderBacktest() {
+    const bt = panels.bt;
+    const data = bt.data;
+    const key = JSON.stringify([data, bt.error]);
+    if (key === bt.viewKey) {
+      return;
+    }
+    bt.viewKey = key;
+    const host = $('bt-body');
+    if (!data) {
+      host.replaceChildren(bt.error ? panelErrorNode(bt, 'Backtest-ийн дүнг серверээс авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
+      return;
+    }
+    if (data.available !== true) {
+      host.replaceChildren(el('div', 'empty', 'Backtest-ийн хураангуй алга (data/backtest_summary.json уншигдсангүй).'));
+      return;
+    }
+    const nodes = [];
+    const status = data.status && typeof data.status === 'object' ? data.status : {};
+    const allExperimental = VARIANTS.every(function (v) { return status[v[0]] === 'experimental'; });
+    nodes.push(el('div', null, 'Төлөв: ' + (allExperimental ? 'туршилтын (одоогийн дүрэм, F1, F2 бүгд)' : 'тодорхойгүй')));
+
+    const rows = gateRows(data);
+    const allMet = rows.length > 0 && rows.every(function (r) { return r.gate.met === true; });
+    const allZero = rows.length > 0 && rows.every(function (r) { return r.gate.interval === 'includes 0'; });
+    let plain = '';
+    if (allMet && allZero) {
+      plain =
+        'Түүхэн шалгалтаар ашиг нотлогдоогүй (интервал 0-ийг агуулж байна). ' +
+        'Шалгуурыг бичигдсэн ёсоор нь хангасан ч энэ нь «ашигтай» гэсэн үг биш: дундаж нь азаар эерэг гарсан байж болно.';
+    } else if (allZero) {
+      plain = 'Түүхэн шалгалтаар ашиг нотлогдоогүй (интервал 0-ийг агуулж байна). Шалгуурыг зарим тохиолдолд хангаагүй.';
+    } else if (rows.length) {
+      plain = 'Зарим хувилбарын 95%-ийн интервал 0-ийг агуулаагүй. Доорх хүснэгтийг үзнэ үү.';
+    }
+    if (plain) {
+      nodes.push(el('div', 'bt-plain', plain));
+    }
+    // Plain words for the table's terms, closed by default (remembered while the page is open).
+    const help = el('details', 'help-details');
+    help.open = bt.helpOpen === true;
+    help.addEventListener('toggle', function () {
+      bt.helpOpen = help.open;
+    });
+    help.appendChild(el('summary', null, 'Энэ юу гэсэн үг вэ?'));
+    const helpList = el('ul');
+    for (const item of [
+      ['Backtest (түүхэн шалгалт)', 'өнгөрсөн ханшаар дүрмийг дахин тоглуулж, ямар үр дүн гарах байсныг тооцох; ирээдүйн ашгийг баталдаггүй.'],
+      ['95%-ийн интервал', 'жинхэнэ дундаж үр дүн байж болох муж; 0-ийг агуулж байвал «ашигтай» гэж хэлж чадахгүй (азаар гарсан байж болно).'],
+      ['Дундаж цэвэр R', 'зардал хассаны дараа нэг арилжаанд дунджаар хэдэн R олсон (1R = SL-д хүрвэл алдах хэмжээ).'],
+      ['Max drawdown', 'хамгийн өндөр цэгээсээ хамгийн их уруудсан хэмжээ, R-ээр.'],
+      ['Сүүлийн 30%', 'дүрэм тохируулахад ашиглаагүй, хамгийн сүүлийн өгөгдөл: шалгуурыг зөвхөн үүн дээр шалгана.'],
+    ]) {
+      const li = el('li');
+      li.append(el('strong', null, item[0]), ': ' + item[1]);
+      helpList.appendChild(li);
+    }
+    help.appendChild(helpList);
+    nodes.push(help);
+    if (typeof data.gate_rule === 'string' && data.gate_rule.indexOf('PLAN 6') === 0) {
+      nodes.push(
+        el('div', null, 'Шалгуур (бичигдсэнээр, PLAN 6): өгөгдлийн сүүлийн 30%-д дор хаяж 100 хаагдсан арилжаа, зардал хассаны дараа дундаж цэвэр R 0-ээс их.')
+      );
+    }
+
+    const results = data.results && typeof data.results === 'object' ? data.results : {};
+    const costs = Array.isArray(data.costs) ? data.costs.filter(function (c) { return c && isNum(c.usd_per_oz) && c.usd_per_oz > 0; }) : [];
+    const table = el('table', 'table bt-table');
+    const head = el('tr');
+    for (const title of ['Хувилбар', 'Зардал (USD/oz)', 'Хаагдсан', 'Win rate [95%]', 'Дундаж цэвэр R [95%]', 'Max drawdown', 'Шалгуур', '95% интервал']) {
+      const th = el('th', null, title);
+      th.setAttribute('scope', 'col');
+      head.appendChild(th);
+    }
+    const thead = el('thead');
+    thead.appendChild(head);
+    const tbody = el('tbody');
+    for (const variant of VARIANTS) {
+      for (const cost of costs) {
+        const ck = costKey(cost.usd_per_oz);
+        const byVariant = pick(results, variant[0]);
+        const byCost = byVariant && typeof byVariant === 'object' ? pick(byVariant, ck) : null;
+        const r = byCost && typeof byCost === 'object' && byCost.last_30 && typeof byCost.last_30 === 'object' ? byCost.last_30 : null;
+        const gateByVariant = data.gate && typeof data.gate === 'object' ? pick(data.gate, variant[0]) : null;
+        const g = gateByVariant && typeof gateByVariant === 'object' ? pick(gateByVariant, ck) : null;
+        if (!r) {
+          continue;
+        }
+        const tr = el('tr');
+        const met = g && g.met === true ? 'хангасан' : g && g.met === false ? 'хангаагүй' : DASH;
+        const zero = g && g.interval === 'includes 0' ? '0-г агуулсан' : g && typeof g.interval === 'string' ? '0-г агуулаагүй' : DASH;
+        tr.append(
+          cell('', variant[1]),
+          cell('', ck + ' · ' + (pick(COST_WORDS, ck) || 'зардал')),
+          cell('num', countOf(r.n_closed)),
+          cell('num', fmtPct(r.win_rate) + ' ' + fmtInterval(r.win_rate_ci, function (x) { return fmtPct(x); })),
+          cell('num', fmtSigned(r.avg_net_r, 3) + ' ' + fmtInterval(r.avg_net_r_ci, function (x) { return fmtSigned(x, 3); })),
+          cell('num', isNum(r.max_drawdown_r) ? r.max_drawdown_r.toFixed(1) + ' R' : DASH),
+          cell('', met),
+          cell('', zero)
+        );
+        tbody.appendChild(tr);
+      }
+    }
+    table.append(thead, tbody);
+    const wrap = el('div', 'table-wrap');
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', 'Backtest: өгөгдлийн сүүлийн 30%');
+    wrap.setAttribute('tabindex', '0');
+    wrap.appendChild(table);
+    nodes.push(el('div', 'swing-group-title', 'Өгөгдлийн сүүлийн 30% (шалгуурын хэсэг)'), wrap);
+
+    const meta = el('div', 'bt-meta');
+    const info = data.data && typeof data.data === 'object' ? data.data : {};
+    const cut = data.cut && typeof data.cut === 'object' ? data.cut : {};
+    if (typeof cut.time === 'string') {
+      meta.appendChild(el('div', null, 'Сүүлийн 30% = ' + cut.time + ' UTC-ээс хойшхи дохио; эхний 70% нь түүнээс өмнөх.'));
+    }
+    if (typeof info.first === 'string' && typeof info.end === 'string') {
+      meta.appendChild(
+        el(
+          'div',
+          null,
+          'Өгөгдөл: ' + info.first + ' – ' + info.end + ' UTC · ' + countOf(info.candles) + ' M15 лаа · ' + countOf(info.sent_signals) +
+            ' илгээгдэх байсан дохио · цоорхой ' + countOf(info.holes)
+        )
+      );
+    }
+    meta.appendChild(el('div', null, btHours(data.hours_model)));
+    if (typeof data.engine === 'string' && data.engine.indexOf('PLAN 6') === 0) {
+      meta.appendChild(
+        el(
+          'div',
+          null,
+          'Backtest-ийн арга (PLAN 6): дохионы дараагийн M15 лааны нээлтээр орно, SL / TP орсон үнээс, нэг удаад нэг позиц, ' +
+            'нэг лаанд SL ба TP хоёулаа хүрвэл SL түрүүлсэн гэж (хатуу талаас нь) тооцно, хугацааны гаралтгүй. ' +
+            'Дээрх «Симуляц»-аас өөр арга.'
+        )
+      );
+    }
+    meta.appendChild(el('div', null, 'Зардал: 0.13 = нэг удаагийн хэмжсэн spread (зөвхөн spread); 0.30, 0.60 = тооцоолсон зардал (MOT Capital-ийн бодит зардал тодорхойгүй).'));
+    if (typeof data.generated_at === 'string') {
+      meta.appendChild(el('div', null, 'Тооцоолсон: ' + data.generated_at));
+    }
+    const report = el('div', null, 'Тайлан: ');
+    report.appendChild(el('code', null, BACKTEST_REPORT));
+    meta.appendChild(report);
+    meta.appendChild(el('div', null, 'Энэ бол симуляц: брокер дээрх бодит арилжаа биш, санхүүгийн зөвлөгөө биш.'));
+    nodes.push(meta);
+    host.replaceChildren.apply(host, nodes);
+  }
+
+  // ----- «Дараагийн swing»
+
+  const SWING_STATE = {
+    up: ['Өсөх', 'up', 'up'],
+    down: ['Буурах', 'down', 'down'],
+    wait: ['Хүлээх', 'warn', 'pause'],
+  };
+  const H1_WORDS = {
+    up: 'өсөх (оргил, ёроол хоёулаа өндөрсөж байна)',
+    down: 'буурах (оргил, ёроол хоёулаа намсаж байна)',
+    range: 'тодорхой чиггүй (хажуугийн хөдөлгөөн)',
+  };
+  const SWING_MISSING = {
+    no_candles: 'M15 лаа хараахан алга. Ханш ирэхэд энд гарна.',
+    not_enough_candles: 'Swing-ийг тооцох хэмжээний M15 лаа хараахан хүрэлцэхгүй байна.',
+  };
+
+  function pivotOk(p) {
+    return p && typeof p === 'object' && isNum(p.price) && isNum(p.time);
+  }
+
+  function pricesText(list) {
+    return (Array.isArray(list) ? list.filter(pivotOk) : [])
+      .map(function (p) {
+        return fmtPrice(p.price);
+      })
+      .join(' → ');
+  }
+
+  // Plain words for a beginner (the owner asked on 2026-11-25): the big picture is the 1-hour chart's
+  // structure (data.state), the near term is the latest M15 break or retest; when they point different
+  // ways the page says so.
+  const SWING_BIG = { up: 'өгсөж байна', down: 'уруудаж байна', wait: 'тодорхой чиглэлгүй' };
+  const SWING_NEAR = {
+    up: { up: 'дээшээ үргэлжилж байна', down: 'дээшээ сэргэж байна', wait: 'дээшээ хөдөлж байна' },
+    down: { up: 'доошоо буцаж байна', down: 'доошоо үргэлжилж байна', wait: 'доошоо хөдөлж байна' },
+  };
+  const SWING_EVENTS_SHOWN = 3; // «Дэлгэрэнгүй»: the last M15 events, the same level and kind once
+
+  /* The M15 breaks and retests of the answer: [{kind: 'break' | 'retest', dir: 'up' | 'down', level, at}]. */
+  function swingEvents(reasons) {
+    const list = [];
+    for (const reason of reasons) {
+      const data = reason.data && typeof reason.data === 'object' ? reason.data : null;
+      const kind = reason.code === 'm15_break' ? 'break' : reason.code === 'm15_retest' ? 'retest' : null;
+      if (!kind || !data || (data.direction !== 'up' && data.direction !== 'down') || !isNum(data.level) || !isNum(data.at)) {
+        continue;
+      }
+      list.push({ kind: kind, dir: data.direction, level: data.level, at: data.at });
+    }
+    return list;
+  }
+
+  /* The events newest first, each level and kind once (with its latest time). */
+  function latestSwingEvents(events) {
+    const byKey = new Map();
+    for (const e of events) {
+      const key = e.kind + '|' + e.dir + '|' + e.level.toFixed(2);
+      const kept = byKey.get(key);
+      if (!kept || e.at > kept.at) {
+        byKey.set(key, e);
+      }
+    }
+    return Array.from(byKey.values()).sort(function (a, b) {
+      return b.at - a.at;
+    });
+  }
+
+  /* One short sentence for one M15 event. */
+  function swingEventText(e, now) {
+    const price = fmtPrice(e.level);
+    let text;
+    if (e.kind === 'break') {
+      text = e.dir === 'up'
+        ? 'Үнэ ' + price + '-аас дээш гарч хаагдсан (эсэргүүцлийг эвдсэн).'
+        : 'Үнэ ' + price + '-аас доош орж хаагдсан (дэмжлэгийг эвдсэн).';
+    } else {
+      text = e.dir === 'up'
+        ? 'Үнэ ' + price + ' хүртэл буцаж бууж шалгаад дахин дээш хаагдсан.'
+        : 'Үнэ ' + price + ' хүртэл буцаж өгсөж шалгаад дахин доош хаагдсан.';
+    }
+    return fmtStamp(e.at, now) + ': ' + text;
+  }
+
+  function swingLevelNode(className, sentence, price, words) {
+    const box = el('div', 'swing-level ' + className);
+    const left = el('div', 'swing-level-text');
+    left.append(el('div', null, sentence), el('div', 'swing-sub', words));
+    box.append(left, el('span', 'num', fmtPrice(price)));
+    return box;
+  }
+
+  const SWING_STALE_AFTER = 2 * 900; // seconds: the analysed M15 candle closed more than two candles ago
+
+  /* Why the swing view is out of date, or null: the feed is late or down, the server is lost, or the
+     analysed candle is older than two M15 candles by the clock. */
+  function swingStaleReason(data, now) {
+    if (state.lost) {
+      return 'сервертэй холбоо тасарсан';
+    }
+    const feed = state.tick && state.tick.feed;
+    if (feed === 'down') {
+      return 'ханш тасарсан';
+    }
+    if (feed === 'late') {
+      return 'ханш хоцорч байна';
+    }
+    if (data && isNum(data.analysed_at) && isNum(now) && now - data.analysed_at > SWING_STALE_AFTER) {
+      return 'шинжилсэн лаа 2 M15 лаанаас хуучин';
+    }
+    return null;
+  }
+
+  function renderSwing() {
+    const swing = panels.swing;
+    const data = swing.data;
+    const now = estimatedNow();
+    const stale = data && data.available === true ? swingStaleReason(data, now) : null;
+    const key = JSON.stringify([data, state.offset, now === null ? '' : dayIndex(now), swing.error, stale]);
+    if (key === swing.viewKey) {
+      return;
+    }
+    swing.viewKey = key;
+    const host = $('swing-body');
+    host.classList.toggle('is-stale', Boolean(stale));
+    if (!data) {
+      host.replaceChildren(swing.error ? panelErrorNode(swing, 'Swing-ийн харагдацыг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
+      return;
+    }
+    const nodes = [];
+    if (swing.error) {
+      nodes.push(panelErrorNode(swing, 'Сүүлийн шинэчлэл амжилтгүй, доорх нь өмнөх хариу.'));
+    }
+    if (data.available !== true) {
+      nodes.push(el('div', 'empty', pick(SWING_MISSING, data.reason) || 'Swing-ийн харагдац одоогоор алга.'));
+      host.replaceChildren.apply(host, nodes);
+      return;
+    }
+    const word = pick(SWING_STATE, data.state) || ['Тодорхойгүй', 'muted', 'clock'];
+    const big = pick(SWING_BIG, data.state);
+    const head = el('div', 'swing-state tone-' + word[1]);
+    const headText = el('span', 'swing-big');
+    headText.append(el('span', 'swing-big-label', 'Том зураг (1 цагийн график):'), el('span', null, big || 'тодорхойгүй'));
+    head.append(icon(word[2], 24, 2.6), headText);
+    if (stale) {
+      const tag = el('span', 'tag tag-warn', 'Хуучирсан');
+      tag.title = 'Энэ шинжилгээ шинэчлэгдээгүй: ' + stale;
+      head.appendChild(tag);
+    }
+    nodes.push(head);
+    if (stale) {
+      nodes.push(el('div', 'swing-stale', 'Хуучирсан: ' + stale + '. Доорх түвшнүүд сүүлийн шинжилгээнийх, одоогийн ханшид тохирохгүй байж болно.'));
+    }
+
+    // The near term: the direction of the latest M15 break or retest only.
+    const reasons = Array.isArray(data.reasons) ? data.reasons.filter(function (r) { return r && typeof r === 'object'; }) : [];
+    const events = latestSwingEvents(swingEvents(reasons));
+    const near = events.length ? events[0].dir : null;
+    const nearLine = el('div', 'swing-near');
+    nearLine.append(
+      el('span', 'swing-near-label', 'Ойрын хөдөлгөөн (15 минутын график): '),
+      el(
+        'strong',
+        near ? 'tone-' + near : 'tone-muted',
+        near ? SWING_NEAR[near][data.state === 'up' || data.state === 'down' ? data.state : 'wait'] : 'тодорхой хөдөлгөөн алга'
+      )
+    );
+    nodes.push(nearLine);
+    if (near && (data.state === 'up' || data.state === 'down')) {
+      if (near !== data.state) {
+        const warn = el('div', 'swing-conflict');
+        warn.append(
+          el('strong', null, '⚠ Хоёр нь зөрж байна: итгэл бага.'),
+          el(
+            'span',
+            null,
+            ' Том зураг ' + big + ', харин сүүлийн 15 минутын лаанууд ' + (near === 'up' ? 'дээшээ' : 'доошоо') +
+              ' хөдөлж байна. Аль нь давамгайлахыг доорх түвшнүүд харуулна.'
+          )
+        );
+        nodes.push(warn);
+      } else {
+        nodes.push(el('div', 'swing-together', 'Хоёр нь нэг чиглэлтэй.'));
+      }
+    }
+
+    // The levels, each in one plain sentence; what the word means right under it.
+    const levels = el('div', 'swing-levels');
+    const confirm = Array.isArray(data.confirm_levels) ? data.confirm_levels.filter(pivotOk) : [];
+    for (const p of confirm) {
+      const high = p.kind === 'high';
+      levels.appendChild(
+        swingLevelNode(
+          'is-confirm',
+          fmtPrice(p.price) + (high ? '-аас дээш хаагдвал өсөлт батлагдана.' : '-аас доош хаагдвал уналт батлагдана.'),
+          p.price,
+          'Батлах түвшин: 15 минутын графикийн ойрын ' +
+            (high ? 'эсэргүүцэл (үнэ өмнө нь эндээс доош эргэж байсан).' : 'дэмжлэг (үнэ өмнө нь эндээс дээш эргэж байсан).')
+        )
+      );
+    }
+    if (!confirm.length) {
+      levels.appendChild(el('div', 'swing-sub', 'Батлах түвшин алга: 15 минутын графикт ойрын эсэргүүцэл, дэмжлэг олдсонгүй.'));
+    }
+    if (pivotOk(data.invalidate_level) && (data.state === 'up' || data.state === 'down')) {
+      const up = data.state === 'up';
+      levels.appendChild(
+        swingLevelNode(
+          'is-invalidate',
+          fmtPrice(data.invalidate_level.price) +
+            (up ? '-аас доош орвол «өснө» гэсэн таамаг хүчингүй (буруу) болно.' : '-аас дээш гарвал «буурна» гэсэн таамаг хүчингүй (буруу) болно.'),
+          data.invalidate_level.price,
+          'Хүчингүй болох түвшин: 1 цагийн графикийн сүүлийн ' + (up ? 'өндөрссөн ёроол' : 'намссан оргил') +
+            '. Үнэ үүнийг давбал том зургийн чиглэл өөрчлөгдсөн гэсэн үг.'
+        )
+      );
+    } else {
+      levels.appendChild(el('div', 'swing-sub', 'Том зураг тодорхой чиглэлгүй тул «хүчингүй болох» (таамаг буруу болох) түвшин алга.'));
+    }
+    nodes.push(levels);
+
+    // «Дэлгэрэнгүй»: closed by default (remembered while the page is open); a native details element,
+    // so it opens with Enter or Space too.
+    const details = el('details', 'swing-details');
+    details.open = swing.detailsOpen === true;
+    details.addEventListener('toggle', function () {
+      swing.detailsOpen = details.open;
+    });
+    details.appendChild(el('summary', null, 'Дэлгэрэнгүй'));
+    if (isNum(data.analysed_at)) {
+      details.appendChild(
+        el(
+          'div',
+          'swing-sub',
+          'Шинжилсэн лаа: M15 · ' + (isNum(data.candle_time) ? fmtStamp(data.candle_time, now) + EN_DASH : '') +
+            fmtStamp(data.analysed_at, now) + ' (' + zoneName() + ')' +
+            (isNum(data.last_close) ? ' · хаалт ' + fmtPrice(data.last_close) : '') + (isNum(data.atr) ? ' · ATR ' + fmtPrice(data.atr) : '')
+        )
+      );
+    }
+    const h1 = reasons.find(function (r) { return r.code === 'h1_structure'; });
+    const h1Data = h1 && h1.data && typeof h1.data === 'object' ? h1.data : data.h1 && typeof data.h1 === 'object' ? data.h1 : null;
+    details.appendChild(el('div', 'swing-group-title', '1 цагийн график (том зураг)'));
+    const h1List = el('ul', 'swing-reasons');
+    if (h1Data) {
+      h1List.appendChild(el('li', null, 'Бүтэц: ' + (pick(H1_WORDS, h1Data.state) || DASH)));
+      const highs = pricesText(h1Data.highs);
+      const lows = pricesText(h1Data.lows);
+      if (highs) {
+        h1List.appendChild(el('li', null, 'Сүүлийн оргилууд: ' + highs));
+      }
+      if (lows) {
+        h1List.appendChild(el('li', null, 'Сүүлийн ёроолууд: ' + lows));
+      }
+      h1List.appendChild(el('li', 'swing-sub', 'Оргил, ёроол хоёулаа өндөрсөж байвал «өгсөж байна», хоёулаа намсаж байвал «уруудаж байна» гэж үзнэ.'));
+    } else {
+      h1List.appendChild(el('li', null, '1 цагийн бүтцийн мэдээлэл алга.'));
+    }
+    details.appendChild(h1List);
+    const shown = Math.min(events.length, SWING_EVENTS_SHOWN); // the heading states only what is listed
+    details.appendChild(
+      el('div', 'swing-group-title', '15 минутын график' + (shown > 1 ? ': сүүлийн ' + shown + ' үйл явдал' : shown === 1 ? ': сүүлийн үйл явдал' : ''))
+    );
+    const m15List = el('ul', 'swing-reasons');
+    for (const e of events.slice(0, shown)) {
+      m15List.appendChild(el('li', null, swingEventText(e, now)));
+    }
+    if (!events.length) {
+      m15List.appendChild(el('li', null, 'Сүүлийн үед эвдрэл, буцаж шалгасан хөдөлгөөн алга.'));
+    }
+    for (const reason of reasons) {
+      const p = reason.data && typeof reason.data === 'object' ? reason.data : null;
+      if (p && isNum(p.price) && (reason.code === 'm15_resistance' || reason.code === 'm15_support')) {
+        m15List.appendChild(
+          el('li', 'swing-sub', (reason.code === 'm15_resistance' ? 'Ойрын эсэргүүцэл (дээд саад): ' : 'Ойрын дэмжлэг (доод түшиг): ') + fmtPrice(p.price))
+        );
+      }
+    }
+    details.appendChild(m15List);
+    const raw = swingEvents(reasons).length;
+    if (raw > shown) {
+      details.appendChild(
+        el('div', 'swing-sub', 'Давтагдсан мөрийг нэгтгэж, хамгийн сүүлийнхийг л харуулав (нийт ' + raw + ' үйл явдал).')
+      );
+    }
+    nodes.push(details);
+
+    const agree = el('div', 'swing-agree');
+    agree.appendChild(el('div', 'swing-group-title', 'Одоогийн дохионы F1 / F2 тохирол · туршилтын'));
+    const a = data.agreement;
+    if (a && typeof a === 'object' && (a.side === 'BUY' || a.side === 'SELL')) {
+      const yes = function (value) {
+        return value === true ? 'тийм' : value === false ? 'үгүй' : DASH;
+      };
+      agree.appendChild(el('div', null, a.side + ' сигнал' + (isNum(a.signal_time) ? ' · ' + fmtStamp(a.signal_time, now) : '')));
+      agree.appendChild(el('div', null, 'F1 (swing-ийн чиглэл сигналтай таарсан): ' + yes(a.f1)));
+      agree.appendChild(el('div', null, 'F2 (F1 ба тэр чиглэлд сүүлийн эвдрэл, retest): ' + yes(a.f2)));
+      agree.appendChild(el('div', 'swing-sub', 'Туршилтын шүүлтүүр: сигналыг хаахгүй, өөрчлөхгүй.'));
+    } else {
+      agree.appendChild(el('div', 'swing-sub', 'Одоо хүчинтэй сигнал алга.'));
+    }
+    nodes.push(agree);
+    host.replaceChildren.apply(host, nodes);
+  }
+
+  // ----- price lines the user asked for: an old signal's levels, the swing levels
+
+  const swingLines = { on: readStore(STORE.swingLines) === '1', lines: [], key: '', levels: null };
+
+  /* {min, max} of every level that must stay in view: the current signal, an old one, the swing levels. */
+  function allLevels() {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const levels of [chart.levels, focus.levels, swingLines.levels]) {
+      if (levels && isNum(levels.min) && isNum(levels.max)) {
+        min = Math.min(min, levels.min);
+        max = Math.max(max, levels.max);
+      }
+    }
+    return min <= max ? { min: min, max: max } : null;
+  }
+
+  function removeLines(list) {
+    for (const line of list) {
+      try {
+        chart.series.removePriceLine(line);
+      } catch (error) {
+        /* already gone */
+      }
+    }
+    return [];
+  }
+
+  function addLine(list, price, color, style, labelled, title) {
+    list.push(
+      chart.series.createPriceLine({
+        price: price,
+        color: color,
+        lineStyle: style,
+        lineWidth: 2,
+        axisLabelVisible: labelled,
+        title: title,
+      })
+    );
+  }
+
+  /* The swing's confirmation and invalidation levels on the chart while the toggle is on. */
+  function syncSwingLines() {
+    const button = $('swing-lines');
+    if (button) {
+      button.setAttribute('aria-pressed', swingLines.on ? 'true' : 'false');
+      setText(button, swingLines.on ? 'Түвшинг графикаас арилгах' : 'Эдгээр түвшнийг график дээр зурах');
+    }
+    if (!chart.series) {
+      return;
+    }
+    const data = panels.swing.data;
+    const prices = [];
+    if (swingLines.on && data && data.available === true) {
+      for (const p of Array.isArray(data.confirm_levels) ? data.confirm_levels : []) {
+        if (pivotOk(p)) {
+          prices.push(['confirm', p.price]);
+        }
+      }
+      if (pivotOk(data.invalidate_level)) {
+        prices.push(['invalidate', data.invalidate_level.price]);
+      }
+    }
+    const key = JSON.stringify(prices);
+    if (key === swingLines.key) {
+      return;
+    }
+    swingLines.lines = removeLines(swingLines.lines);
+    swingLines.key = key;
+    swingLines.levels = null;
+    if (!prices.length) {
+      return;
+    }
+    const style = window.LightweightCharts.LineStyle;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const item of prices) {
+      if (item[0] === 'confirm') {
+        addLine(swingLines.lines, item[1], COLOR.warn, style.LargeDashed, true, 'Батлагдах');
+      } else {
+        addLine(swingLines.lines, item[1], COLOR.invalidate, style.Solid, true, 'Таамаг буруу болох');
+      }
+      min = Math.min(min, item[1]);
+      max = Math.max(max, item[1]);
+    }
+    swingLines.levels = { min: min, max: max };
+  }
+
+  function toggleSwingLines() {
+    swingLines.on = !swingLines.on;
+    writeStore(STORE.swingLines, swingLines.on ? '1' : '0');
+    safe(syncSwingLines);
+  }
+
+  // ----- an old signal on the chart: a history or outcomes row clicked
+
+  const focus = { row: null, lines: [], levels: null, pendingMove: false, suggest: null };
+
+  /* The fields of a log row or an outcomes row that are drawn; null when one is missing. */
+  function focusRowOf(row) {
+    if (!row || typeof row !== 'object') {
+      return null;
+    }
+    const time = isNum(row.signal_time) ? row.signal_time : row.time;
+    const out = { side: row.side, time: time, zone_low: row.zone_low, zone_high: row.zone_high, sl: row.sl, tp: row.tp, entry: row.entry };
+    if ((out.side !== 'BUY' && out.side !== 'SELL') || ![out.time, out.zone_low, out.zone_high, out.sl, out.tp].every(isNum)) {
+      return null;
+    }
+    return out;
+  }
+
+  function focusSignal(row) {
+    const picked = focusRowOf(row);
+    if (!picked || !chart.series) {
+      return;
+    }
+    focus.row = picked;
+    focus.lines = removeLines(focus.lines);
+    const style = window.LightweightCharts.LineStyle;
+    addLine(focus.lines, picked.tp, COLOR.historyTp, style.LargeDashed, true, 'TP (түүх)');
+    addLine(focus.lines, picked.sl, COLOR.historySl, style.LargeDashed, true, 'SL (түүх)');
+    addLine(focus.lines, picked.zone_high, COLOR.history, style.Dotted, false, '');
+    addLine(focus.lines, picked.zone_low, COLOR.history, style.Dotted, false, '');
+    focus.levels = { min: Math.min(picked.tp, picked.sl), max: Math.max(picked.tp, picked.sl) };
+    focus.pendingMove = true;
+    focusAfterLoad();
+    safe(markFocusedRows);
+  }
+
+  function clearFocus() {
+    if (chart.series) {
+      focus.lines = removeLines(focus.lines);
+    }
+    focus.row = null;
+    focus.levels = null;
+    focus.pendingMove = false;
+    focus.suggest = null;
+    renderFocusBar();
+    safe(markFocusedRows);
+  }
+
+  /*
+   * Whether the chart on screen holds the old signal's candle; when it does not, a longer
+   * timeframe whose 1500 candles reach back to it (the chosen one is kept: the reader decides).
+   */
+  function focusReach() {
+    const row = focus.row;
+    if (!row || chart.loadedTf !== chart.tf || !chart.bars.length) {
+      return { ok: false, loading: true };
+    }
+    const at = candleOpen(row.time, chart.tf);
+    if (at >= chart.bars[0].time && chart.index.has(at)) {
+      return { ok: true, at: at };
+    }
+    const now = estimatedNow() || row.time;
+    let suggest = null;
+    for (const tf of ['M15', 'H1', 'H4', 'D1']) {
+      const step = STEP[tf];
+      if (!(step > (STEP[chart.tf] || 0)) || !tfSupported(tf)) {
+        continue;
+      }
+      if ((now - row.time) / step < CANDLE_LIMIT - 20) {
+        suggest = tf;
+        break;
+      }
+    }
+    return { ok: false, suggest: suggest, before: at < chart.bars[0].time };
+  }
+
+  /* After a load (or a click): move to the old signal when the chart can show it, and say what is shown. */
+  function focusAfterLoad() {
+    if (!focus.row) {
+      return;
+    }
+    const reach = focusReach();
+    if (reach.ok && focus.pendingMove && chart.api) {
+      focus.pendingMove = false;
+      const scale = chart.api.timeScale();
+      const index = scale.timeToIndex(toChartTime(reach.at), true);
+      const range = scale.getVisibleLogicalRange();
+      const width = range && isNum(range.from) && isNum(range.to) && range.to > range.from ? range.to - range.from : 80;
+      if (isNum(index)) {
+        const from = index - width * 0.6; // the signal a little right of the middle, the same zoom
+        scale.setVisibleLogicalRange({ from: from, to: from + width });
+      }
+    }
+    focus.suggest = reach.ok ? null : reach.suggest || null;
+    renderFocusBar(reach);
+  }
+
+  function renderFocusBar(reach) {
+    const bar = $('focus-bar');
+    const row = focus.row;
+    if (!row) {
+      show(bar, false);
+      return;
+    }
+    const now = estimatedNow();
+    let text =
+      'Түүхийн дохио: ' + row.side + ' · ' + fmtStamp(row.time, now) + ' · орох бүс ' + fmtPrice(row.zone_low) + EN_DASH +
+      fmtPrice(row.zone_high) + ' · TP ' + fmtPrice(row.tp) + ' · SL ' + fmtPrice(row.sl);
+    const r = reach || focusReach();
+    if (!r.ok && !r.loading) {
+      text +=
+        '. ' + chart.tf + ' дээр энэ цаг ачаалсан түүхэнд (' + fmtCount(chart.bars.length) + ' лаа) багтахгүй тул энд харагдахгүй' +
+        (focus.suggest ? ': ' + focus.suggest + ' хугацаанд харагдана.' : '.');
+    }
+    setText($('focus-text'), text);
+    const switchButton = $('focus-switch');
+    setText(switchButton, focus.suggest ? focus.suggest + ' руу шилжих' : '');
+    show(switchButton, Boolean(focus.suggest));
+    show(bar, true);
+  }
+
+  /* The clicked row stays marked in both tables while its lines are on the chart. */
+  function markFocusedRows() {
+    const row = focus.row;
+    const mark = function (body, rows, timeOf) {
+      if (!body) {
+        return;
+      }
+      for (const tr of body.querySelectorAll('[data-i]')) {
+        const item = rows ? rows[Number(tr.getAttribute('data-i'))] : null;
+        const on = Boolean(row && item && item.side === row.side && timeOf(item) === row.time);
+        tr.classList.toggle('is-focused', on);
+      }
+    };
+    const log = state.snap && Array.isArray(state.snap.log) ? state.snap.log.filter(function (r) { return r && typeof r === 'object'; }) : null;
+    mark($('log-body'), log, function (item) { return item.time; });
+    mark($('out-rows'), panels.out.rows || null, function (item) { return item.signal_time; });
+  }
+
+  function onRowPick(event, rowsOf) {
+    const target = event.target && event.target.closest ? event.target.closest('[data-i]') : null;
+    if (!target) {
+      return;
+    }
+    if (event.type === 'keydown') {
+      if (event.key !== 'Enter' && event.key !== ' ') {
+        return;
+      }
+      event.preventDefault();
+    }
+    const rows = rowsOf();
+    const row = rows ? rows[Number(target.getAttribute('data-i'))] : null;
+    if (row) {
+      focusSignal(row);
+    }
+  }
+
+  // ----- the right panel's tabs
+
+  function selectTab(name, moveFocus) {
+    if (name !== 'swing' && name !== 'signal') {
+      return;
+    }
+    panels.tab = name;
+    writeStore(STORE.tab, name);
+    for (const tab of $('side').querySelectorAll('[data-tab]')) {
+      if (tab.getAttribute('role') !== 'tab') {
+        continue;
+      }
+      const on = tab.getAttribute('data-tab') === name;
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.setAttribute('tabindex', on ? '0' : '-1');
+      if (on && moveFocus) {
+        tab.focus();
+      }
+    }
+    show($('swing'), name === 'swing');
+    show($('signal'), name === 'signal');
+    safe(renderTabDot);
+  }
+
+  function renderTabDot() {
+    const card = state.tick && state.tick.card;
+    show($('tab-signal-dot'), panels.tab !== 'signal' && Boolean(card) && card.kind === 'signal');
+  }
+
+  // ----- news: the next-event tile, the calendar card, the window banner, the digest card (GET /api/news)
+
+  /*
+   * One answer of GET /api/news per refresh: every NEWS_EVERY_MS, after an M15 candle closed, and at
+   * once when the snapshot's news summary changes (calendar state, active window, next event). The
+   * tile, the calendar card, the banner and the digest card are all drawn from that one answer; only
+   * the clock moves between answers (the countdowns, the age, which window is active now). Ages and
+   * fetch times are the server's (last_success_at, fetched_at), never this browser's request time.
+   * Nothing here takes part in a signal: the server's news filter decides, the page only shows it.
+   * Server strings go through textContent only; a source link opens only https on NEWS_LINK_HOSTS.
+   */
+  const NEWS_EVERY_MS = 60000;
+  const NEWS_ROWS_SHOWN = 80; // calendar rows drawn; the rest are counted
+  const NEWS_LOG_SHOWN = 10; // filter decisions listed in the card
+  const NEWS_BANNER_LOG = 3; // ... and in the banner (those inside the active window)
+  const NEWS_PROVIDERS = { tradingeconomics: 'Trading Economics', csv: 'CSV туршилтын өгөгдөл' };
+  const NEWS_IMPACT = { high: ['Өндөр нөлөө', 'is-high'], medium: ['Дунд нөлөө', 'is-medium'], low: ['Бага нөлөө', 'is-low'] };
+  const NEWS_STATUS_TAGS = {
+    released: ['Гарсан', 'tag-neutral'],
+    tentative: ['Цаг тодорхойгүй', 'tag-warn'],
+    postponed: ['Хойшилсон', 'tag-warn'],
+    cancelled: ['Цуцлагдсан', 'tag-neutral'],
+    removed: ['Жагсаалтаас хасагдсан', 'tag-neutral'],
+  };
+  const NEWS_PRECISION = { estimated: 'Цаг ойролцоо', date: 'Зөвхөн өдөр' };
+  // The calendar's last failure (calendar.error.kind), in words; the server's English message is not shown.
+  const NEWS_ERRORS = {
+    no_key: 'API түлхүүр тохируулаагүй байна',
+    unauthorized: 'API түлхүүрийг үйлчилгээ хүлээн аваагүй (401)',
+    quota: 'Үйлчилгээний өдрийн хязгаар дууссан (403)',
+    throttled: 'Хэт олон хүсэлт: үйлчилгээ түр хүлээлгэж байна',
+    bad_request: 'Хүсэлтийг үйлчилгээ хүлээн аваагүй (400)',
+    bad_payload: 'Үйлчилгээний хариуг уншиж чадсангүй',
+    network: 'Үйлчилгээ рүү холбогдож чадсангүй',
+    daily_cap: 'Өдрийн хүсэлтийн дээд хязгаарт хүрсэн',
+    file_missing: 'CSV файл олдсонгүй',
+    bad_file: 'CSV файлыг уншиж чадсангүй (толгой мөр эсвэл бүтэц буруу)',
+    internal: 'Серверийн дотоод алдаа',
+  };
+  const NEWS_MODES = {
+    shadow: ['Ажиглалтын горим (shadow)', 'Ажиглалтын горим: сигналыг хаахгүй, зөвхөн тэмдэглэнэ.'],
+    enforce: ['Хэрэгжүүлэх горим (enforce)', 'Мэдээний цонхны үед шинэ сигнал гарахгүй.'],
+    off: ['Шүүлтүүр унтраалттай (off)', 'Мэдээний цонхыг тооцохгүй: сигналыг хаахгүй, тэмдэглэхгүй.'],
+  };
+  const NEWS_POLICIES = {
+    allow: 'Календарь бэлэн биш үед сигнал анхааруулгатай гарна (allow).',
+    hold: 'Календарь бэлэн биш үед шинэ сигнал түр саатуулагдана (hold).',
+  };
+  const NEWS_ACTIONS = {
+    would_block: ['Ажиглалт: хаах байсан, илгээсэн', 'tag-warn'],
+    blocked: ['Хаасан', 'tag-down'],
+    held: ['Календарь бэлэн биш: түр саатуулсан', 'tag-down'],
+    unavailable_allowed: ['Календарь бэлэн биш: анхааруулгатай илгээсэн', 'tag-warn'],
+  };
+  const WEEKDAYS = ['Ням', 'Даваа', 'Мягмар', 'Лхагва', 'Пүрэв', 'Баасан', 'Бямба'];
+  // Source links the page opens (https only): the calendar service and the agencies that publish the events.
+  const NEWS_LINK_HOSTS = [
+    'tradingeconomics.com', 'bls.gov', 'bea.gov', 'census.gov', 'dol.gov', 'federalreserve.gov', 'newyorkfed.org',
+    'treasury.gov', 'eia.gov', 'ismworld.org', 'conference-board.org', 'umich.edu', 'ecb.europa.eu',
+  ];
+
+  /* The server's clock: from the ticks, or else carried from the news answer (its age at answer time). */
+  function newsNow() {
+    const now = estimatedNow();
+    if (now !== null) {
+      return now;
+    }
+    const news = panels.news;
+    return isNum(news.serverAt) ? news.serverAt + Math.max(0, Date.now() - news.gotWall) / 1000 : null;
+  }
+
+  function takeNews(body) {
+    const cal = body && typeof body === 'object' ? body.calendar : null;
+    if (!cal || typeof cal !== 'object' || typeof cal.status !== 'string') {
+      throw new Error('news: not the expected answer');
+    }
+    let serverAt = null;
+    if (isNum(cal.last_success_at) && isNum(cal.age_seconds)) {
+      serverAt = cal.last_success_at + cal.age_seconds;
+    } else if (cal.next_event && isNum(cal.next_event.scheduled_at) && isNum(cal.next_event.in_seconds)) {
+      serverAt = cal.next_event.scheduled_at - cal.next_event.in_seconds;
+    }
+    const news = panels.news;
+    news.data = body;
+    news.serverAt = serverAt;
+    news.gotWall = Date.now();
+  }
+
+  /* The answer's events that the page can draw: an id, a name and a time. */
+  function newsEvents(cal) {
+    if (!cal || !Array.isArray(cal.events)) {
+      return [];
+    }
+    return cal.events.filter(function (e) {
+      return e && typeof e === 'object' && typeof e.id === 'string' && isNum(e.scheduled_at);
+    });
+  }
+
+  function opensWindow(e) {
+    return e.opens_window === true && e.window && isNum(e.window.start) && isNum(e.window.end) && e.window.end > e.window.start;
+  }
+
+  /* The windows as one span where they overlap or touch (as the server shows them), with their events. */
+  function newsSpans(cal) {
+    const list = newsEvents(cal).filter(opensWindow).sort(function (a, b) {
+      return a.window.start - b.window.start;
+    });
+    const spans = [];
+    for (const e of list) {
+      const last = spans[spans.length - 1];
+      if (last && e.window.start <= last.end) {
+        last.end = Math.max(last.end, e.window.end);
+        last.events.push(e);
+      } else {
+        spans.push({ start: e.window.start, end: e.window.end, events: [e] });
+      }
+    }
+    return spans;
+  }
+
+  function activeSpan(cal, now) {
+    if (!isNum(now)) {
+      return null;
+    }
+    for (const span of newsSpans(cal)) {
+      if (span.start <= now && now < span.end) {
+        return span;
+      }
+    }
+    return null;
+  }
+
+  /* The next event that opens a window (the server's next_event, judged by the clock now). */
+  function nextNewsEvent(cal, now) {
+    if (!isNum(now)) {
+      return null;
+    }
+    let best = null;
+    for (const e of newsEvents(cal)) {
+      if (opensWindow(e) && e.scheduled_at > now && (best === null || e.scheduled_at < best.scheduled_at)) {
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  /* "UTC+8", "UTC−3:30": the display zone's offset. */
+  function tzText() {
+    const total = Math.round(state.offset * 60);
+    const abs = Math.abs(total);
+    return 'UTC' + (total < 0 ? MINUS : '+') + Math.floor(abs / 60) + (abs % 60 ? ':' + pad2(abs % 60) : '');
+  }
+
+  /* A countdown: mm:ss within the hour, then hours and minutes, then days and hours. */
+  function fmtCountdown(seconds) {
+    const total = Math.max(0, Math.floor(seconds));
+    if (total < 3600) {
+      return pad2(Math.floor(total / 60)) + ':' + pad2(total % 60);
+    }
+    if (total < 86400) {
+      return Math.floor(total / 3600) + ' ц ' + pad2(Math.floor((total % 3600) / 60)) + ' мин';
+    }
+    return Math.floor(total / 86400) + ' хоног ' + Math.floor((total % 86400) / 3600) + ' ц';
+  }
+
+  /* How old the calendar is, in minutes or more (the card is drawn again each minute). */
+  function newsAgeText(seconds) {
+    const value = Math.max(0, Math.floor(seconds));
+    if (value < 60) {
+      return '1 минут хүрэхгүй өмнө';
+    }
+    if (value < 3600) {
+      return Math.floor(value / 60) + ' мин өмнө';
+    }
+    if (value < 86400) {
+      return Math.floor(value / 3600) + ' ц ' + Math.floor((value % 3600) / 60) + ' мин өмнө';
+    }
+    return Math.floor(value / 86400) + ' хоногийн өмнө';
+  }
+
+  function fmtNewsValue(value) {
+    return isNum(value) ? String(Math.round(value * 1e6) / 1e6) : null;
+  }
+
+  /* A source link the page may open: https, no credentials or port, a host on NEWS_LINK_HOSTS. */
+  function newsLink(url) {
+    if (typeof url !== 'string' || url.length > 500) {
+      return null;
+    }
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (error) {
+      return null;
+    }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const allowed = NEWS_LINK_HOSTS.some(function (name) {
+      return host === name || host.endsWith('.' + name);
+    });
+    return allowed ? parsed : null;
+  }
+
+  function dayTitle(seconds, now) {
+    const label = fmtDay(seconds) + ' ' + WEEKDAYS[shifted(seconds).getUTCDay()];
+    if (isNum(now)) {
+      const diff = dayIndex(seconds) - dayIndex(now);
+      if (diff === 0) {
+        return 'Өнөөдөр · ' + label;
+      }
+      if (diff === 1) {
+        return 'Маргааш · ' + label;
+      }
+    }
+    return label;
+  }
+
+  function impactDot(impact) {
+    const word = pick(NEWS_IMPACT, impact) || ['Нөлөө тодорхойгүй', 'is-unknown'];
+    const dot = el('span', 'impact-dot ' + word[1]);
+    dot.title = word[0];
+    const wrap = el('span', 'impact');
+    wrap.append(dot, el('span', 'sr-only', word[0]));
+    return wrap;
+  }
+
+  function newsErrorText(error) {
+    if (!error || typeof error !== 'object') {
+      return '';
+    }
+    return pick(NEWS_ERRORS, error.kind) || 'Алдаа (' + String(error.kind || '?').slice(0, 40) + ')';
+  }
+
+  /* The "Дараагийн мэдээ" tile: drawn every second (the countdowns). */
+  function renderNewsTile(now) {
+    const news = panels.news;
+    const cal = news.data && news.data.calendar;
+    let value = DASH;
+    let name = '';
+    let when = '';
+    let flag = '';
+    let flagKind = '';
+    let stale = false;
+    if (!cal) {
+      name = news.error ? 'Мэдээний календарийг авч чадсангүй: дахин оролдоно.' : 'Ачаалж байна';
+    } else if (cal.status === 'disabled') {
+      name = 'Календарь унтраалттай';
+    } else if (cal.status === 'loading') {
+      name = 'Сервер календарийг анх удаа татаж байна';
+    } else if (cal.status === 'error') {
+      name = 'Календарийг татаж чадсангүй: ' + newsErrorText(cal.error);
+    } else {
+      stale = cal.status === 'stale';
+      const next = nextNewsEvent(cal, now);
+      const span = activeSpan(cal, now);
+      if (next) {
+        value = fmtCountdown(next.scheduled_at - now);
+        const impact = pick(NEWS_IMPACT, next.impact);
+        name = String(next.name || next.id) + ' · ' + (next.currency || DASH) + (impact ? ' · ' + impact[0] : '');
+        when = fmtStamp(next.scheduled_at, now) + ' (' + tzText() + ')';
+      } else {
+        name = isNum(now) ? 'Ойрын хугацаанд цонх нээх мэдээ алга' : 'Серверийн цаг тодорхойгүй';
+      }
+      if (span) {
+        flag = 'Мэдээний цонх идэвхтэй (' + fmtStamp(span.end, now) + ' хүртэл)';
+        flagKind = 'down';
+      } else if (next) {
+        flag = 'Мэдээний цонх эхэлтэл ' + fmtCountdown(next.window.start - now);
+        flagKind = next.window.start - now < 3600 ? 'warn' : '';
+      }
+      if (stale) {
+        name = 'Хуучирсан календарь · ' + name;
+      }
+    }
+    $('news-tile').classList.toggle('is-stale', stale);
+    const valueNode = $('news-next-value');
+    setText(valueNode, value);
+    valueNode.title = value === DASH ? '' : 'Мэдээ гарах хүртэл';
+    setText($('news-next-name'), name);
+    setText($('news-next-time'), when);
+    show($('news-next-time'), when !== '');
+    const flagNode = $('news-next-window');
+    setText(flagNode, flag);
+    const flagClass = 'flag' + (flagKind ? ' flag-' + flagKind : '');
+    if (flagNode.className !== flagClass) {
+      flagNode.className = flagClass;
+    }
+    show(flagNode, flag !== '');
+  }
+
+  function decisionNode(row, now) {
+    const line = el('li', 'news-decision');
+    line.appendChild(el('span', 'news-decision-time', fmtStamp(row.signal_time, now)));
+    if (row.side === 'BUY' || row.side === 'SELL') {
+      line.appendChild(el('span', 'tag ' + (row.side === 'BUY' ? 'tag-up' : 'tag-down'), row.side));
+    }
+    const action = pick(NEWS_ACTIONS, row.action);
+    line.appendChild(el('span', 'tag ' + (action ? action[1] : 'tag-neutral'), action ? action[0] : String(row.action || DASH).slice(0, 40)));
+    const parts = [];
+    if (typeof row.event_name === 'string' && row.event_name) {
+      parts.push(row.event_name + (Number.isInteger(row.revision) && row.revision > 1 ? ' (засвар ' + row.revision + ')' : ''));
+    } else if (typeof row.event_id === 'string' && row.event_id) {
+      parts.push(row.event_id);
+    }
+    if (row.checked === 'dispatch') {
+      parts.push('илгээх үеийн календараар');
+    }
+    // Live rows say whether the signal reached the owner (a blocked or held one did not).
+    const origin = row.origin === 'live' ? (row.announced === true ? 'зарласан' : 'зарлаагүй') : pick(ORIGIN_NAMES, row.origin);
+    if (origin) {
+      parts.push(origin);
+    }
+    const mode = pick(NEWS_MODES, row.mode);
+    if (mode) {
+      parts.push(mode[0]);
+    }
+    line.appendChild(el('span', 'news-decision-text', parts.join(' · ')));
+    return line;
+  }
+
+  function newsDecisions(data) {
+    return data && Array.isArray(data.decisions)
+      ? data.decisions.filter(function (r) { return r && typeof r === 'object' && isNum(r.signal_time); })
+      : [];
+  }
+
+  /*
+   * The snapshot's news summary in the banner's terms, while GET /api/news has not answered yet
+   * (it failed, or is still on its way): the mode, the calendar's state and the active window.
+   */
+  function snapNewsBanner(now) {
+    const summary = state.snap && state.snap.news;
+    if (!summary || typeof summary !== 'object') {
+      return null;
+    }
+    const active = summary.active_window;
+    let span = null;
+    if (isNum(now) && active && typeof active === 'object' && isNum(active.start) && isNum(active.end) && active.start <= now && now < active.end) {
+      const events = Array.isArray(active.events)
+        ? active.events.filter(function (e) { return e && typeof e === 'object' && isNum(e.scheduled_at); })
+        : [];
+      span = { start: active.start, end: active.end, events: events };
+    }
+    return {
+      cal: {
+        filter_mode: summary.mode,
+        unavailable: summary.unavailable,
+        unavailable_policy: summary.unavailable_policy,
+        status: summary.calendar,
+      },
+      span: span,
+    };
+  }
+
+  /* The window banner (above the chart, apart from the signal card, which can show an older signal). */
+  function renderNewsBanner(now) {
+    const news = panels.news;
+    const host = $('news-banner');
+    const data = news.data;
+    let cal = data && data.calendar;
+    let span = cal ? activeSpan(cal, now) : null;
+    if (!cal) {
+      const fallback = snapNewsBanner(now);
+      if (fallback) {
+        cal = fallback.cal;
+        span = fallback.span;
+      }
+    }
+    const mode = cal && pick(NEWS_MODES, cal.filter_mode) ? cal.filter_mode : null;
+    const unavailable = Boolean(cal && mode === 'enforce' && cal.unavailable === true && !span);
+    const logs = span
+      ? newsDecisions(data).filter(function (r) { return r.signal_time >= span.start && r.signal_time <= span.end; }).slice(0, NEWS_BANNER_LOG)
+      : [];
+    // Each event's own window is in the key: when GET /api/news answers after the snapshot's fallback
+    // (which has none), the banner is drawn again with them.
+    const key = JSON.stringify([
+      span && [span.start, span.end, span.events.map(function (e) {
+        return [e.id, e.name, e.scheduled_at, e.window ? [e.window.start, e.window.end] : null];
+      })],
+      mode, unavailable, cal && cal.unavailable_policy, cal && cal.status, logs, state.offset,
+      isNum(now) ? dayIndex(now) : null,
+    ]);
+    if (key === news.bannerKey) {
+      return;
+    }
+    news.bannerKey = key;
+    if (!span && !unavailable) {
+      host.replaceChildren();
+      show(host, false);
+      return;
+    }
+    const kind = span ? mode || 'shadow' : 'unavailable';
+    host.className = 'card news-banner is-' + kind;
+    const head = el('div', 'news-banner-head');
+    head.appendChild(icon(kind === 'enforce' ? 'stop' : kind === 'off' ? 'clock' : 'warn', 20, 2.4));
+    const texts = el('div', 'news-banner-text');
+    let title;
+    let line;
+    if (!span) {
+      title = cal.unavailable_policy === 'hold' ? 'Календарь бэлэн биш: шинэ сигнал түр саатуулагдана' : 'Календарь бэлэн биш: сигнал анхааруулгатай гарна';
+      line = 'Хэрэгжүүлэх горим (enforce). ' + (pick(NEWS_POLICIES, cal.unavailable_policy) || '');
+    } else if (kind === 'enforce') {
+      title = 'Шинэ сигнал түр хаагдсан';
+      line = 'Мэдээний цонх идэвхтэй: ' + fmtStamp(span.end, now) + ' хүртэл (' + tzText() + '). Сигналын карт дээр өмнө гарсан хүчинтэй сигнал харагдаж болно.';
+    } else if (kind === 'off') {
+      title = 'Мэдээний цонх идэвхтэй: ' + fmtStamp(span.end, now) + ' хүртэл (' + tzText() + ')';
+      line = 'Мэдээний шүүлтүүр унтраалттай (off): сигналыг хаахгүй, тэмдэглэхгүй.';
+    } else {
+      title = 'Мэдээний цонх идэвхтэй: ' + fmtStamp(span.end, now) + ' хүртэл (' + tzText() + ')';
+      line = 'Ажиглалтын горим: сигналыг хаахгүй, зөвхөн тэмдэглэнэ.';
+    }
+    texts.append(el('strong', 'news-banner-title', title), el('span', 'news-banner-line', line));
+    head.appendChild(texts);
+    if (mode) {
+      head.appendChild(el('span', 'tag ' + (kind === 'enforce' ? 'tag-down' : kind === 'off' ? 'tag-neutral' : 'tag-warn'), NEWS_MODES[mode][0]));
+    }
+    const nodes = [head];
+    if (span) {
+      const list = el('ul', 'news-banner-events');
+      for (const e of span.events) {
+        // The snapshot's summary carries no window per event (only the span's): then none is shown.
+        const own = e.window && isNum(e.window.start) && isNum(e.window.end)
+          ? ' (цонх ' + fmtClock(e.window.start) + EN_DASH + fmtClock(e.window.end) + ')'
+          : '';
+        list.appendChild(el('li', null, fmtStamp(e.scheduled_at, now) + ' · ' + String(e.name || e.id) + own));
+      }
+      nodes.push(list);
+    }
+    if (logs.length) {
+      const log = el('ul', 'news-log-list');
+      for (const row of logs) {
+        log.appendChild(decisionNode(row, now));
+      }
+      nodes.push(el('div', 'news-banner-sub', 'Энэ цонхны шүүлтүүрийн бүртгэл:'), log);
+    }
+    host.replaceChildren.apply(host, nodes);
+    show(host, true);
+  }
+
+  function newsStatusNodes(cal, now) {
+    const nodes = [];
+    const status = cal.status;
+    const updated = isNum(cal.last_success_at)
+      ? 'Шинэчилсэн: ' + fmtStamp(cal.last_success_at, now) + (isNum(now) ? ' (' + newsAgeText(now - cal.last_success_at) + ')' : '')
+      : '';
+    const nextAt = isNum(cal.next_refresh_at) && (!isNum(now) || cal.next_refresh_at > now) ? 'дараагийн шинэчлэл ' + fmtStamp(cal.next_refresh_at, now) : '';
+    if (status === 'disabled') {
+      nodes.push(el('div', 'empty', 'Календарь унтраалттай: сервер дээр календарийн эх үүсвэр сонгоогүй (TRADEPILOT_CALENDAR_PROVIDER=off). Мэдээний цонх тооцогдохгүй.'));
+    } else if (status === 'loading') {
+      nodes.push(el('div', 'empty', 'Сервер календарийг анх удаа татаж байна. Хариу ирэхэд энд гарна.'));
+    } else if (status === 'error') {
+      const box = el('div', 'news-state is-error');
+      box.appendChild(icon('warn', 16, 2.4));
+      box.appendChild(
+        el('span', null, 'Календарийг татаж чадсангүй: ' + newsErrorText(cal.error) + '.' + (nextAt ? ' Сервер дахин оролдоно (' + nextAt + ').' : ' Сервер дахин оролдоно.'))
+      );
+      nodes.push(box);
+    } else if (status === 'stale') {
+      const box = el('div', 'news-state is-stale');
+      box.appendChild(icon('clock', 16, 2.4));
+      box.appendChild(
+        el(
+          'span',
+          null,
+          'Календарь хуучирсан' + (isNum(cal.last_success_at) && isNum(now) ? ': сүүлд ' + newsAgeText(now - cal.last_success_at) + ' шинэчилсэн' : '') +
+            '. Доорх жагсаалт хуучин байж болно; сервер дахин оролдоно' + (nextAt ? ' (' + nextAt + ')' : '') + '.'
+        )
+      );
+      nodes.push(box);
+    } else if (status === 'ready') {
+      nodes.push(el('div', 'news-state is-ready', [updated, nextAt].filter(Boolean).join(' · ')));
+      if (cal.empty === true) {
+        const cover = cal.coverage && isNum(cal.coverage.start) && isNum(cal.coverage.end)
+          ? ' (' + fmtDay(cal.coverage.start) + EN_DASH + fmtDay(cal.coverage.end - 1) + ')'
+          : '';
+        nodes.push(el('div', 'empty', 'Календарь бэлэн, гэвч хамрах хугацаанд' + cover + ' үйл явдал алга.'));
+      }
+    } else {
+      nodes.push(el('div', 'empty', 'Календарийн төлөв тодорхойгүй.'));
+    }
+    if (status === 'stale' && updated) {
+      nodes.push(el('div', 'news-state', updated));
+    }
+    if (cal.error && typeof cal.error === 'object' && status !== 'error') {
+      nodes.push(
+        el('div', 'news-state is-note', 'Сүүлийн оролдлого амжилтгүй' + (isNum(cal.fetched_at) ? ' (' + fmtStamp(cal.fetched_at, now) + ')' : '') + ': ' + newsErrorText(cal.error) + '.')
+      );
+    }
+    const bad = Array.isArray(cal.bad_rows) ? cal.bad_rows.filter(function (r) { return r && Number.isInteger(r.line); }) : [];
+    if (bad.length) {
+      nodes.push(
+        el('div', 'news-state is-note', 'Уншиж чадаагүй ' + bad.length + ' мөрийг алгассан (мөр ' + bad.slice(0, 8).map(function (r) { return r.line; }).join(', ') + (bad.length > 8 ? ', …' : '') + ').')
+      );
+    }
+    if (Number.isInteger(cal.max_requests_per_day) && Number.isInteger(cal.requests_today)) {
+      nodes.push(el('div', 'news-state is-note', 'Өнөөдрийн хүсэлт: ' + cal.requests_today + ' / ' + cal.max_requests_per_day + ' (UTC өдөр).'));
+    }
+    return nodes;
+  }
+
+  function newsRowNode(e, now) {
+    const row = el('div', 'news-row');
+    const past = isNum(now) && e.scheduled_at < now && !(opensWindow(e) && now < e.window.end);
+    const inWindow = isNum(now) && opensWindow(e) && e.window.start <= now && now < e.window.end;
+    row.classList.toggle('is-past', past);
+    row.classList.toggle('is-window', inWindow);
+    row.classList.toggle('is-off', e.status === 'cancelled' || e.status === 'removed');
+    row.appendChild(el('span', 'news-time', e.time_precision === 'date' ? 'Өдөржин' : fmtClock(e.scheduled_at)));
+    row.appendChild(impactDot(e.impact));
+    row.appendChild(el('span', 'news-cur', typeof e.currency === 'string' && e.currency ? e.currency : DASH));
+    const main = el('div', 'news-main');
+    const head = el('div', 'news-head');
+    head.appendChild(el('span', 'news-name', String(e.name || e.id)));
+    const status = pick(NEWS_STATUS_TAGS, e.status);
+    if (status) {
+      head.appendChild(el('span', 'tag ' + status[1], status[0]));
+    }
+    const precision = pick(NEWS_PRECISION, e.time_precision);
+    if (precision) {
+      head.appendChild(el('span', 'tag tag-neutral', precision));
+    }
+    if (opensWindow(e)) {
+      const tag = el('span', 'tag ' + (inWindow ? 'tag-down' : 'tag-warn'), (inWindow ? 'Цонх идэвхтэй ' : 'Цонх ') + fmtClock(e.window.start) + EN_DASH + fmtClock(e.window.end));
+      tag.title = 'Мэдээний цонх: 30 минутын өмнөөс 15 минутын дараа хүртэл';
+      head.appendChild(tag);
+    }
+    main.appendChild(head);
+    const values = [['Бодит', e.actual], ['Таамаг', e.forecast], ['Өмнөх', e.previous]]
+      .map(function (pair) { const text = fmtNewsValue(pair[1]); return text === null ? null : pair[0] + ': ' + text; })
+      .filter(Boolean);
+    const meta = el('div', 'news-meta');
+    if (values.length) {
+      meta.appendChild(el('span', 'news-values', values.join(' · ')));
+    }
+    if (isNum(e.previous_scheduled_at) && e.previous_scheduled_at !== e.scheduled_at) {
+      meta.appendChild(
+        el('span', 'news-moved', 'Цаг өөрчлөгдсөн: ' + fmtStamp(e.previous_scheduled_at, now) + ' → ' + fmtStamp(e.scheduled_at, now) + (Number.isInteger(e.revision) ? ' (засвар ' + e.revision + ')' : ''))
+      );
+    } else if (Number.isInteger(e.revision) && e.revision > 1) {
+      meta.appendChild(el('span', 'news-moved', 'Засвар ' + e.revision + ': төлөв эсвэл ангилал өөрчлөгдсөн'));
+    }
+    const link = newsLink(e.source_url);
+    if (link) {
+      const a = el('a', 'news-link', 'Эх сурвалж: ' + link.hostname.replace(/^www\./, ''));
+      a.href = link.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      meta.appendChild(a);
+    }
+    if (meta.childNodes.length) {
+      main.appendChild(meta);
+    }
+    row.appendChild(main);
+    return row;
+  }
+
+  /* The calendar card: drawn when the answer, the error, the filter, the zone or the minute changes. */
+  function renderNews() {
+    const news = panels.news;
+    const now = newsNow();
+    const minute = isNum(now) ? Math.floor(now / 60) : null;
+    const key = JSON.stringify([news.version, news.error, state.offset, news.all, minute]);
+    if (key === news.viewKey) {
+      return;
+    }
+    news.viewKey = key;
+    const data = news.data;
+    const cal = data && data.calendar;
+    setText($('news-zone'), zoneName() + ', ' + tzText());
+    const provider = cal && pick(NEWS_PROVIDERS, cal.provider);
+    setText($('news-provider'), provider || '');
+    show($('news-provider'), Boolean(provider));
+    show($('news-test'), Boolean(cal && cal.provider === 'csv'));
+    const modeHost = $('news-mode');
+    if (cal && pick(NEWS_MODES, cal.filter_mode)) {
+      const mode = NEWS_MODES[cal.filter_mode];
+      const line = el('div', 'news-mode-line is-' + cal.filter_mode);
+      line.append(el('strong', null, mode[0]), el('span', null, ' ' + mode[1]));
+      const parts = [line];
+      if (cal.filter_mode === 'enforce' && pick(NEWS_POLICIES, cal.unavailable_policy)) {
+        parts.push(el('div', 'news-mode-line', NEWS_POLICIES[cal.unavailable_policy]));
+      }
+      modeHost.replaceChildren.apply(modeHost, parts);
+    } else {
+      modeHost.replaceChildren();
+    }
+    const statusHost = $('news-status');
+    const listHost = $('news-list');
+    const logHost = $('news-log');
+    const top = [];
+    if (news.error) {
+      top.push(panelErrorNode(news, cal ? 'Сүүлийн шинэчлэл амжилтгүй, доорх нь өмнөх хариу.' : 'Мэдээний календарийг авч чадсангүй.'));
+    }
+    if (!cal) {
+      if (!news.error) {
+        top.push(el('div', 'empty', 'Ачаалж байна'));
+      }
+      statusHost.replaceChildren.apply(statusHost, top);
+      listHost.replaceChildren();
+      show(listHost, false);
+      show($('news-filters'), false);
+      setText($('news-hidden'), '');
+      logHost.replaceChildren(el('div', 'empty', news.error ? 'Бүртгэлийг авч чадсангүй.' : 'Ачаалж байна'));
+      return;
+    }
+    statusHost.replaceChildren.apply(statusHost, top.concat(newsStatusNodes(cal, now)));
+    // The events of today and the next days (the display zone), USD only unless «Бүх валют».
+    const today = isNum(now) ? dayIndex(now) : null;
+    const all = newsEvents(cal).filter(function (e) { return today === null || dayIndex(e.scheduled_at) >= today; });
+    const shown = news.all ? all : all.filter(function (e) { return e.currency === 'USD'; });
+    const hidden = all.length - shown.length;
+    setText($('news-hidden'), hidden > 0 ? 'USD бус ' + hidden + ' үйл явдал нуугдсан.' : '');
+    const rows = [];
+    let day = null;
+    for (const e of shown.slice(0, NEWS_ROWS_SHOWN)) {
+      const index = dayIndex(e.scheduled_at);
+      if (index !== day) {
+        day = index;
+        rows.push(el('div', 'news-day', dayTitle(e.scheduled_at, now)));
+      }
+      rows.push(newsRowNode(e, now));
+    }
+    if (shown.length > NEWS_ROWS_SHOWN) {
+      rows.push(el('div', 'panel-note', 'Эхний ' + NEWS_ROWS_SHOWN + ' үйл явдлыг харууллаа (нийт ' + shown.length + ').'));
+    }
+    if (!rows.length && (cal.status === 'ready' || cal.status === 'stale') && cal.empty !== true) {
+      rows.push(el('div', 'empty', news.all ? 'Өнөөдрөөс хойш үйл явдал алга.' : 'Өнөөдрөөс хойш USD үйл явдал алга.'));
+    }
+    listHost.replaceChildren.apply(listHost, rows);
+    listHost.classList.toggle('is-stale', cal.status === 'stale');
+    show(listHost, rows.length > 0);
+    show($('news-filters'), rows.length > 0 || hidden > 0); // nothing to filter while the calendar is off or failed
+    // The news filter's recent decisions (its audit log).
+    if (data.decisions === null) {
+      logHost.replaceChildren(el('div', 'empty', 'Шүүлтүүрийн бүртгэлийн файлыг одоо уншиж чадсангүй.'));
+    } else {
+      const decisions = newsDecisions(data).slice(0, NEWS_LOG_SHOWN);
+      if (!decisions.length) {
+        logHost.replaceChildren(el('div', 'empty', 'Мэдээний цонхонд таарсан сигнал одоогоор бүртгэгдээгүй.'));
+      } else {
+        const list = el('ul', 'news-log-list');
+        for (const row of decisions) {
+          list.appendChild(decisionNode(row, now));
+        }
+        logHost.replaceChildren(list);
+      }
+    }
+  }
+
+  /* The digest card: the server's digest status (Phase 8 makes it), not a promise of the page. */
+  function renderDigest() {
+    const news = panels.news;
+    const host = $('digest-body');
+    const digest = news.data && news.data.digest;
+    let node;
+    if (!news.data) {
+      node = news.error ? panelErrorNode(news, 'AI нэгтгэлийн төлөвийг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна');
+    } else if (digest && digest.status === 'disabled') {
+      const phase = typeof digest.reason === 'string' && /^Phase \d{1,2}$/.test(digest.reason) ? ' (' + digest.reason + ')' : '';
+      node = el('div', 'empty', 'AI нэгтгэл хараахан идэвхгүй' + phase + '.');
+    } else {
+      node = el('div', 'empty', 'AI нэгтгэлийн төлөвийг тодорхойлж чадсангүй.');
+    }
+    const key = JSON.stringify([digest || null, Boolean(news.data), news.error]);
+    if (key !== news.digestKey) {
+      news.digestKey = key;
+      host.replaceChildren(node);
+    }
+  }
+
+  /* Every second (the watchdog): the countdowns, the banner by the clock, the card each minute. */
+  function renderNewsClock() {
+    const now = newsNow();
+    safe(function () {
+      renderNewsTile(now);
+    });
+    safe(function () {
+      renderNewsBanner(now);
+    });
+    safe(renderNews);
+  }
+
+  function renderNewsAll() {
+    panels.news.version += 1;
+    safe(renderNews);
+    safe(renderDigest);
+    renderNewsClock();
+  }
+
+  function renderNewsFilter() {
+    for (const button of $('news-currency').querySelectorAll('[data-currency]')) {
+      button.setAttribute('aria-pressed', (button.getAttribute('data-currency') === 'all') === panels.news.all ? 'true' : 'false');
+    }
+  }
+
+  /* The snapshot's news summary: when it changes (a window, the next event, the calendar state), ask now. */
+  function newsSnapKey() {
+    const summary = state.snap && state.snap.news;
+    if (!summary || typeof summary !== 'object') {
+      return '';
+    }
+    const active = summary.active_window;
+    const next = summary.next_event;
+    return JSON.stringify([
+      summary.mode, summary.unavailable_policy, summary.calendar, summary.provider, summary.unavailable,
+      active && [active.start, active.end], next && [next.id, next.scheduled_at],
+    ]);
+  }
+
+  // ----- full screen: the chart block (the Fullscreen API, or the window when it is refused)
+
+  // mode: null | 'api' | 'window'. ask: the number of the latest full-screen request; wanted: the user
+  // still wants full screen (false once they left it), so a late answer to a request never acts alone.
+  const fs = { mode: null, held: null, heldUntil: 0, askTimer: null, ask: 0, wanted: false };
+  const FS_FONT = 13; // the chart's font in full screen (11 otherwise): axes and TP / SL labels
+  const FS_ASK_MS = 1500; // a full-screen request without an answer this long: the window mode
+
+  function fullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+  }
+
+  /* Keep what is in view across the change of size: the logical range, applied again after the resize. */
+  function holdView() {
+    if (!chart.api) {
+      return;
+    }
+    const range = chart.api.timeScale().getVisibleLogicalRange();
+    if (range && isNum(range.from) && isNum(range.to) && range.to > range.from) {
+      fs.held = { from: range.from, to: range.to };
+      fs.heldUntil = Date.now() + 1000;
+    }
+  }
+
+  function applyHeldView() {
+    if (!fs.held || !chart.api) {
+      return;
+    }
+    if (Date.now() > fs.heldUntil) {
+      fs.held = null;
+      return;
+    }
+    chart.api.timeScale().setVisibleLogicalRange({ from: fs.held.from, to: fs.held.to });
+  }
+
+  function setFullMode(mode) {
+    const card = $('chart');
+    if (!card || fs.mode === mode) {
+      return;
+    }
+    if (!fs.held || Date.now() > fs.heldUntil) {
+      holdView();
+    }
+    fs.mode = mode;
+    card.classList.toggle('is-full', mode !== null);
+    card.classList.toggle('is-window', mode === 'window');
+    const root = document.documentElement;
+    if (root && root.classList) {
+      root.classList.toggle('chart-max', mode === 'window');
+    }
+    const button = $('fs-btn');
+    button.setAttribute('aria-pressed', mode ? 'true' : 'false');
+    const words = mode ? 'Дэлгэц дүүргэхээс гарах' : 'Дэлгэц дүүргэх';
+    setText($('fs-text'), words);
+    button.title = mode ? words + ' (Esc)' : words;
+    show($('fs-icon-on'), !mode);
+    show($('fs-icon-off'), Boolean(mode));
+    if (chart.api) {
+      chart.fontScale = mode ? FS_FONT / 11 : 1;
+      chart.api.applyOptions({ layout: { fontSize: mode ? FS_FONT : 11 } });
+    }
+    if (chart.menuOpen) {
+      setTfMenu(false);
+    }
+    // The resize comes from the browser's layout: put the same candles back once it has happened.
+    window.requestAnimationFrame(function () {
+      safe(applyHeldView);
+      window.requestAnimationFrame(function () {
+        safe(applyHeldView);
+        safe(updatePriceLabel);
+        safe(updateFollowButton);
+        safe(placeForecastWord);
+      });
+    });
+  }
+
+  function enterFull() {
+    const card = $('chart');
+    holdView();
+    fs.wanted = true;
+    const request = ++fs.ask;
+    const ask = card.requestFullscreen || card.webkitRequestFullscreen;
+    if (typeof ask !== 'function' || document.fullscreenEnabled === false) {
+      setFullMode('window'); // no Fullscreen API here (an iPhone): the browser window instead
+      return;
+    }
+    let answer;
+    try {
+      answer = ask.call(card, { navigationUI: 'hide' });
+    } catch (error) {
+      setFullMode('window');
+      return;
+    }
+    // Refused, or no answer at all (an embedded browser can leave the request pending): the
+    // browser window instead. Should the real full screen come later, fullscreenchange takes over.
+    // Only while this is still the request the user wants: an answer that comes after they left
+    // full screen (or asked again) changes nothing.
+    const current = function () {
+      return request === fs.ask && fs.wanted;
+    };
+    const fallback = function () {
+      if (!current()) {
+        return;
+      }
+      window.clearTimeout(fs.askTimer);
+      fs.askTimer = null;
+      if (fullscreenElement() !== card && fs.mode === null) {
+        setFullMode('window');
+      }
+    };
+    window.clearTimeout(fs.askTimer);
+    fs.askTimer = window.setTimeout(fallback, FS_ASK_MS);
+    if (answer && typeof answer.then === 'function') {
+      answer.then(function () {
+        if (current()) {
+          window.clearTimeout(fs.askTimer);
+          fs.askTimer = null;
+        }
+      }, fallback);
+    }
+  }
+
+  function leaveFull() {
+    holdView();
+    fs.wanted = false; // a request still unanswered no longer counts
+    window.clearTimeout(fs.askTimer);
+    fs.askTimer = null;
+    if (fs.mode === 'api' && fullscreenElement()) {
+      const leave = document.exitFullscreen || document.webkitExitFullscreen;
+      if (typeof leave === 'function') {
+        const answer = leave.call(document);
+        if (answer && typeof answer.then === 'function') {
+          answer.then(null, function () {
+            setFullMode(null);
+          });
+        }
+        return; // fullscreenchange does the rest
+      }
+    }
+    setFullMode(null);
+  }
+
+  /* Entered or left by the browser (the button, Esc, F11's own exit): the page follows. */
+  function onFullscreenChange() {
+    const on = fullscreenElement() === $('chart');
+    if (on) {
+      if (!fs.wanted) {
+        // A request answered after the user had left full screen: undo it, the page stays as it is.
+        const leave = document.exitFullscreen || document.webkitExitFullscreen;
+        if (typeof leave === 'function') {
+          const answer = leave.call(document);
+          if (answer && typeof answer.then === 'function') {
+            answer.then(null, function () {});
+          }
+        }
+        return;
+      }
+      if (fs.mode === 'window') {
+        fs.mode = null; // from the window mode into the real one: one state, the real one
+      }
+      setFullMode('api');
+    } else if (fs.mode === 'api') {
+      holdView(); // the chart has not been resized yet: this is still the view to keep
+      fs.wanted = false; // left by the browser (Esc): a late answer must not bring it back
+      setFullMode(null);
+    }
+  }
+
+  function onFullClick() {
+    if (fs.mode) {
+      leaveFull();
+    } else {
+      enterFull();
+    }
+  }
+
+  // ----- «MT5 ханш тулгах»: prices typed by hand, compared with the source's at that moment
+
+  const mt5 = { open: false, busy: false, typed: null, data: null, listBusy: false, listAt: 0, listKey: '', until: 0 };
+  const MT5_REASONS = {
+    implausible:
+      'Оруулсан ханш эх үүсвэрийнхээс хэт зөрүүтэй, эсвэл spread хэт өргөн байна (spread үнийн 0.1%-иас их, эсвэл дунд ханш 0.5%-иас их зөрсөн). Тоогоо шалгана уу.',
+    market_closed: 'Алтны зах зээл энэ цагт ихэвчлэн хаалттай байдаг. Хадгалбал «хаалттай үеийн уншилт» гэж тэмдэглэгдэж, дүгнэлтэд тооцогдохгүй.',
+    frozen: 'MT5 өмнөх уншилттай яг ижил тоо харуулж байна (60 секундээс илүү өмнө): терминал шинэчлэгдээгүй байж магадгүй.',
+  };
+  const MT5_FLAGS = { confirmed_unusual: 'хэвийн бус (баталсан)', market_closed: 'хаалттай үе: дүгнэлтэд тооцохгүй' };
+  const MT5_SPACING_MS = 2000; // the server takes one check every 2 seconds
+
+  /* A typed price as the server reads it (mt5check.parse_price): a number with a decimal point or comma. */
+  function parseTypedPrice(text) {
+    const value = String(text === undefined || text === null ? '' : text).trim();
+    if (!/^\d{1,7}([.,]\d{1,8})?$/.test(value)) {
+      return null;
+    }
+    const number = Number(value.replace(',', '.'));
+    return isNum(number) && number > 0 && number <= 1000000 ? number : null;
+  }
+
+  function mt5Message(text, kind) {
+    const node = $('mt5-msg');
+    node.className = kind ? 'mt5-msg is-' + kind : 'mt5-msg';
+    setText(node, text);
+  }
+
+  function setMt5Open(open) {
+    mt5.open = open;
+    show($('mt5-pop'), open);
+    $('mt5-btn').setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      const bid = $('mt5-bid');
+      if (bid && bid.focus) {
+        bid.focus();
+      }
+      loadMt5List();
+    }
+  }
+
+  async function postJSON(path, body) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    const limit = new Promise(function (resolve, reject) {
+      timer = window.setTimeout(function () {
+        if (controller) {
+          controller.abort();
+        }
+        reject(new Error('timeout'));
+      }, REQUEST_TIMEOUT_MS);
+    });
+    const answer = (async function () {
+      const options = {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      };
+      if (controller) {
+        options.signal = controller.signal;
+      }
+      const response = await request(path, options);
+      let data = null;
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = null;
+      }
+      const wait = Number(response.headers && response.headers.get ? response.headers.get('Retry-After') : NaN);
+      return { status: response.status, data: data, retryAfter: isNum(wait) ? wait : null };
+    })();
+    answer.catch(function () {});
+    try {
+      return await Promise.race([answer, limit]);
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  async function sendMt5(confirm) {
+    if (mt5.busy || !mt5.typed) {
+      return;
+    }
+    const wait = mt5.until - Date.now();
+    if (wait > 0) {
+      mt5Message(Math.ceil(wait / 1000) + ' секундийн дараа дахин тулгах боломжтой.', 'bad');
+      return;
+    }
+    mt5.busy = true;
+    mt5.until = Date.now() + MT5_SPACING_MS;
+    $('mt5-submit').disabled = true;
+    $('mt5-yes').disabled = true;
+    mt5Message('Эх үүсвэрээс тэр мөчийн Bid, Ask-ийг асууж байна', '');
+    try {
+      const answer = await postJSON('/api/mt5-check', { bid: mt5.typed.bid, ask: mt5.typed.ask, confirm: confirm });
+      const data = answer.data;
+      if (answer.status === 200 && data && data.mt5 && data.source) {
+        mt5.data = data;
+        show($('mt5-confirm'), false);
+        mt5Message(data.saved === true ? 'Уншилт хадгалагдлаа.' : '', 'ok');
+        $('mt5-bid').value = '';
+        $('mt5-ask').value = '';
+        mt5.typed = null;
+        renderMt5Result();
+        mt5.listAt = 0;
+        loadMt5List();
+      } else if (answer.status === 409 && data && data.detail && data.detail.code === 'confirm_needed') {
+        const reasons = Array.isArray(data.detail.reasons) ? data.detail.reasons : [];
+        const host = $('mt5-reasons');
+        const nodes = [el('strong', null, 'Хадгалахаас өмнө баталгаа хэрэгтэй:')];
+        for (const reason of reasons) {
+          const code = reason && reason.code;
+          nodes.push(el('div', null, '• ' + (pick(MT5_REASONS, code) || 'Энэ уншилт хэвийн бус харагдаж байна.')));
+        }
+        nodes.push(el('div', 'swing-sub', 'Оруулсан: Bid ' + mt5.typed.bid + ' · Ask ' + mt5.typed.ask + '. Хадгалбал тэмдэглэгээтэй хадгалагдана.'));
+        host.replaceChildren.apply(host, nodes);
+        show($('mt5-confirm'), true);
+        mt5Message('', '');
+      } else if (answer.status === 429) {
+        const seconds = isNum(answer.retryAfter) ? Math.max(1, Math.ceil(answer.retryAfter)) : 2;
+        mt5.until = Date.now() + seconds * 1000;
+        mt5Message('Хэт ойрхон: 2 секундэд нэг л удаа тулгана. ' + seconds + ' секундийн дараа дахин дарна уу.', 'bad');
+      } else if (answer.status === 422) {
+        mt5Message('Сервер тоог хүлээж авсангүй: Bid, Ask хоёулаа эерэг тоо, Bid нь Ask-аас их биш байх ёстой.', 'bad');
+      } else if (answer.status === 403) {
+        mt5Message('Сервер хүсэлтийг хүлээж авсангүй (хуудасны хаяг таарсангүй). Хуудсыг дахин ачаалаад оролдоно уу.', 'bad');
+      } else if (answer.status === 503 && data && data.detail && data.detail.code === 'source_refused') {
+        // The source asked us to stay away (HTTP 418 / 429): no new check before its wait is over.
+        const seconds = isNum(answer.retryAfter) ? Math.max(1, Math.ceil(answer.retryAfter)) : 60;
+        mt5.until = Date.now() + seconds * 1000;
+        mt5Message(
+          'Эх үүсвэр хүсэлтийг түр хүлээж авахгүй байна (хэт олон хүсэлт). ' + seconds + ' секундийн дараа дахин тулгана уу. Оруулсан тоо хадгалагдаагүй, талбарт үлдсэн.',
+          'bad'
+        );
+      } else if (answer.status === 503 && data && data.detail && data.detail.code === 'readings_unavailable') {
+        mt5Message(
+          'Уншилтын файлыг (data/price_compare.csv) нээж чадсангүй: өөр программ (жишээ нь Excel) түгжсэн байж магадгүй. Файлыг хаагаад дахин тулгана уу. Юу ч хадгалагдаагүй.',
+          'bad'
+        );
+      } else if (answer.status === 503 && data && data.detail && data.detail.code === 'no_bid_ask') {
+        // A source such as Twelve Data gives one price, no bid / ask: there is nothing to compare with.
+        const named = pick(SOURCE_NAMES, data.detail.source) || 'Энэ эх үүсвэр';
+        mt5Message(
+          named + ' одоо Bid, Ask өгөхгүй байна (зөвхөн нэг үнэ, жишээ нь Twelve Data) тул MT5-ийн Bid, Ask-тай тулгах боломжгүй. ' +
+            'Тулгалтыг Bid, Ask өгдөг эх үүсвэр (жишээ нь Binance) ажиллаж байхад хийнэ. Юу ч хадгалагдаагүй.',
+          'bad'
+        );
+      } else if (answer.status === 503 && data && data.detail && data.detail.code === 'quote_too_old') {
+        const age = isNum(data.detail.age) ? ' (' + Math.round(data.detail.age) + ' секундын өмнөх)' : '';
+        mt5Message('Эх үүсвэрийн Bid, Ask хуучирсан байна' + age + '. Хэсэг хүлээгээд дахин оролдоно уу. Юу ч хадгалагдаагүй.', 'bad');
+      } else if (answer.status === 503 && data && data.detail && data.detail.code === 'no_quote') {
+        mt5Message('Эх үүсвэр одоогоор ханш өгсөнгүй. Хэсэг хүлээгээд дахин оролдоно уу. Юу ч хадгалагдаагүй.', 'bad');
+      } else if (answer.status === 503) {
+        mt5Message('Эх үүсвэрээс одоогийн Bid, Ask-ийг авч чадсангүй (эсвэл хуучирсан). Хэсэг хүлээгээд дахин оролдоно уу. Юу ч хадгалагдаагүй.', 'bad');
+      } else {
+        mt5Message('Тулгаж чадсангүй (алдааны код ' + answer.status + '). Юу ч хадгалагдаагүй.', 'bad');
+      }
+    } catch (error) {
+      if (!(error instanceof AuthError)) {
+        mt5Message('Сервертэй холбогдож чадсангүй. Юу ч хадгалагдаагүй байж магадгүй: доорх жагсаалтыг шалгана уу.', 'bad');
+        mt5.listAt = 0;
+        loadMt5List();
+      }
+    } finally {
+      mt5.busy = false;
+      $('mt5-submit').disabled = false;
+      $('mt5-yes').disabled = false;
+    }
+  }
+
+  function onMt5Submit(event) {
+    if (event && event.preventDefault) {
+      event.preventDefault();
+    }
+    const bidText = $('mt5-bid').value;
+    const askText = $('mt5-ask').value;
+    const bid = parseTypedPrice(bidText);
+    const ask = parseTypedPrice(askText);
+    $('mt5-bid').setAttribute('aria-invalid', bid === null ? 'true' : 'false');
+    $('mt5-ask').setAttribute('aria-invalid', ask === null ? 'true' : 'false');
+    if (bid === null || ask === null) {
+      mt5Message('Bid, Ask хоёуланд эерэг тоо бичнэ үү, жишээ нь 4062.08 эсвэл 4062,08.', 'bad');
+      return;
+    }
+    if (bid > ask) {
+      $('mt5-bid').setAttribute('aria-invalid', 'true');
+      mt5Message('Bid нь Ask-аас их байж болохгүй. Дарааллыг шалгана уу (эхлээд Bid, дараа нь Ask).', 'bad');
+      return;
+    }
+    show($('mt5-confirm'), false);
+    mt5.typed = { bid: String(bidText).trim(), ask: String(askText).trim() };
+    sendMt5(false);
+  }
+
+  function mt5Line(label, parts) {
+    const line = el('div', 'mt5-line');
+    line.appendChild(el('span', 'mt5-line-label', label));
+    for (const part of parts) {
+      line.appendChild(typeof part === 'string' ? el('span', 'num', part) : part);
+    }
+    return line;
+  }
+
+  function renderMt5Result() {
+    const data = mt5.data;
+    const host = $('mt5-result');
+    if (!data || !data.mt5 || !data.source) {
+      show(host, false);
+      return;
+    }
+    const m = data.mt5;
+    const src = data.source;
+    const name = pick(SOURCE_NAMES, src.name) || (typeof src.name === 'string' ? src.name : 'Эх үүсвэр');
+    const diff = function (value) {
+      return el('span', 'num tone-' + (toneOf(value) === 'zero' ? 'muted' : toneOf(value)), fmtSigned(value, 2));
+    };
+    const nodes = [
+      mt5Line('Гараар оруулсан MT5 ханш', ['Bid ' + fmtPrice(m.bid), 'Ask ' + fmtPrice(m.ask), 'spread ' + fmtPrice(m.spread)]),
+      mt5Line(name + ' ханш (тэр мөчид)', [
+        'Bid ' + fmtPrice(src.bid),
+        'Ask ' + fmtPrice(src.ask),
+        'spread ' + fmtPrice(src.spread),
+        isNum(src.age) ? 'ханшны нас ' + src.age.toFixed(1) + ' сек' : '',
+      ]),
+    ];
+    const bidLine = el('span', 'num');
+    bidLine.append('Bid − Bid ', diff(data.bid_diff));
+    const askLine = el('span', 'num');
+    askLine.append('Ask − Ask ', diff(data.ask_diff));
+    const midLine = el('span', 'num');
+    midLine.append('дунд ханш ', diff(data.mid_diff));
+    nodes.push(mt5Line('Зөрүү: MT5 − ' + name, [bidLine, askLine, midLine]));
+    nodes.push(
+      mt5Line('Шалгасан цаг', [fmtStampSec(data.checked_at, estimatedNow()) + ' (' + zoneName() + ')', fmtUtcClock(data.checked_at)])
+    );
+    if (isNum(data.zone_half_width) && data.zone_half_width > 0 && isNum(data.mid_diff)) {
+      nodes.push(
+        mt5Line('Орох бүсийн хагас өргөн (0.25 × ATR)', [
+          fmtPrice(data.zone_half_width),
+          'дунд зөрүү үүний ' + Math.round((Math.abs(data.mid_diff) / data.zone_half_width) * 100) + '%',
+        ])
+      );
+    }
+    if (pick(MT5_FLAGS, data.flag)) {
+      nodes.push(el('div', 'tone-warn', 'Тэмдэглэгээ: ' + pick(MT5_FLAGS, data.flag)));
+    }
+    nodes.push(el('div', 'swing-sub', 'Энэ тоог график, сигнал, таамаг ашиглахгүй. Зөвхөн эх үүсвэр сонгоход зориулсан харьцуулалт.'));
+    host.replaceChildren.apply(host, nodes);
+    show(host, true);
+  }
+
+  async function loadMt5List() {
+    if (mt5.listBusy || state.leaving || (mt5.listAt && Date.now() - mt5.listAt < 10000)) {
+      return;
+    }
+    mt5.listBusy = true;
+    mt5.listAt = Date.now();
+    try {
+      const body = await getJSON('/api/mt5-checks');
+      renderMt5List(body);
+    } catch (error) {
+      if (!(error instanceof AuthError)) {
+        mt5.listKey = ''; // the next answer is drawn even when it is the same as the last one
+        const job = { error: panelFailure(error) };
+        const box = panelErrorNode(job, 'Сүүлийн уншилтуудыг авч чадсангүй.', 'Энэ цонхыг дахин нээхэд дахин асууна.');
+        const button = box.querySelector('button');
+        const fresh = button.cloneNode(true); // its own action: ask the list again now
+        fresh.addEventListener('click', function () {
+          mt5.listAt = 0;
+          loadMt5List();
+        });
+        box.replaceChild(fresh, button);
+        $('mt5-progress').replaceChildren(box);
+      }
+    } finally {
+      mt5.listBusy = false;
+    }
+  }
+
+  function renderMt5List(body) {
+    const progress = body && body.progress && typeof body.progress === 'object' ? body.progress : null;
+    const readings = body && Array.isArray(body.readings) ? body.readings.filter(function (r) { return r && typeof r === 'object'; }) : [];
+    const key = JSON.stringify([progress, readings, state.offset]);
+    if (key === mt5.listKey) {
+      return;
+    }
+    mt5.listKey = key;
+    if (progress) {
+      const target = Number.isInteger(progress.target) ? progress.target : 20;
+      const hours = Number.isInteger(progress.min_hours) ? progress.min_hours : 6;
+      let text =
+        'Явц: ' + countOf(progress.readings) + ' / ' + target + ' уншилт, ' + countOf(progress.hours) + ' / ' + hours + ' өөр цагт' +
+        (progress.left_out > 0 ? ' (хаалттай үеийн ' + countOf(progress.left_out) + ' уншилтыг тооцоогүй)' : '');
+      text += progress.done === true ? '. Хангалттай: эх үүсвэрийг сонгох дүгнэлт гаргаж болно.' : '.';
+      setText($('mt5-progress'), text);
+    } else {
+      setText($('mt5-progress'), '');
+    }
+    const host = $('mt5-list');
+    if (!readings.length) {
+      host.replaceChildren();
+      show(host, false);
+      return;
+    }
+    const table = el('table', 'table');
+    const head = el('tr');
+    for (const title of ['Цаг', 'MT5 Bid', 'MT5 Ask', 'Эх үүсвэр Bid', 'Эх үүсвэр Ask', 'Bid зөрүү', 'Ask зөрүү', 'Дунд зөрүү', 'Тэмдэглэгээ']) {
+      const th = el('th', null, title);
+      th.setAttribute('scope', 'col');
+      head.appendChild(th);
+    }
+    const thead = el('thead');
+    thead.appendChild(head);
+    const tbody = el('tbody');
+    const now = estimatedNow();
+    for (const r of readings) {
+      const tr = el('tr');
+      tr.append(
+        cell('time', fmtStampSec(r.time, now)),
+        cell('num', fmtPrice(r.mt5_bid)),
+        cell('num', fmtPrice(r.mt5_ask)),
+        cell('num', fmtPrice(r.source_bid)),
+        cell('num', fmtPrice(r.source_ask)),
+        cell('num', fmtSigned(r.bid_diff, 2)),
+        cell('num', fmtSigned(r.ask_diff, 2)),
+        cell('num', fmtSigned(r.mid_diff, 2)),
+        cell('', (pick(MT5_FLAGS, r.flag) || '') + (r.origin === 'cli' ? (r.flag ? ' · ' : '') + 'скриптээр' : ''))
+      );
+      tbody.appendChild(tr);
+    }
+    table.append(thead, tbody);
+    host.replaceChildren(table);
+    show(host, true);
+  }
+
+  // ----- wiring of the panels
+
+  function wirePanels() {
+    // Esc: first the timeframe menu (its own handler), then this dialog, then the window full screen.
+    // Registered before wireTimeframes, so it still sees an open menu.
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape' || chart.menuOpen) {
+        return;
+      }
+      if (mt5.open) {
+        setMt5Open(false);
+        $('mt5-btn').focus();
+        return;
+      }
+      if (fs.mode === 'window') {
+        leaveFull();
+      }
+    });
+    $('fs-btn').addEventListener('click', onFullClick);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
+    $('mt5-btn').addEventListener('click', function () {
+      setMt5Open(!mt5.open);
+    });
+    $('mt5-close').addEventListener('click', function () {
+      setMt5Open(false);
+      $('mt5-btn').focus();
+    });
+    $('mt5-form').addEventListener('submit', onMt5Submit);
+    $('mt5-yes').addEventListener('click', function () {
+      sendMt5(true);
+    });
+    $('mt5-no').addEventListener('click', function () {
+      show($('mt5-confirm'), false);
+      mt5Message('Хадгалаагүй.', '');
+    });
+
+    $('focus-clear').addEventListener('click', clearFocus);
+    $('focus-switch').addEventListener('click', function () {
+      if (focus.suggest) {
+        focus.pendingMove = true;
+        pickTimeframe(focus.suggest);
+      }
+    });
+
+    $('swing-lines').addEventListener('click', toggleSwingLines);
+
+    $('news-currency').addEventListener('click', function (event) {
+      const button = event.target.closest('[data-currency]');
+      if (!button) {
+        return;
+      }
+      panels.news.all = button.getAttribute('data-currency') === 'all';
+      writeStore(STORE.newsAll, panels.news.all ? '1' : '0');
+      renderNewsFilter();
+      safe(renderNews);
+    });
+
+    const tabs = $('side').querySelector('.tabs');
+    tabs.addEventListener('click', function (event) {
+      const tab = event.target.closest('[data-tab]');
+      if (tab) {
+        selectTab(tab.getAttribute('data-tab'), false);
+      }
+    });
+    tabs.addEventListener('keydown', function (event) {
+      // ARIA tabs: Left / Right move to the previous / next tab (wrapping), Home to the first, End to the last.
+      const names = Array.prototype.map.call(tabs.querySelectorAll('[role="tab"]'), function (tab) {
+        return tab.getAttribute('data-tab');
+      });
+      const count = names.length;
+      const at = names.indexOf(panels.tab);
+      let next = null;
+      if (event.key === 'ArrowRight') {
+        next = (at + 1) % count;
+      } else if (event.key === 'ArrowLeft') {
+        next = (at - 1 + count) % count;
+      } else if (event.key === 'Home') {
+        next = 0;
+      } else if (event.key === 'End') {
+        next = count - 1;
+      }
+      if (next !== null && count > 0) {
+        event.preventDefault();
+        selectTab(names[next], true);
+      }
+    });
+    for (const link of document.querySelectorAll('[data-spy]')) {
+      if (link.getAttribute('data-tab')) {
+        link.addEventListener('click', function () {
+          selectTab(link.getAttribute('data-tab'), false);
+        });
+      }
+    }
+
+    $('out-toggle').addEventListener('click', function () {
+      setOutOpen(!panels.open);
+    });
+    $('out-period').addEventListener('click', function (event) {
+      const button = event.target.closest('[data-period]');
+      if (button) {
+        chooseOutFilter(button.getAttribute('data-period'), panels.side, panels.origin);
+      }
+    });
+    $('out-side').addEventListener('click', function (event) {
+      const button = event.target.closest('[data-side]');
+      if (button) {
+        chooseOutFilter(panels.period, button.getAttribute('data-side'), panels.origin);
+      }
+    });
+    $('out-origin').addEventListener('click', function (event) {
+      const button = event.target.closest('[data-origin]');
+      if (button) {
+        chooseOutFilter(panels.period, panels.side, button.getAttribute('data-origin'));
+      }
+    });
+    const logRows = function () {
+      return state.snap && Array.isArray(state.snap.log) ? state.snap.log.filter(function (r) { return r && typeof r === 'object'; }) : null;
+    };
+    const outRows = function () {
+      return panels.out.rows || null;
+    };
+    for (const type of ['click', 'keydown']) {
+      $('log-body').addEventListener(type, function (event) {
+        onRowPick(event, logRows);
+      });
+      $('out-rows').addEventListener(type, function (event) {
+        onRowPick(event, outRows);
+      });
+    }
+  }
+
+  function initPanels() {
+    selectTab(panels.tab, false);
+    renderOutFilters();
+    setOutOpen(panels.open);
+    safe(renderOutcomes);
+    safe(renderSwing);
+    safe(renderBacktest);
+    safe(syncSwingLines);
+    renderNewsFilter();
+    renderNewsAll();
   }
 
   // ------------------------------------------------------------ notifications
@@ -4292,6 +7339,23 @@
     }
   }
 
+  /* One line of the real status for a notification: rules, backtest, news filter, AI digest. */
+  function statusLine() {
+    const rules = state.snap && state.snap.rules && typeof state.snap.rules === 'object' ? state.snap.rules : null;
+    const parts = ['Туршилтын дүрэм'];
+    const bt = rules && rules.backtest && typeof rules.backtest === 'object' ? rules.backtest : null;
+    if (bt && bt.state === 'done') {
+      parts.push(bt.intervals_include_zero === 'all' ? 'backtest хийгдсэн: давуу тал батлагдаагүй' : 'backtest хийгдсэн');
+    }
+    if (rules && rules.news_filter === 'off') {
+      parts.push('мэдээний шүүлтүүр унтраалттай');
+    }
+    if (rules && rules.digest === 'none') {
+      parts.push('AI нэгтгэлгүй (B)');
+    }
+    return parts.join(' · ');
+  }
+
   function signalNotice(row, now, withPopup) {
     const dir = row.side === 'BUY' ? 1 : -1;
     const title = state.symbol + ' ' + row.side + ' · ' + String(row.grade === undefined || row.grade === null ? DASH : row.grade) + ' зэрэглэл';
@@ -4299,6 +7363,7 @@
       'Орох бүс: ' + fmtPrice(row.zone_low) + ' ' + EN_DASH + ' ' + fmtPrice(row.zone_high),
       'SL ' + fmtSigned(-dir * row.sl_distance) + ' · TP ' + fmtSigned(dir * row.tp_distance) + ' (орсон үнээс)',
       fmtClock(row.expires_at) + ' хүртэл хүчинтэй',
+      statusLine(),
     ].join('\n');
     if (withPopup) {
       pushNotice(title, body, 'tradepilot-signal-' + row.time, (row.expires_at - now) * 1000);
@@ -4411,6 +7476,7 @@
   }
 
   function wire() {
+    wirePanels(); // before wireTimeframes: its Esc handler must still see an open menu
     wireTimeframes();
     $('notify-btn').addEventListener('click', onNotifyClick);
     $('sound-btn').addEventListener('click', onSoundClick);
@@ -4474,6 +7540,7 @@
     safe(initRail);
     safe(initChart);
     safe(initTimeframes);
+    safe(initPanels);
     window.setInterval(watchdog, 1000);
 
     const first = refreshSnapshot(); // GET /api/state

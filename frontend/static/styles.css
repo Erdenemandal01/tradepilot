@@ -514,8 +514,6 @@ button {
 }
 
 .signal-card {
-  flex: 1 1 360px;
-  padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1335,6 +1333,26 @@ button {
   background: var(--accent-fill);
 }
 
+/* The chart library's attribution (its licence asks for it), drawn by the page itself. */
+.chart-attr {
+  margin: 4px 0 0;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: right;
+}
+
+.chart-attr a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.chart-attr a:hover,
+.chart-attr a:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+}
+
 .chart-follow svg {
   color: var(--accent);
 }
@@ -1508,7 +1526,8 @@ button {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  padding: 12px 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 
 .reasons-body {
@@ -1658,6 +1677,50 @@ button {
   border: 1px solid var(--warn-line);
   background: var(--warn-fill);
   color: var(--warn);
+}
+
+.tag-info {
+  border: 1px solid var(--accent);
+  background: var(--accent-fill);
+  color: var(--accent);
+}
+
+/* A panel whose latest request failed: what failed, and «Дахин оролдох». */
+.panel-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: 12px;
+  background: var(--warn-fill);
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.panel-error svg {
+  flex: none;
+}
+
+.panel-error-text {
+  flex: 1 1 220px;
+  color: var(--text);
+}
+
+.swing-stale {
+  margin: 6px 0 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--warn-line);
+  border-radius: 10px;
+  background: var(--warn-fill);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.swing-body.is-stale .swing-levels {
+  opacity: 0.6;
 }
 
 .table-wrap {
@@ -1905,7 +1968,1091 @@ button {
   color: var(--dim);
 }
 
+/* ---------- workspace: the chart in the centre, the tabs on the right, the outcomes below ---------- */
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  grid-template-areas:
+    "chart side"
+    "out side";
+  align-items: start;
+  gap: 16px;
+}
+
+.workspace > .chart-card {
+  grid-area: chart;
+}
+
+.workspace > .side-card {
+  grid-area: side;
+}
+
+.workspace > .outcomes {
+  grid-area: out;
+}
+
+/* The chart takes most of the window height on a desktop. */
+.workspace .chart-box {
+  height: clamp(400px, calc(100vh - 300px), 640px);
+}
+
+/* The header of the chart: price, feed state and the time left beside the title. */
+.chart-price {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.chart-price.is-stale {
+  color: var(--dim);
+}
+
+.chart-left {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.feed-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.feed-chip .shape {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+
+.feed-chip.is-ok .shape {
+  background: var(--up);
+}
+
+.feed-chip.is-late,
+.feed-chip.is-wait {
+  border-color: var(--warn-line);
+  color: var(--warn);
+}
+
+.feed-chip.is-late .shape,
+.feed-chip.is-wait .shape {
+  background: var(--warn);
+}
+
+.feed-chip.is-down,
+.feed-chip.is-lost {
+  border-color: var(--down-line);
+  color: var(--down);
+}
+
+.feed-chip.is-down .shape,
+.feed-chip.is-lost .shape {
+  border-radius: 1px;
+  background: var(--down);
+}
+
+/* Small tool buttons in the chart's control row: MT5 check, full screen. */
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 50px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--page);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.tool-btn:hover,
+.tool-btn[aria-expanded="true"],
+.tool-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
+.tool-btn[aria-pressed="true"] {
+  background: var(--accent-fill);
+}
+
+.tool-btn svg {
+  flex: none;
+  color: var(--accent);
+}
+
+/* ---------- news: the window banner, the calendar card, the decisions (GET /api/news) ---------- */
+
+.news-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-fill);
+}
+
+.news-banner.is-enforce {
+  border-color: var(--down-line);
+  background: var(--down-fill);
+}
+
+.news-banner.is-off {
+  border-color: var(--border-strong);
+  background: var(--inset);
+}
+
+.news-banner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 12px;
+}
+
+.news-banner-head > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.news-banner.is-enforce .news-banner-head > svg {
+  color: var(--down);
+}
+
+.news-banner.is-off .news-banner-head > svg {
+  color: var(--muted);
+}
+
+.news-banner-text {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.news-banner-title {
+  font-size: 15px;
+}
+
+.news-banner-line,
+.news-banner-sub {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.news-banner-events {
+  margin: 0;
+  padding-left: 32px;
+  font-size: 13px;
+}
+
+.news-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.news-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.news-mode:empty {
+  display: none;
+}
+
+.news-mode-line strong {
+  color: var(--text);
+}
+
+.news-mode-line.is-enforce strong {
+  color: var(--down);
+}
+
+.news-mode-line.is-shadow strong {
+  color: var(--warn);
+}
+
+.news-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.news-state {
+  font-size: 12.5px;
+  color: var(--dim);
+}
+
+.news-state.is-ready {
+  color: var(--muted);
+}
+
+.news-state.is-error,
+.news-state.is-stale {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: 12px;
+  background: var(--warn-fill);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.news-state.is-error svg,
+.news-state.is-stale svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.news-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.news-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 460px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.news-list.is-stale .news-row {
+  opacity: 0.75;
+}
+
+.news-day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--raised);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.news-row {
+  display: grid;
+  grid-template-columns: 52px 14px 36px minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--grid);
+  font-size: 13px;
+}
+
+.news-row:last-child {
+  border-bottom: 0;
+}
+
+.news-row.is-past {
+  opacity: 0.55;
+}
+
+.news-row.is-off .news-name {
+  text-decoration: line-through;
+  color: var(--dim);
+}
+
+.news-row.is-window {
+  background: var(--down-fill);
+}
+
+.news-time,
+.news-cur {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  line-height: 20px;
+}
+
+.impact {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+}
+
+.impact-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+
+.impact-dot.is-high {
+  background: var(--down);
+}
+
+.impact-dot.is-medium {
+  background: var(--warn);
+}
+
+.impact-dot.is-low {
+  border: 1px solid var(--dim);
+  background: transparent;
+}
+
+.news-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.news-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.news-name {
+  overflow-wrap: anywhere;
+  line-height: 20px;
+}
+
+.news-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.news-values {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.news-moved {
+  color: var(--warn);
+}
+
+.news-link {
+  color: var(--accent);
+}
+
+.news-log-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.news-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.news-decision {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12.5px;
+}
+
+.news-decision-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.news-decision-text {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .news-row {
+    grid-template-columns: 44px 12px minmax(0, 1fr);
+  }
+
+  .news-row .news-cur {
+    display: none;
+  }
+
+  .news-banner {
+    padding: 10px 12px;
+  }
+}
+
+/* ---------- full screen (the Fullscreen API, or the window when it is refused) ---------- */
+
+.chart-card:fullscreen {
+  background: var(--card);
+}
+
+.chart-card::backdrop {
+  background: var(--page);
+}
+
+.chart-card.is-full {
+  overflow: auto;
+  border-radius: 0;
+}
+
+.chart-card.is-full.is-window {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+  margin: 0;
+  border: 0;
+}
+
+html.chart-max,
+html.chart-max body {
+  overflow: hidden;
+}
+
+.chart-card.is-full .chart-extra {
+  display: none;
+}
+
+.chart-card.is-full .chart-box {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 240px;
+}
+
+.chart-card.is-full .chart-title {
+  font-size: 17px;
+}
+
+.chart-card.is-full .ohlc {
+  font-size: 13.5px;
+}
+
+.chart-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ---------- the old signal's lines on the chart ---------- */
+
+.focus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  border-radius: 10px;
+  background: rgba(167, 139, 250, 0.10);
+  font-size: 12.5px;
+}
+
+.focus-text {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+/* ---------- MT5 price check ---------- */
+
+.mt5-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--inset);
+}
+
+.mt5-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mt5-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.mt5-help {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.mt5-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.mt5-form .field {
+  flex: 1 1 140px;
+}
+
+.mt5-msg {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.mt5-msg:empty {
+  display: none;
+}
+
+.mt5-msg.is-bad {
+  color: var(--down);
+}
+
+.mt5-msg.is-ok {
+  color: var(--up);
+}
+
+.mt5-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: 10px;
+  background: var(--warn-fill);
+  font-size: 13px;
+}
+
+.mt5-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mt5-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mt5-result {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.mt5-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.mt5-line-label {
+  min-width: 190px;
+  color: var(--muted);
+}
+
+.mt5-line .num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.mt5-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mt5-progress {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.mt5-table {
+  max-height: 220px;
+}
+
+.mt5-table .table {
+  min-width: 640px;
+  font-size: 12px;
+}
+
+/* ---------- the right panel: tabs ---------- */
+
+.side-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px 16px;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--page);
+}
+
+.tab {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab[aria-selected="true"] {
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.tab-dot {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.side-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.side-pane:focus {
+  outline: none;
+}
+
+.swing-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.swing-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.swing-sub {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.swing-levels {
+  display: grid;
+  gap: 6px;
+}
+
+.swing-level {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--inset);
+}
+
+.swing-level .num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.swing-level.is-confirm {
+  border-color: var(--warn-line);
+}
+
+.swing-level.is-invalidate {
+  border-color: rgba(251, 146, 60, 0.6);
+}
+
+.swing-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text);
+}
+
+.swing-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.swing-agree {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+}
+
+.swing-lines {
+  align-self: flex-start;
+}
+
+.swing-lines[aria-pressed="true"] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+/* Plain-language swing view (2026-11-25): big picture, near term, conflict, levels as sentences. */
+.swing-big {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.swing-big-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.swing-near {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.swing-near-label {
+  color: var(--muted);
+}
+
+.swing-conflict {
+  padding: 8px 10px;
+  border: 1px solid var(--warn-line);
+  border-radius: 10px;
+  background: var(--warn-fill);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.swing-conflict strong {
+  color: var(--warn);
+}
+
+.swing-together {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.swing-level-text {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.swing-details,
+.help-details {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--inset);
+  padding: 0 10px;
+}
+
+.swing-details > summary,
+.help-details > summary {
+  cursor: pointer;
+  padding: 8px 0;
+  font-weight: 700;
+  color: var(--accent);
+  border-radius: 6px;
+}
+
+.swing-details > summary:focus-visible,
+.help-details > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.swing-details[open],
+.help-details[open] {
+  padding-bottom: 10px;
+}
+
+.swing-details[open] > summary,
+.help-details[open] > summary {
+  margin-bottom: 4px;
+}
+
+.swing-details .swing-group-title {
+  margin-top: 8px;
+}
+
+.help-details ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.shadow-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
+.shadow-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-weight: 700;
+}
+
+.shadow-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.shadow-note {
+  color: var(--muted);
+}
+
+/* ---------- signal outcomes (simulation) and the backtest ---------- */
+
+.out-title-wrap {
+  margin: 0;
+}
+
+.collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.collapse-btn svg {
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.collapse-btn[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+
+.out-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.out-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.segmented.seg-small button {
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.out-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.out-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 8px;
+}
+
+.out-count {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--inset);
+}
+
+.out-count-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.out-count-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.out-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 14px;
+}
+
+.out-summary strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.out-table {
+  min-width: 940px;
+}
+
+.is-clickable tbody tr {
+  cursor: pointer;
+}
+
+.is-clickable tbody tr:hover td {
+  background: var(--inset);
+}
+
+.is-clickable tbody tr:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.is-clickable tbody tr.is-focused td {
+  background: rgba(167, 139, 250, 0.12);
+}
+
+.bt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.bt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.bt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.bt-plain {
+  padding: 10px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: 10px;
+  background: var(--warn-fill);
+  font-size: 13.5px;
+}
+
+.bt-table {
+  min-width: 880px;
+}
+
+.bt-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.bt-meta code {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
 /* ---------- narrow screens: one column, the rail becomes a row under the content ---------- */
+
+@media (max-width: 1100px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "chart"
+      "side"
+      "out";
+  }
+}
 
 @media (max-width: 720px) {
   .shell {
@@ -1972,8 +3119,31 @@ button {
     padding: 12px 12px 10px;
   }
 
-  .chart-box {
-    height: 320px;
+  .chart-box,
+  .workspace .chart-box {
+    height: 340px;
+  }
+
+  .chart-price {
+    font-size: 16px;
+  }
+
+  .tool-btn,
+  .tf-button {
+    height: 44px;
+  }
+
+  .tool-btn span {
+    font-size: 12.5px;
+  }
+
+  .side-card {
+    padding: 12px;
+  }
+
+  .mt5-line-label {
+    min-width: 0;
+    flex: 1 1 100%;
   }
 
   .chart-follow {

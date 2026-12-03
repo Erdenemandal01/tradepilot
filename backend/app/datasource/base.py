@@ -130,6 +130,17 @@ class DataSource(ABC):
         """
         raise NotImplementedError(f"the {self.name} source cannot read older candles in pages")
 
+    def fetch_range(self, timeframe: str, start: int, end: int) -> pd.DataFrame:
+        """The candles with open time in ``[start, end)``, in one small request where the source can.
+
+        For the signal journal: the M1 candles of one past M15 candle, when the
+        simulated outcome needs the order of events inside it. A candle is
+        closed only when the source listed a newer one. A source that cannot
+        read older candles raises NotImplementedError.
+        """
+        frame = self.fetch_history(timeframe, start, end - 1)
+        return frame[(frame["time"] >= start) & (frame["time"] < end)].reset_index(drop=True)
+
 
 def check_limit(limit: int, maximum: int) -> None:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= maximum:

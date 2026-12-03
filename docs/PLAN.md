@@ -168,7 +168,7 @@ If any of these holds, no signal is sent and the reason code is logged.
 | Filter | Blocks when | Code |
 | --- | --- | --- |
 | H1 trend | BUY while the H1 score is below +1, SELL while it is above -1 | `HTF_CONFLICT` |
-| News window | From 30 minutes before to 15 minutes after a high-impact USD event | `NEWS_WINDOW` |
+| News window | From 30 minutes before to 15 minutes after a high-impact USD event with an exact time (enforce mode; shadow mode records only) | `NEWS_WINDOW` |
 | Market hours | XAUUSD is closed at the broker (weekends, for example). Needed because the Binance contract trades 24/7. | `MARKET_CLOSED` |
 | Candle count | Fewer than 300 closed candles | `INSUFFICIENT_BARS` |
 | Price age | Latest price older than 60 seconds | `STALE_FEED` |
@@ -244,9 +244,44 @@ costs marks signals "backtest passed". Otherwise signals carry the status
 "experimental" and the rules go back to Phase 2. 100 and 70 / 30 are
 proposed starting thresholds.
 
+Gate result (Phase 4, 2026-11-24, docs/reports/2026-11-24-phase4-backtest.md):
+the gate as written is met at every tested cost (0.13 USD: one measured MOT
+Capital spread reading, spread only, no commission, 2026-11-11 07:44 UTC,
+likely a lower bound; 0.30 and 0.60 USD round trip: estimates) for the
+current rule and for F1 and F2, but every 95% interval of
+the average net R includes 0, so no edge is shown. Current rule at 0.30,
+last 30%: 615 closed trades one position at a time, win rate 45.7% [41.8%,
+49.6%] (break-even 44.0% at these sizes), average net R +0.039 [-0.051,
++0.130]. F1: 289 closed, +0.038 [-0.091, +0.168]; F2: 222 closed, +0.045
+[-0.103, +0.201]. Costs other than the one spread reading are estimates, and
+the broker hours are assumed. Signals stay "experimental"; F1 and F2 stay
+experimental and are never live. Whether anything becomes "backtest passed"
+is the owner's decision.
+
+Rule research (2026-11-24 / 25, docs/reports/2026-11-24-signal-research.md and
+docs/reports/2026-11-25-market-data-research.md, Mongolian summaries beside
+them): two pre-registered searches for a better rule (first: repeat control,
+H1 agreement, hours, volatility, exits, limit entry, an H1 rule; second:
+order flow, open interest, taker ratio, funding, silver), 35 in-sample rows =
+33 distinct configurations, finalists checked once on the last 30%. None
+passed (every 95% day-block interval includes 0). E1 (the same signals with
+TP 3.0 x ATR, SL 1.5 x ATR) had the best out-of-sample average (+0.10 R at
+0.30) and also failed. The live rule is unchanged. At the owner's approval E1
+is observed in shadow only (built 2026-11-25, `core/shadow.py`, the journal's
+`shadow_outcomes`, `/api/outcomes` "shadow"): announced signals decided after
+the observation start, which is stored once in data/signals.db when the
+server first runs this code and shown on the page; never announced; no
+conclusion before more than 100 closed trades.
+
 Live log: the worker follows the price after each signal and records
 whether TP was hit, SL was hit, or the signal expired. Grades A, B and C
-are reported separately.
+are reported separately. Built in the web app (2026-11-24, before Phase 6):
+the signal journal `data/signals.db` (SQLite) keeps one row per sent signal
+across restarts with its simulated outcome (`core/simulate.py`: entry only in
+the zone while the signal is valid, the order inside one candle settled with
+M1 candles or left "uncertain", an estimated cost) and, apart from it, the
+old reference touch of the feed's SL / TP (never counted in P&L). Shapes in
+docs/WEB.md, "Signal outcomes".
 
 Price difference: in Phase 3 record the source price next to the broker's
 MT5 price 20 times and report the mean and maximum difference. If the
@@ -267,7 +302,12 @@ Everything except `/api/health` requires login. All times are UTC Unix seconds.
 | GET | `/api/signal/latest` | The valid signal, or the reason code for none |
 | GET | `/api/signals?limit=100` | Signal log with outcomes |
 | GET | `/api/news` | Upcoming events, latest AI digest |
-| GET | `/api/stats` | Backtest and live metrics, by grade |
+| GET | `/api/stats` | Backtest and live metrics (announced signals); by grade from Phase 8 |
+| GET | `/api/outcomes?period=&side=&origin=` | Simulated outcomes of the sent signals, with counts and win rate (origin: announced or all) |
+| GET | `/api/swing` | Next-swing view (H1 structure, M15 levels), beside the signals |
+| GET | `/api/backtest` | Phase 4 backtest summary |
+| POST | `/api/mt5-check` | Compare MT5 prices typed by hand with the source's bid / ask |
+| GET | `/api/mt5-checks` | Recent MT5 readings and progress toward 20 |
 
 The live page also uses `GET /api/state` (one snapshot) and `GET /api/stream`
 (server-sent events, one tick per feed cycle); shapes are in `docs/WEB.md`.
@@ -294,10 +334,54 @@ is ever produced from a made-up price.
 | 10. Observation | Log signals for 2 to 4 weeks | A report compares live results with the backtest, and a decision on next steps is made. | no |
 
 Stop after Phase 4 and review the backtest gate together with the owner.
+
+Phase 4 status (2026-11-24): done, stopped for the owner's review. History
+download (`backend/scripts/backtest_data.py`), engine (`core/backtest.py`:
+next open, one position, SL first, no future candles; tests pass), the
+zone-fill simulator (`core/simulate.py`), the swing view and the experimental
+filters F1 / F2 (`core/swing.py`), assumed broker hours (`core/sessions.py`),
+the runners (`backend/scripts/backtest.py`, `compare_rules.py`) and the
+report (docs/reports/2026-11-24-phase4-backtest.md). The gate as written is
+met at the tested costs (one measured spread reading and two estimates), but
+every 95% interval includes 0 (section 6).
+F1 and F2 are experimental only. The results are on the dashboard
+(`GET /api/backtest`).
 Even without passing the gate, signals may flow from Phase 6 with the status
 "experimental" while the rules are improved.
 
-Status: Phases 0, 1 and 2 are done. Phase 3 code is done (2026-11-11); its
+Phase 5 status (2026-11-24, at the owner's request): built, shadow mode by
+default, the Trading Economics key pending (the owner adds it to `.env`).
+The calendar sits behind one interface (`backend/app/news/`): a CSV file kept
+by hand or a test fixture, the Trading Economics adapter (one frugal request
+per refresh, a daily cap, back-off, the key only as a SecretStr) and a fake
+for tests. A background thread refreshes it (6 h for Trading Economics, 1 h
+for CSV), keeps the last good snapshot in memory and in
+`data/calendar_cache.json`, and records each event's revisions with the
+moment they were first seen. The window rule ([T - 30 min, T + 15 min), high
+impact, USD, exact time, not cancelled or postponed) is pure
+(`core/newswindow.py`, `core/filters.py`) and takes the windows as input; a
+decision is checked against the windows known at its close and, when it is
+announced late, at the moment the feed dispatches it (an older candle of a
+catch-up after an outage, never announced, only at its close). Modes: off,
+shadow (default: send and record), enforce (block as NEWS_WINDOW); in enforce
+mode an unavailable calendar follows `TRADEPILOT_NEWS_UNAVAILABLE_POLICY`
+(allow / hold). In enforce mode a blocked signal is not the previous signal
+for later candles, so later DUPLICATE codes and run counts can differ from
+off and shadow (which give the same decisions). Every live
+decision the filter touched goes to `data/news_decisions.db`, and the restart
+replay keeps those decisions. `GET /api/news` is in docs/WEB.md. The default
+provider is `off`, so nothing changes on a running server until the owner
+sets `TRADEPILOT_CALENDAR_PROVIDER`. A keyless request to Trading Economics
+was refused (401) on 2026-11-24; the adapter is tested against fixtures in
+the documented shape only. The page's news panels were added on 2026-11-25
+(next-event tile, calendar card, window banner, digest status, all from
+`GET /api/news`; docs/WEB.md "News"). Still open for Phase 5's acceptance: a
+real Trading Economics run with the owner's key, and the backtest with and
+without the H1 filter.
+
+Status: Phases 0, 1, 2 and 4 are done (Phase 4 on 2026-11-24, waiting for the
+owner's review of the gate); Phase 5 is built, server and page (above), with a
+real Trading Economics run and the H1 backtest still open. Phase 3 code is done (2026-11-11); its
 acceptance checks wait on the owner: a 24-hour collection run
 (`collect_candles` then `check_candles`) and 20 MT5 readings
 (`compare_prices`, then `--report`). Then a source is chosen.
@@ -362,7 +446,11 @@ The system cannot trade by construction: no order functions, no broker
 account, no trading API keys.
 
 - Login: every page and API route is password-protected. Passwords are
-  stored hashed, traffic goes over HTTPS.
+  stored hashed, traffic goes over HTTPS. Wrong passwords slow down per
+  client address with a global net (docs/WEB.md, "Login"). A browser that has
+  logged in before is not held by the global net, so a guesser with many
+  addresses cannot keep the owner's own browser out; a browser that never
+  logged in can be kept waiting while such an attack runs.
 - Secrets: API keys and the SMTP password live only in the server's `.env`.
 - No fabricated prices: when the source is down, signals stop and an alert is sent.
 - Unvalidated signals are labelled "experimental".
@@ -386,9 +474,15 @@ account, no trading API keys.
   so take more readings in Phase 3 and set the backtest spread from them.
 - Is M15 still the main timeframe? (Phase 4)
 - Which email addresses receive signals, and which Gmail account sends them? (Phase 6)
-- Server: Oracle's free server, or the owner's own computer running 24/7?
+- ~~Server: Oracle's free server, or the owner's own computer running 24/7?~~
+  Answered 2026-11-24: the owner's own PC behind Tailscale Funnel
+  (https://desktop-k6v59e8.tailc19013.ts.net); docs/DEPLOY.md.
+- What are MOT Capital's real XAUUSD spread and commission? The simulated
+  outcomes use an estimated 0.30 USD round trip until then
+  (`TRADEPILOT_OUTCOME_COST_USD`).
   Oracle sign-up may require a card. (Phase 9)
-- Buy a domain name for the site? Needed for HTTPS. (Phase 9)
+- ~~Buy a domain name for the site? Needed for HTTPS. (Phase 9)~~ Not needed
+  for now: Tailscale Funnel gives an HTTPS address under ts.net.
 - What are MOT Capital's XAUUSD session hours (weekly open and close, the
   daily break)? Read them from the symbol's specification in MT5. Needed for
   the market-hours filter and for the price comparison. (Phases 3 and 5)
@@ -397,6 +491,9 @@ account, no trading API keys.
 - When does a tracked signal end without reaching TP or SL (the "expired"
   outcome of section 6)? Until that is decided the log shows such a signal
   as "no outcome yet". (Phase 6)
+  Proposed and built 2026-11-24 for the simulated outcomes (not yet
+  confirmed by the owner): no entry when the zone was not touched while the
+  signal was valid ("no_entry"); a time exit after 96 M15 candles (24 h).
 - Should the signal emails be in Mongolian too, like the site? (Phase 6)
   Built in Mongolian for now; say if English is wanted.
 - Show times in Ulaanbaatar time (UTC+8) on the site and in emails? (Phases 6 and 7)
@@ -464,7 +561,9 @@ Constraints:
 - The chart library is TradingView's open-source Lightweight Charts v5
   (Apache 2.0). Its licence asks for attribution: keep the chart's
   attribution logo on (`layout.attributionLogo`, on by default) or show the
-  notice and a link to tradingview.com on the page.
+  notice and a link to tradingview.com on the page. The page does the latter
+  (a plain https link under the chart, rel noopener noreferrer): the logo's
+  link would send the page's host name to TradingView in its query string.
 - Fonts must cover Mongolian Cyrillic (Ө, Ү). Pages are UTF-8 with
   `lang="mn"`. Prices keep the broker's format (4062.08).
 - Times stay UTC Unix seconds in storage and in the API. What the site

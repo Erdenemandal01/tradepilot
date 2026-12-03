@@ -35,7 +35,7 @@ HISTORY = 1300  # candles kept in memory here: enough closed H1 candles for the 
 REPLAY = 12  # candles judged again on a (re)load in most tests: the real 192 cost half a second each time
 REAL_REPLAY = live.REPLAY
 PC_AHEAD = 7777.0  # the PC clock is wrong by more than two hours in every test
-SIGNAL_CODES = ("signal", "signal_emailed")
+SIGNAL_CODES = ("signal", "signal_pending", "signal_emailed", "signal_email_failed")  # one alert per signal
 ALERT_SUBJECT = notify.alert_message("", "", 0, 0)[0]  # how every system alert's subject starts
 
 # Changed on purpose (second page review): "poll_seconds" moved from the snapshot's own keys into
@@ -44,11 +44,11 @@ ALERT_SUBJECT = notify.alert_message("", "", 0, 0)[0]  # how every system alert'
 TICK_KEYS = {"v", "now", "feed", "age", "price", "bid", "ask", "market_closed", "bars", "card", "poll_seconds"}
 SNAPSHOT_KEYS = TICK_KEYS | {
     "symbol", "timeframe", "source", "reasons", "log", "today", "alerts", "email", "utc_offset_hours", "rules",
-    "alert_after_seconds",
+    "alert_after_seconds", "news",
 }  # fmt: skip
 ROW_KEYS = {
     "time", "side", "entry", "zone_low", "zone_high", "sl", "tp", "sl_distance", "tp_distance",
-    "expires_at", "valid_seconds", "grade", "run", "score", "h1_score",
+    "expires_at", "valid_seconds", "grade", "run", "score", "h1_score", "email", "news",
 }  # fmt: skip
 
 
@@ -419,6 +419,8 @@ def test_a_newly_closed_candle_with_a_signal_gives_one_alert_and_one_email(make_
     assert row["tp_distance"] == pytest.approx(row["tp"] - row["entry"]) and row["tp_distance"] > 0
     assert row["expires_at"] == row["time"] + 2 * M15 and row["valid_seconds"] == 1800
     assert row["grade"] == "B" and row["outcome"] == {"kind": "valid"}
+    # Emailed: the fake mail server took it (the send returned), so "sent", stamped by the source's clock.
+    assert row["email"] == {"status": "sent", "reason": None, "at": world.clock.now}
 
     alert = snap["alerts"][0]
     assert (alert["code"], alert["level"]) == ("signal_emailed", "ok")
@@ -1045,7 +1047,12 @@ def test_snapshot_and_tick_have_the_shape_docs_web_md_promises(make_world):
     assert snap["email"] is True and snap["utc_offset_hours"] == 8
     assert tick["poll_seconds"] == snap["poll_seconds"] == 2.0
     # Plan: every signal is "experimental" until a backtest exists, and the news filter is not applied yet.
-    assert snap["rules"] == {"status": "experimental", "filters_off": ["NEWS_WINDOW"], "market_hours": "approximate"}
+    assert snap["rules"] == {
+        "status": "experimental", "filters_off": ["NEWS_WINDOW"], "market_hours": "approximate",
+        "news_filter": "off", "news_unavailable_policy": "allow", "calendar": "disabled",  # this feed has no news filter
+        "digest": "none", "grade_without_digest": "B",
+        "backtest": None,  # this feed was given no backtest summary
+    }  # fmt: skip
     assert set(snap["card"]) == ROW_KEYS | {"kind", "state"}
     assert all(set(row) == ROW_KEYS | {"outcome"} for row in snap["log"]) and snap["log"]
     assert set(snap["reasons"]) == {"candle_close", "score", "side", "blocked", "conditions", "h1_score", "rsi", "atr"}
@@ -1215,8 +1222,10 @@ def test_a_failing_notifier_gives_the_email_failed_alert_and_never_an_exception_
     assert codes(snap) == ["email_failed", "started"] and snap["alerts"][0]["level"] == "warn"
 
     snap = world.until_signal()
-    assert codes(snap)[:2] == ["email_failed", "signal_emailed"]
+    # The signal is on the page, and the page says its email did not go out (never "emailed").
+    assert codes(snap)[:2] == ["email_failed", "signal_email_failed"]
     assert snap["feed"] == "ok" and snap["card"]["kind"] == "signal" and world.notifier.sent == []
+    assert snap["card"]["email"]["status"] == "failed" and snap["card"]["email"]["reason"] == "NotifyError"
 
     world.source.error = DataSourceError("gone")
     world.pass_seconds(400)
@@ -1245,10 +1254,14 @@ def test_with_an_executor_a_cycle_hands_its_email_over_and_does_not_wait_for_the
     world.poll()
     snap = world.until_signal()
     assert world.notifier.sent == [] and len(executor.held) == 2  # "started" and the signal are queued
-    assert codes(snap)[0] == "signal_emailed"
+    # Not sent yet: announced on the page, the email still on its way.
+    assert codes(snap)[0] == "signal_pending" and snap["card"]["email"]["status"] == "pending"
 
     executor.run_all()
     assert [subject.startswith(ALERT_SUBJECT) for subject, _ in world.notifier.sent] == [True, False]
+    snap = world.feed.snapshot()
+    assert codes(snap)[0] == "signal_emailed" and snap["card"]["email"]["status"] == "sent"
+    assert len([code for code in codes(snap) if code in SIGNAL_CODES]) == 1
 
 
 def test_an_email_that_fails_later_on_the_executor_still_raises_the_alert(make_world):
@@ -1258,6 +1271,7 @@ def test_an_email_that_fails_later_on_the_executor_still_raises_the_alert(make_w
     assert codes(world.feed.snapshot()) == ["started"]
     executor.run_all()
     assert codes(world.feed.snapshot()) == ["email_failed", "started"]
+    assert "NotifyError" in world.feed.snapshot()["alerts"][0]["text"]  # the kind of failure, never the reply
 
 
 def test_the_test_email_reports_whether_it_went_out(make_world):

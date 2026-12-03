@@ -63,6 +63,7 @@ MAX_LIMIT = 1500
 # the download far below that limit, next to a live feed on the same address.
 HISTORY_PAUSE = 0.5
 HISTORY_MAX_PAGES = 400  # 600,000 candles: a wall against a loop that never ends
+EVENT_SLACK = 86400  # seconds: a stream event's time must lie within a day of its candle's open and close
 
 
 class BinanceCandleStream:
@@ -119,6 +120,11 @@ class BinanceCandleStream:
             )
             # The candle must be one the REST answer could hold: aligned, positive, high and low around it.
             cd.validate(pd.DataFrame([candle.bar()]), self._timeframe)
+            # The event time says how fresh the chart is: it must lie near the candle it reports
+            # (from a day before its open to a day after its close). A negative or absurd time is refused.
+            closes = int(cd.following(pd.Series([candle.time]), self._timeframe).iloc[0])
+            if not candle.time - EVENT_SLACK <= candle.event_time <= closes + EVENT_SLACK:
+                raise DataSourceError(f"Binance stream: event time {candle.event_time!r} far from its candle {candle.time}")
         except DataSourceError:
             self.close()
             raise
@@ -247,6 +253,28 @@ class BinanceSource(DataSource):
         else:
             raise DataSourceError(f"Binance klines: history did not end within {HISTORY_MAX_PAGES} pages")
         return self._frame(records, timeframe, newest_closed=newer_listed)
+
+    def fetch_range(self, timeframe: str, start: int, end: int) -> pd.DataFrame:
+        """Candles opening in ``[start, end)``: one request for them and the candle after (to mark the last closed).
+
+        Fifteen M1 candles cost a request weight of 1 (limit under 100).
+        """
+        if timeframe not in INTERVALS:
+            raise ValueError(f"Binance source does not support timeframe {timeframe!r}")
+        step = cd.timeframe_seconds(timeframe)
+        count = -(-(int(end) - int(start)) // step)
+        if not 1 <= count < MAX_LIMIT:
+            raise ValueError("a range of 1 to 1499 candles")
+        records = self._klines(
+            {
+                "symbol": self.symbol,
+                "interval": INTERVALS[timeframe],
+                "startTime": str(int(start) * 1000),
+                "limit": str(count + 1),
+            }
+        )
+        frame = self._frame(records, timeframe, newest_closed=False)
+        return frame[(frame["time"] >= start) & (frame["time"] < end)].reset_index(drop=True)
 
     def fetch_quote(self) -> Quote:
         data = self._get_json(f"{self._base_url}/fapi/v1/ticker/bookTicker", {"symbol": self.symbol})

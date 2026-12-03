@@ -8,30 +8,39 @@ switched off. There is no route that sends, changes or closes an order.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import math
 import queue
 import signal
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool, StrictFloat, StrictInt, StrictStr
 
 from backend.app import __version__, auth
+from backend.app import journal as jr
+from backend.app import mt5check
 from backend.app.chart import ChartCandles, ChartUnavailable
 from backend.app.config import Settings, get_settings
-from backend.app.datasource import DataSource, make_source
+from backend.app.datasource import DataSource, DataSourceError, make_source
 from backend.app.forecast import Forecaster
 from backend.app.live import HIGHER, LiveFeed
+from backend.app.news import make_calendar
+from backend.app.news.audit import NewsAudit
+from backend.app.news.filter import NewsFilter
 from backend.app.notify import Notifier, make_notifier
+from backend.app.panels import BacktestView, SwingView, backtest_status, stats_backtest
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 STATIC_DIR = FRONTEND_DIR / "static"
@@ -59,6 +68,13 @@ CHART_STREAMS_MAX = 8  # open chart streams at once; one more is answered 503
 CHART_EVENT_SPACING = 0.2  # seconds: at most about five events a second per page, the newest state wins
 CHART_HEARTBEAT = 5.0  # seconds: an event at least this often, so a page can tell "late" from "live"
 CHART_CHECK = 0.5  # seconds between looks at the candles when nothing woke the stream
+MT5_CHECK_SPACING = 2.0  # seconds: at most one MT5 check (one bookTicker request) this often
+MT5_REFUSED = (418, 429)  # the source asks us to slow down (418: an IP ban for not doing so)
+MT5_REFUSED_WAIT = 900.0  # seconds without a check after a refusal that named no wait
+MT5_REFUSED_MAX = 3600.0
+JOURNAL_RETRY_SECONDS = 10  # Retry-After of a 503 when the journal file is held by another program
+READINGS_RETRY_SECONDS = 10  # the same when the readings CSV is (Excel on Windows)
+_monotonic = time.monotonic  # kept apart from ``time``, which the tests replace with a clock they move
 
 log = logging.getLogger("tradepilot.web")
 
@@ -185,6 +201,51 @@ class LoginBody(BaseModel):
     password: str
 
 
+class Mt5CheckBody(BaseModel):
+    # Strict: JSON true or a list is never read as a price. Text may use a decimal comma (mt5check).
+    bid: StrictFloat | StrictInt | StrictStr
+    ask: StrictFloat | StrictInt | StrictStr
+    confirm: StrictBool = False
+
+
+def same_origin(request: Request) -> bool:
+    """Whether the request's Origin header names the host it was sent to (scheme http or https)."""
+    origin = request.headers.get("origin")
+    host = request.headers.get("host")
+    if not origin or not host:
+        return False
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.netloc) and parts.netloc.lower() == host.strip().lower()
+
+
+def client_address(request: Any, trust_proxy: bool) -> str:
+    """The address a login attempt is counted under.
+
+    The direct peer, or, when ``trust_proxy`` is on and the peer is a loopback
+    address (the proxy on this PC: Tailscale Funnel), the LAST entry of
+    X-Forwarded-For: the one the proxy itself added. Entries before it come
+    from the client and can say anything. A last entry that is not an IP
+    address is counted under one shared name.
+    """
+    peer = request.client.host if getattr(request, "client", None) else ""
+    if trust_proxy:
+        try:
+            loopback = ipaddress.ip_address(peer).is_loopback
+        except ValueError:
+            loopback = False
+        forwarded = request.headers.get("x-forwarded-for")
+        if loopback and forwarded:
+            last = forwarded.split(",")[-1].strip()
+            try:
+                return str(ipaddress.ip_address(last))
+            except ValueError:
+                return "forwarded:invalid"
+    return peer or "unknown"
+
+
 def end_streams_on_exit(*owners: Any) -> Callable[[], None]:
     """End the open streams the moment the server is asked to stop.
 
@@ -240,10 +301,25 @@ def create_app(
     source: DataSource | None = None,
     notifier: Notifier | None = None,
     run_feed: bool | None = None,
+    run_calendar: bool | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="email")
     price_source = source or make_source(settings)
+    # The signal journal: opened on first use (never at import), written on its own thread. Every row
+    # and every query belongs to this feed (source, symbol, signal timeframe).
+    journal = jr.Journal(
+        settings.journal_path, jr.Feed(price_source.name, price_source.symbol, settings.signal_timeframe)
+    )
+    tracker = jr.Tracker(journal, price_source, cost_usd=settings.outcome_cost_usd, timeframe=settings.signal_timeframe)
+    journal_worker = jr.Worker()
+    backtest_view = BacktestView(settings.backtest_summary_path)
+    # The economic calendar (refreshed by its own thread, never by the price loop) and the news filter.
+    calendar = make_calendar(settings)
+    news_audit = NewsAudit(
+        settings.news_audit_path, (price_source.name, price_source.symbol, settings.signal_timeframe)
+    )
+    news_filter = NewsFilter(calendar, settings.news_filter_mode, settings.news_unavailable_policy, news_audit)
     feed = LiveFeed(
         price_source,
         settings,
@@ -254,6 +330,10 @@ def create_app(
         forecaster=Forecaster.from_file(
             settings.forecast_model_path, settings.signal_timeframe, (price_source.name, price_source.symbol)
         ),
+        journal=tracker,
+        journal_worker=journal_worker,
+        backtest_status=lambda: backtest_status(backtest_view.block()),
+        news=news_filter,
     )
     chart = ChartCandles(
         price_source,
@@ -272,12 +352,22 @@ def create_app(
     revoked: dict[str, float] = {}
     revoked_lock = threading.Lock()
     chart_pool = DaemonPool(CHART_STREAMS_MAX, "chart-live")
+    swing_view = SwingView(feed.frame)
+    checks = mt5check.PriceChecks(settings.price_compare_path, price_source.name, price_source.symbol)
+    mt5_lock = threading.Lock()
+    mt5_last = [-math.inf]  # monotonic time of the last MT5 check
+    mt5_refused_until = [-math.inf]  # monotonic: after a refusal by the source, no check before this
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stop = threading.Event()
         thread = None
-        if settings.live_enabled if run_feed is None else run_feed:
+        feed_on = settings.live_enabled if run_feed is None else run_feed
+        calendar_thread = None
+        if calendar.provider is not None and (feed_on if run_calendar is None else run_calendar):
+            calendar_thread = threading.Thread(target=calendar.run, args=(stop,), name="calendar", daemon=True)
+            calendar_thread.start()
+        if feed_on:
             thread = threading.Thread(target=feed.run, args=(stop,), name="live-feed", daemon=True)
             thread.start()
         undo = end_streams_on_exit(feed, chart)
@@ -290,6 +380,11 @@ def create_app(
             feed.close()
             if thread is not None:
                 thread.join(timeout=5)
+            if calendar_thread is not None:
+                calendar_thread.join(timeout=2)  # a request in flight ends by its own timeout (daemon thread)
+            journal_worker.stop(timeout=2.0)
+            journal.close()
+            news_audit.close()
             executor.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(
@@ -303,6 +398,10 @@ def create_app(
     app.add_middleware(SecurityHeaders)
     app.state.feed = feed
     app.state.chart = chart
+    app.state.journal = journal
+    app.state.tracker = tracker
+    app.state.calendar = calendar
+    app.state.news = news_filter
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
@@ -335,17 +434,21 @@ def create_app(
             raise HTTPException(status_code=503, detail="no password is set on the server")
         # One password is checked at a time. Without the lock, tries sent together
         # would all pass the brake before any of them is counted.
+        address = client_address(request, settings.trust_proxy_headers)
         with login_lock:
             now = time.time()
-            wait = throttle.wait(now)
+            # A browser that logged in before is not held by the global net (auth.Throttle): a guesser
+            # with many addresses can keep that net busy, never this browser out.
+            trusted = auth.device_token_valid(request.cookies.get(auth.DEVICE_COOKIE), secret, now)
+            wait = throttle.wait(now, address, trusted)
             if wait > 0:
                 raise HTTPException(
                     status_code=429, detail="too many attempts", headers={"Retry-After": str(int(wait) + 1)}
                 )
             if not auth.verify_password(body.password, password_hash):
-                throttle.failed(now)
+                throttle.failed(now, address)
                 raise HTTPException(status_code=401, detail="wrong password")
-            throttle.succeeded()
+            throttle.succeeded(address)
         token = auth.new_token(secret, now, settings.session_hours)
         with revoked_lock:
             # A token names its expiry second: logged out and in again within one second, the new
@@ -360,6 +463,16 @@ def create_app(
             samesite="strict",
             secure=settings.cookie_secure,
             path="/",
+        )
+        # Opens nothing; sent only with a login, it lets this browser's next login pass the global net.
+        response.set_cookie(
+            auth.DEVICE_COOKIE,
+            auth.new_device_token(secret, now),
+            max_age=int(auth.DEVICE_DAYS * 86400),
+            httponly=True,
+            samesite="strict",
+            secure=settings.cookie_secure,
+            path="/api/login",
         )
         return response
 
@@ -536,11 +649,140 @@ def create_app(
 
     @api.get("/news")
     def news() -> dict[str, Any]:
-        return {"available": False, "events": [], "digest": None}  # calendar: Phase 5, digest: Phase 8
+        """The economic calendar's snapshot, the news filter's recent decisions, the digest (Phase 8)."""
+        return news_filter.block(feed.now())
+
+    def journal_unavailable(error: Exception) -> HTTPException:
+        log.warning("the journal could not be read: %s", type(error).__name__)
+        return HTTPException(
+            status_code=503,
+            detail={"code": "journal_unavailable"},
+            headers={"Retry-After": str(JOURNAL_RETRY_SECONDS)},
+        )
 
     @api.get("/stats")
     def stats() -> dict[str, Any]:
-        return {"available": False, "backtest": None, "live": None}  # backtest: Phase 4
+        """Backtest and live metrics (PLAN 7). Grades come with the AI digest (Phase 8): not invented here."""
+        try:
+            live = jr.live_stats(journal, feed.now(), settings.display_utc_offset_hours, settings.outcome_cost_usd)
+        except sqlite3.Error as error:
+            log.warning("stats: the journal could not be read: %s", type(error).__name__)
+            live = {"available": False, "reason": "journal_unavailable"}
+        return {
+            "available": True,
+            "backtest": stats_backtest(backtest_view.block()),
+            "live": live,
+            "by_grade": {"available": False, "reason": "not_available_until_phase_8", "phase": 8},
+        }
+
+    @api.get("/outcomes")
+    def outcomes(period: str = "7d", side: str = "all", origin: str = "all") -> dict[str, Any]:
+        """Simulated outcomes of the sent signals ("Симуляц"), from the journal (docs/WEB.md)."""
+        if period not in jr.PERIODS or side not in jr.SIDES or origin not in jr.ORIGIN_FILTERS:
+            raise HTTPException(
+                status_code=422, detail="period today, 7d, 30d or all; side BUY, SELL or all; origin announced or all"
+            )
+        try:
+            return jr.outcomes(
+                journal, period, side, feed.now(), settings.display_utc_offset_hours, settings.outcome_cost_usd, origin
+            )
+        except sqlite3.Error as error:  # e.g. the file held by another program ("database is locked")
+            raise journal_unavailable(error) from None
+
+    @api.get("/swing")
+    def swing() -> dict[str, Any]:
+        """The next-swing view of the last closed M15 candle. It never changes a signal."""
+        return swing_view.block(feed.snapshot()["card"])
+
+    @api.get("/backtest")
+    def backtest() -> dict[str, Any]:
+        """The Phase 4 backtest summary for the dashboard, or {available: false}."""
+        return backtest_view.block()
+
+    @api.post("/mt5-check")
+    def mt5_check(body: Mt5CheckBody, request: Request) -> Any:
+        """Compare MT5 prices typed by hand with the source's bid and ask at this moment (docs/WEB.md)."""
+        if not same_origin(request):
+            raise HTTPException(status_code=403, detail="the Origin header must name this site")
+        try:
+            bid, ask = mt5check.parse_typed(body.bid, body.ask)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        try:
+            checks.rows()  # the readings file must be readable before the source is asked
+        except mt5check.ReadingsUnavailable:
+            raise readings_unavailable() from None
+        with mt5_lock:
+            banned = mt5_refused_until[0] - _monotonic()
+            if banned > 0:
+                # The source refused (HTTP 418 / 429): no request is sent until its wait is over, as
+                # the feed and the journal also stay away. The reading typed is not lost on the page.
+                raise HTTPException(
+                    status_code=503,
+                    detail={"code": "source_refused", "retry_after": math.ceil(banned)},
+                    headers={"Retry-After": str(math.ceil(banned))},
+                )
+            waited = _monotonic() - mt5_last[0]
+            if waited < MT5_CHECK_SPACING:
+                raise HTTPException(
+                    status_code=429,
+                    detail="one check every 2 seconds",
+                    headers={"Retry-After": str(math.ceil(MT5_CHECK_SPACING - waited))},
+                )
+            mt5_last[0] = _monotonic()
+        began = _monotonic()
+        try:
+            quote = price_source.fetch_quote()
+        except DataSourceError as error:
+            if error.status in MT5_REFUSED:
+                asked = error.retry_after
+                pause = float(asked) if asked is not None and math.isfinite(asked) and asked > 0 else MT5_REFUSED_WAIT
+                pause = min(pause, MT5_REFUSED_MAX)
+                with mt5_lock:
+                    mt5_refused_until[0] = max(mt5_refused_until[0], _monotonic() + pause)
+                log.warning("MT5 check: the source refused (HTTP %s); no check for %.0f s", error.status, pause)
+                raise HTTPException(
+                    status_code=503,
+                    detail={"code": "source_refused", "retry_after": math.ceil(pause)},
+                    headers={"Retry-After": str(math.ceil(pause))},
+                ) from None
+            raise HTTPException(
+                status_code=503, detail={"code": "no_quote", "source": price_source.name}
+            ) from None
+        seconds = _monotonic() - began
+        if quote.bid is None or quote.ask is None:
+            # Twelve Data's /price, for one, gives one price and no bid / ask: nothing to compare with.
+            raise HTTPException(status_code=503, detail={"code": "no_bid_ask", "source": price_source.name})
+        now = time.time()
+        if quote.timed_by_source and now - quote.time > settings.stale_after_seconds:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "quote_too_old", "source": price_source.name, "age": round(now - quote.time, 1)},
+            )
+        try:
+            return checks.evaluate(bid, ask, quote, now, seconds, mt5check.zone_half_width(feed.frame()), body.confirm)
+        except mt5check.NeedsConfirm as need:
+            return JSONResponse(
+                {"detail": {"code": "confirm_needed", "reasons": need.reasons, "reading": need.reading}},
+                status_code=409,
+            )
+        except mt5check.ReadingsUnavailable:
+            raise readings_unavailable() from None
+
+    def readings_unavailable() -> HTTPException:
+        log.warning("MT5 check: the readings file %s cannot be read or written now", checks.path.name)
+        return HTTPException(
+            status_code=503,
+            detail={"code": "readings_unavailable"},
+            headers={"Retry-After": str(READINGS_RETRY_SECONDS)},
+        )
+
+    @api.get("/mt5-checks")
+    def mt5_checks() -> dict[str, Any]:
+        try:
+            return {"readings": checks.recent(), "progress": checks.progress()}
+        except mt5check.ReadingsUnavailable:
+            raise readings_unavailable() from None
 
     @api.post("/notify/test")
     def notify_test() -> dict[str, Any]:
@@ -562,9 +804,13 @@ def create_app(
                     try:
                         item = await asyncio.wait_for(queue.get(), timeout=KEEP_ALIVE_SECONDS)
                     except asyncio.TimeoutError:
+                        if not logged_in(request):
+                            break
                         yield ": keep-alive\n\n"
                         continue
                     if item is None:  # the server is shutting down
+                        break
+                    if not logged_in(request):  # logged out while waiting: not one more tick
                         break
                     yield f"event: tick\ndata: {json.dumps(item)}\n\n"
             finally:

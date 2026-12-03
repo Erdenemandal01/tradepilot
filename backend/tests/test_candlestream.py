@@ -433,6 +433,24 @@ def test_final_values_of_the_exchange_stay_while_the_feed_is_behind_and_no_candl
     assert chart._feed.frame() is feed.current and not feed.current["closed"].iloc[-1]  # the feed is never touched
 
 
+def test_a_candle_the_stream_closed_stays_closed_when_the_feed_falls_four_or_more_candles_behind(monkeypatch):
+    chart, feed, clock, timer, start = signal_chart(monkeypatch)
+    chart.live("M15")
+    steps = [candle(start, 4130.0, closed=True, volume=50.0), candle(start + 900, 4132.0, closed=True, volume=40.0)]
+    steps += [candle(start + 900 * k, 4133.0 + k) for k in range(2, 9)]  # the stream runs on; the feed is stuck at F
+    for number, update in enumerate(steps):
+        pass_seconds(0.5, clock, timer)
+        chart._on_candle("M15", update)
+        event = chart.live("M15")
+        want = [(0, 4130.0, True), (1, 4132.0, True)] if number else [(0, 4130.0, True)]
+        assert shape(event, start)[-len(want):] == want, shape(event, start)
+    assert len(chart._signal.bars) <= ch.SIGNAL_BARS + 2  # still bounded
+    # The feed's REST poll passes both candles: its own candles replace the stream's.
+    feed.current = Native(Clock(start + 1805), ("M15",), listed=int(NOW) - 900 * 299).fetch_candles("M15", 302)
+    chart.live("M15")
+    assert all(t >= start + 1800 for t in chart._signal.bars)
+
+
 def test_a_stream_that_stalled_does_not_put_an_older_forming_state_over_the_feeds(monkeypatch):
     chart, feed, clock, timer, start = signal_chart(monkeypatch)
     newer = feed.current.copy()
@@ -611,6 +629,15 @@ ROWS = [  # open time, then the strings the exchange sends: open, high, low, clo
 ]
 
 
+@pytest.mark.parametrize("offset", [-86_400, 0, 60 + 86_400])
+def test_an_event_time_within_a_day_of_its_candle_is_read(offset):
+    text = kline(ROWS[0][0], ROWS[0][1], False).replace(
+        f'"E": {ROWS[0][0] * 1000 + 59_000}', f'"E": {(ROWS[0][0] + offset) * 1000}'
+    )
+    candle = bs.BinanceCandleStream(FakeSocket(text), "XAUUSDT", "M1").read(0.1)  # type: ignore[arg-type]
+    assert candle is not None and candle.event_time == ROWS[0][0] + offset
+
+
 def test_rest_and_stream_candles_have_one_shape():
     rest_rows = [[t * 1000, *values, t * 1000 + 59_999, "0", 1, "0", "0", "0"] for t, values in ROWS]
     seen: list[str] = []
@@ -651,6 +678,16 @@ def test_rest_and_stream_candles_have_one_shape():
         kline(ROWS[0][0], ("4100", "4101", "4099", "4100.5", "-5"), False),
         kline(ROWS[0][0], ("4100", "4101", "4099", "4100.5", "NaN"), False),
         kline(ROWS[0][0], ("4100", "1e400", "4099", "4100.5", "1"), False),
+        # The event time must lie within a day of its candle: negative, years off, a day and a second late.
+        kline(ROWS[0][0], ROWS[0][1], False).replace(f'"E": {ROWS[0][0] * 1000 + 59_000}', '"E": -1000'),
+        kline(ROWS[0][0], ROWS[0][1], False).replace(f'"E": {ROWS[0][0] * 1000 + 59_000}', '"E": 1'),
+        kline(ROWS[0][0], ROWS[0][1], False).replace(f'"E": {ROWS[0][0] * 1000 + 59_000}', f'"E": {ROWS[0][0] * 10_000}'),
+        kline(ROWS[0][0], ROWS[0][1], False).replace(
+            f'"E": {ROWS[0][0] * 1000 + 59_000}', f'"E": {(ROWS[0][0] + 60 + 86_401) * 1000}'
+        ),
+        kline(ROWS[0][0], ROWS[0][1], False).replace(
+            f'"E": {ROWS[0][0] * 1000 + 59_000}', f'"E": {(ROWS[0][0] - 86_401) * 1000}'
+        ),
     ],
 )
 def test_a_broken_stream_message_breaks_the_stream_and_is_never_a_candle(text):

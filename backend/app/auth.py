@@ -10,9 +10,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import os
+from collections import deque
 
 COOKIE = "tp_session"
+# Set on a successful login and sent only to POST /api/login: "this browser has logged in before".
+# It opens nothing; it only lets that browser's login pass the global net (Throttle).
+DEVICE_COOKIE = "tp_device"
+DEVICE_DAYS = 90
 
 _SCHEME = "scrypt"
 _N, _R, _P = 2**14, 8, 1
@@ -54,8 +60,8 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
-def _sign(secret: str, expires: int) -> str:
-    return hmac.new(secret.encode("utf-8"), f"session:{expires}".encode("ascii"), hashlib.sha256).hexdigest()
+def _sign(secret: str, expires: int, purpose: str = "session") -> str:
+    return hmac.new(secret.encode("utf-8"), f"{purpose}:{expires}".encode("ascii"), hashlib.sha256).hexdigest()
 
 
 def new_token(secret: str, now: float, hours: float) -> str:
@@ -67,6 +73,10 @@ def new_token(secret: str, now: float, hours: float) -> str:
 
 
 def token_valid(token: str | None, secret: str, now: float) -> bool:
+    return _valid(token, secret, now, "session")
+
+
+def _valid(token: str | None, secret: str, now: float, purpose: str) -> bool:
     if not token or not secret:
         return False
     try:
@@ -75,35 +85,119 @@ def token_valid(token: str | None, secret: str, now: float) -> bool:
     except ValueError:
         return False
     # Compared as bytes: a cookie may carry any characters.
-    matches = hmac.compare_digest(signature.encode("utf-8"), _sign(secret, expires).encode("ascii"))
+    matches = hmac.compare_digest(signature.encode("utf-8"), _sign(secret, expires, purpose).encode("ascii"))
     return matches and now < expires
 
 
-class Throttle:
-    """Slows down password guessing: after 5 wrong tries, a growing pause.
+def new_device_token(secret: str, now: float, days: float = DEVICE_DAYS) -> str:
+    """A token ``<expiry>.<signature>`` that marks a browser that logged in. Signed for another purpose
+    than a session token, so neither can stand in for the other."""
+    if not secret:
+        raise ValueError("no session secret is set")
+    expires = int(now + days * 86400)
+    return f"{expires}.{_sign(secret, expires, 'device')}"
 
-    The site has a single account, so the count is global rather than per
-    address (an address is easy to change, the password is the target).
+
+def device_token_valid(token: str | None, secret: str, now: float) -> bool:
+    return _valid(token, secret, now, "device")
+
+
+class Throttle:
+    """Slows down password guessing, per client address, with a global safety net.
+
+    Per address: after ``FREE_TRIES`` wrong tries from one address, a pause that
+    doubles with each further wrong try (``FIRST_PAUSE`` up to ``MAX_PAUSE``).
+    A right password clears that address only.
+
+    Why per address although the site has a single account: the target is the
+    one password, and an address is easy to change, so an earlier version
+    counted globally. But a global count lets anyone on the internet keep the
+    owner locked out with one wrong try per pause, and the site is public now
+    (Tailscale Funnel). So each address has its own pause, and one address
+    can never lock another out. IPv6 addresses count per /64 network (one
+    subscriber's block), so an attacker cannot step through the addresses of
+    their own block for fresh tries.
+
+    Global net, against guessing from many addresses: when more than
+    ``GLOBAL_FREE`` wrong tries came in the last ``GLOBAL_WINDOW`` seconds (from
+    all addresses together), every address waits ``GLOBAL_SPACING`` seconds
+    after the last wrong try before its next check. This slows mass guessing
+    to at most one password every ``GLOBAL_SPACING`` seconds. One address alone
+    cannot switch the net on: its own pauses allow it at most 9 wrong tries
+    in ``GLOBAL_WINDOW``.
+
+    The net is one shared slot: a guesser with many addresses who sends a
+    wrong try each time the spacing ends keeps it busy, and a try from anyone
+    else then lands inside the spacing and is refused, for as long as that
+    goes on. So a browser that has logged in before (it carries a valid
+    ``DEVICE_COOKIE``, which only a right password gets) is not held by the
+    net (``trusted``): the owner's own browser always gets its check, under
+    its own address's pause only. A browser that never logged in (a new
+    phone, cleared cookies) still waits for the net while such an attack runs.
+
+    Which address a request comes from is decided by the caller (main.py:
+    the peer, or behind the local proxy the last X-Forwarded-For entry).
+    Kept in memory: a restart forgets the counts.
     """
 
     FREE_TRIES = 5
     FIRST_PAUSE = 30.0
     MAX_PAUSE = 900.0
+    GLOBAL_WINDOW = 900.0
+    GLOBAL_FREE = 30
+    GLOBAL_SPACING = 3.0
+    MAX_ADDRESSES = 10_000  # addresses remembered at most; the oldest unlocked ones are forgotten first
 
     def __init__(self) -> None:
-        self._failures = 0
-        self._locked_until = 0.0
+        self._addresses: dict[str, tuple[int, float, float]] = {}  # key -> (failures, locked until, last failure)
+        self._recent: deque[float] = deque()  # times of wrong tries in the last GLOBAL_WINDOW, all addresses
 
-    def wait(self, now: float) -> float:
-        """Seconds until the next try is allowed (0 when allowed now)."""
-        return max(0.0, self._locked_until - now)
+    @staticmethod
+    def key(address: str) -> str:
+        """The address an attempt is counted under: the address itself, an IPv6 one as its /64."""
+        try:
+            parsed = ipaddress.ip_address(address)
+        except ValueError:
+            return address
+        if isinstance(parsed, ipaddress.IPv6Address):
+            if parsed.ipv4_mapped is not None:
+                return str(parsed.ipv4_mapped)
+            return str(ipaddress.ip_network(f"{parsed}/64", strict=False))
+        return str(parsed)
 
-    def failed(self, now: float) -> None:
-        self._failures += 1
-        over = self._failures - self.FREE_TRIES
+    def _prune(self, now: float) -> None:
+        while self._recent and self._recent[0] <= now - self.GLOBAL_WINDOW:
+            self._recent.popleft()
+
+    def wait(self, now: float, address: str = "", trusted: bool = False) -> float:
+        """Seconds until the next try from ``address`` is allowed (0 when allowed now).
+
+        ``trusted``: the browser has logged in before (a valid device token); the global net does not
+        hold it, its address's own pause still does."""
+        self._prune(now)
+        entry = self._addresses.get(self.key(address))
+        own = max(0.0, entry[1] - now) if entry else 0.0
+        net = 0.0
+        if not trusted and len(self._recent) > self.GLOBAL_FREE:
+            net = max(0.0, self._recent[-1] + self.GLOBAL_SPACING - now)
+        return max(own, net)
+
+    def failed(self, now: float, address: str = "") -> None:
+        key = self.key(address)
+        failures, locked, _ = self._addresses.pop(key, (0, 0.0, 0.0))
+        failures += 1
+        over = failures - self.FREE_TRIES
         if over >= 0:
-            self._locked_until = now + min(self.FIRST_PAUSE * 2 ** min(over, 16), self.MAX_PAUSE)
+            locked = now + min(self.FIRST_PAUSE * 2 ** min(over, 16), self.MAX_PAUSE)
+        self._addresses[key] = (failures, locked, now)  # re-inserted: the dict keeps the newest last
+        self._recent.append(now)
+        self._prune(now)
+        if len(self._addresses) > self.MAX_ADDRESSES:
+            # Forget the oldest addresses that are not paused; if all are, the oldest.
+            for old in [k for k, (_, until, _) in self._addresses.items() if until <= now][: len(self._addresses) - self.MAX_ADDRESSES]:
+                del self._addresses[old]
+            while len(self._addresses) > self.MAX_ADDRESSES:
+                del self._addresses[next(iter(self._addresses))]
 
-    def succeeded(self) -> None:
-        self._failures = 0
-        self._locked_until = 0.0
+    def succeeded(self, address: str = "") -> None:
+        self._addresses.pop(self.key(address), None)

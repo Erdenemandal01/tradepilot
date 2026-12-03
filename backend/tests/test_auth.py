@@ -259,3 +259,117 @@ def test_the_pause_stays_at_its_ceiling_however_long_the_guessing_goes_on():
     throttle = auth.Throttle()
     fail(throttle, 1100)
     assert throttle.wait(NOW) == auth.Throttle.MAX_PAUSE
+
+
+# --- per address, with a global net (the site is public behind Tailscale Funnel) ----------------------------
+
+
+def test_one_address_cannot_lock_another_out():
+    throttle = auth.Throttle()
+    for _ in range(20):
+        throttle.failed(NOW, "203.0.113.7")
+    assert throttle.wait(NOW, "203.0.113.7") == 900
+    assert throttle.wait(NOW, "198.51.100.20") == 0  # the owner, elsewhere, is not held up
+    throttle.succeeded("198.51.100.20")
+    assert throttle.wait(NOW, "203.0.113.7") == 900  # a success clears only its own address
+
+
+def test_one_address_alone_never_switches_the_global_net_on():
+    throttle = auth.Throttle()
+    now, tries = NOW, 0
+    while now < NOW + 3 * auth.Throttle.GLOBAL_WINDOW:  # guessing as fast as its own pauses allow
+        wait = throttle.wait(now, "203.0.113.7")
+        if wait:
+            now += wait
+            continue
+        throttle.failed(now, "203.0.113.7")
+        tries += 1
+        assert len(throttle._recent) <= 9 < auth.Throttle.GLOBAL_FREE
+        assert throttle.wait(now, "198.51.100.20") == 0
+    assert tries >= 11
+
+
+def test_many_addresses_switch_on_a_short_spacing_for_everyone_never_a_lock_out():
+    throttle = auth.Throttle()
+    for k in range(auth.Throttle.GLOBAL_FREE):
+        throttle.failed(NOW, f"10.0.{k // 250}.{k % 250}")
+    assert throttle.wait(NOW, "198.51.100.20") == 0  # 30 in the window: not yet
+    throttle.failed(NOW, "10.9.9.9")
+    assert throttle.wait(NOW, "198.51.100.20") == auth.Throttle.GLOBAL_SPACING  # a few seconds, not minutes
+    assert throttle.wait(NOW + auth.Throttle.GLOBAL_SPACING, "198.51.100.20") == 0
+    assert throttle.wait(NOW + auth.Throttle.GLOBAL_WINDOW, "198.51.100.20") == 0  # the window runs out
+
+
+def attack(throttle: auth.Throttle, keys: list[str], owner_trusted: bool, minutes: int = 60) -> tuple[int, int, int]:
+    """Guessers on ``keys`` send a wrong try each time the net's spacing ends (whatever their own pauses
+    allow); the owner tries the right password every 10 s. Returns (owner let in, owner refused, wrong tries)."""
+    for k in range(auth.Throttle.GLOBAL_FREE + 1):  # the net is on
+        throttle.failed(NOW, f"10.0.{k // 250}.{k % 250}")
+    allowed = refused = wrong = 0
+    owner = "198.51.100.20"
+    step, now, next_owner = 0.05, NOW, NOW + 1.0
+    turn = 0
+    while now < NOW + minutes * 60:
+        if throttle.wait(now, "192.0.2.255") == 0:  # the net's spacing is over (an address with no pause of its own)
+            for _ in range(len(keys)):
+                key = keys[turn % len(keys)]
+                turn += 1
+                if throttle.wait(now, key) == 0:
+                    throttle.failed(now, key)
+                    wrong += 1
+                    break  # one wrong try per instant is enough to keep the slot busy
+        if now >= next_owner:
+            next_owner += 10.0
+            if throttle.wait(now, owner, trusted=owner_trusted) == 0:
+                allowed += 1
+                throttle.succeeded(owner)
+            else:
+                refused += 1
+        now += step
+    return allowed, refused, wrong
+
+
+def test_a_guesser_with_many_addresses_keeps_the_net_busy_but_never_holds_a_browser_that_logged_in_before():
+    keys = [f"2001:db8:0:{k:x}::1" for k in range(256)]  # one /56: 256 /64 keys
+    allowed, refused, wrong = attack(auth.Throttle(), keys, owner_trusted=False)
+    assert refused > 10 * max(allowed, 1) and wrong > 1000  # the shared slot: a new browser is kept waiting
+    allowed, refused, wrong = attack(auth.Throttle(), keys, owner_trusted=True)
+    assert (allowed, refused) == (360, 0) and wrong > 1000  # the owner's own browser: every try is checked
+    # The mass guessing itself stays slowed to one try per spacing.
+    assert wrong <= 60 * 60 / auth.Throttle.GLOBAL_SPACING + 1
+
+
+def test_a_trusted_browser_still_waits_out_its_own_addresses_pause():
+    throttle = auth.Throttle()
+    fail(throttle, auth.Throttle.FREE_TRIES)
+    assert throttle.wait(NOW, trusted=True) == auth.Throttle.FIRST_PAUSE
+
+
+def test_a_device_token_is_no_session_token_and_the_other_way_round():
+    device = auth.new_device_token(SECRET, NOW)
+    session = auth.new_token(SECRET, NOW, 12)
+    assert auth.device_token_valid(device, SECRET, NOW)
+    assert not auth.token_valid(device, SECRET, NOW) and not auth.device_token_valid(session, SECRET, NOW)
+    assert not auth.device_token_valid(device, "another-secret", NOW)  # a new secret drops every device
+    assert not auth.device_token_valid(device, SECRET, NOW + auth.DEVICE_DAYS * 86400)
+    assert not auth.device_token_valid(None, SECRET, NOW) and not auth.device_token_valid("x.y", SECRET, NOW)
+    with pytest.raises(ValueError):
+        auth.new_device_token("", NOW)
+
+
+def test_ipv6_addresses_count_per_64_block_and_mapped_ipv4_as_ipv4():
+    throttle = auth.Throttle()
+    for k in range(auth.Throttle.FREE_TRIES):
+        throttle.failed(NOW, f"2001:db8:1:2::{k + 1:x}")  # five addresses of one block
+    assert throttle.wait(NOW, "2001:db8:1:2:ffff::9") == 30
+    assert throttle.wait(NOW, "2001:db8:1:3::1") == 0
+    assert auth.Throttle.key("::ffff:203.0.113.7") == "203.0.113.7"
+    assert auth.Throttle.key("forwarded:invalid") == "forwarded:invalid"
+
+
+def test_the_remembered_addresses_are_bounded(monkeypatch):
+    monkeypatch.setattr(auth.Throttle, "MAX_ADDRESSES", 50)
+    throttle = auth.Throttle()
+    for k in range(200):
+        throttle.failed(NOW + k, f"10.1.{k // 250}.{k % 250}")
+    assert len(throttle._addresses) <= 50

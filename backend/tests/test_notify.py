@@ -135,10 +135,15 @@ def test_a_decision_that_was_not_sent_has_no_email(decision):
 def test_every_documented_alert_code_has_a_mongolian_text():
     # docs/WEB.md lists these codes; live.py formats them with exactly these values.
     values = {"feed_down": {"seconds": 60}, "signal": {"side": "BUY", "grade": "B"}}
-    values["signal_emailed"] = values["signal"]
+    values["signal_emailed"] = values["signal_pending"] = values["signal"]
+    values["signal_email_failed"] = {**values["signal"], "reason": "TimeoutError"}
+    values["email_failed"] = {"reason": "TimeoutError"}
     values["history_gaps"] = {"count": 2}
+    values["news_blocked"] = values["news_shadow"] = {"side": "BUY", "event": "Nonfarm Payrolls"}
+    values["news_held"] = values["news_unavailable"] = {"side": "SELL"}
     documented = {"started", "feed_down", "feed_back", "reloaded", "email_failed", "email_test"}
-    documented |= {"signal", "signal_emailed", "history_gaps"}
+    documented |= {"signal", "signal_pending", "signal_emailed", "signal_email_failed", "history_gaps"}
+    documented |= {"news_blocked", "news_held", "news_unavailable", "news_shadow"}
     assert set(notify.ALERT_TEXTS) == documented
     for code in documented:
         text = notify.alert_text(code, **values.get(code, {}))

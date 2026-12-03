@@ -1,8 +1,9 @@
 # Web app: how it works and what the API returns
 
 Built ahead of the plan's order at the owner's request (2026-11-22). The web
-process runs its own live loop for now; storage, outcome tracking by a worker
-and the news layer still come in their phases.
+process runs its own live loop for now; the separate worker (Phase 6) and the
+AI digest (Phase 8) still come in their phases. The economic calendar and the
+news window (Phase 5) are built: see "News".
 
 ## Flow
 
@@ -107,17 +108,23 @@ history is loaded once as it is then, with `reloaded`.
 
 Filters applied now: stale feed, market hours (a rule of thumb, see
 `core/pricecheck.probably_closed`, until the broker's hours are known), H1
-trend, duplicate. Not yet: the news window (Phase 5). Every signal carries
-the status "experimental" and grade B (no digest).
+trend, duplicate, and the news window in the mode set by
+`TRADEPILOT_NEWS_FILTER_MODE` (default `shadow`: recorded, not blocked; see
+"News"). Every signal carries the status "experimental" and grade B (no digest).
 
 After a restart the last 192 closed candles are judged again for the log and
-the chart markers; nothing from that replay is announced or emailed.
+the chart markers; nothing from that replay is announced or emailed. The
+replay checks each candle against the news windows known at its own close
+and keeps what the live news filter recorded for it (the audit log), so it
+never turns a blocked or held signal into a sent one.
 
 ## Login
 
 `python -m backend.scripts.set_password` writes the scrypt hash and a session
 secret to `.env`. Session: signed cookie `tp_session`, HttpOnly,
-SameSite=Strict, 12 hours. Five wrong passwords start a growing pause.
+SameSite=Strict, 12 hours, and `Secure` when `TRADEPILOT_COOKIE_SECURE=true`
+(on behind Tailscale Funnel, docs/DEPLOY.md). Five wrong passwords from one
+client address start a growing pause for that address.
 Public: `GET /api/health`, `GET /login`, `POST /api/login`, `POST /api/logout`,
 and `/static/styles.css`, `/static/login.js`, `/static/favicon.svg`. Everything
 else answers 401 (API, static files) or redirects to `/login` (the page).
@@ -126,6 +133,30 @@ How the login behaves:
 
 - One password is checked at a time, so tries sent together cannot pass the
   pause before they are counted.
+- The pause is per client address (`auth.Throttle`): 5 free wrong tries, then
+  30 s, 60 s, ... up to 900 s for that address only; a right password clears
+  that address only. IPv6 addresses count per /64. A global net: more than 30
+  wrong tries in 15 minutes from all addresses together make every check wait
+  3 seconds after the last wrong one (slows mass guessing to one try per 3 s).
+  One address alone cannot switch the net on (its own pauses allow at most 9
+  wrong tries in 15 minutes). The net is one shared slot, so a guesser with
+  many addresses who fills it every 3 seconds keeps everyone else's checks
+  inside the spacing (429) while that goes on. Therefore a browser that has
+  logged in before is not held by the net: a right password sets the cookie
+  `tp_device` (HttpOnly, SameSite=Strict, `Secure` as the session cookie, path
+  `/api/login` only, 90 days, signed with the session secret for another
+  purpose than a session, so it opens nothing). A login carrying a valid one
+  skips the net and waits only for its own address's pause. A new password or
+  session secret drops every such mark.
+- The client address is the direct peer. With
+  `TRADEPILOT_TRUST_PROXY_HEADERS=true` and a loopback peer (the proxy on this
+  PC: Tailscale Funnel, which makes every request come from 127.0.0.1) it is
+  the LAST `X-Forwarded-For` entry, the one the proxy added; earlier entries
+  are the client's own claim and are ignored. A last entry that is not an IP
+  address is counted under one shared name. `Tailscale-User-*` headers are
+  never used. Note: uvicorn's default (`--proxy-headers`, trusting 127.0.0.1)
+  already replaces a loopback peer by that same entry; the deploy script
+  starts uvicorn with `--no-proxy-headers` so that only this setting decides.
 - A refused request (422) says which field is wrong and never repeats what
   was sent. An error nothing handled is a plain 500; every answer, that one
   included, carries the security headers.
@@ -144,12 +175,19 @@ How the login behaves:
   second; it is a daemon thread and ends by itself.
 - Logging out removes the cookie from that browser and ends that session on
   the server as well: a copy of the token gets 401, and streams opened with
-  it end (a chart stream within a second, the tick stream at its next tick).
+  it end (a chart stream within a second; the tick stream at its next tick or
+  keep-alive, without sending that tick).
 
 Known limits, accepted for a one-owner site:
 
-- The pause after wrong passwords is one counter for everybody, not one per
-  address: someone guessing can also keep the owner waiting.
+- The pause counts are kept in memory: a restart forgets them. Someone with
+  many addresses can keep the global net busy for as long as they go on; a
+  browser that never logged in (a new phone, cleared cookies) is then refused
+  most of the time (simulated: 0 of 360 tries let in over an hour against 256
+  /64 networks), while a browser with a valid `tp_device` is not held at all.
+- With secure cookies, logging in at `http://localhost:<port>` was checked in
+  a Chromium browser and works; `http://127.0.0.1:8000` was not checked (see
+  docs/DEPLOY.md). Other browsers may refuse a `Secure` cookie over plain HTTP.
 - The sessions ended by logging out are kept in the server's memory only. A
   restart of the server forgets them: a copy of a logged-out token works
   again until its 12 hours are over. Setting a new password (a new session
@@ -168,8 +206,14 @@ Known limits, accepted for a one-owner site:
 | `GET /api/candles?timeframe=<chart timeframe>&limit=1..1500` | the candles answer below; 422 for a timeframe the source cannot show, 503 with `Retry-After` when the source gives nothing right now (an empty answer included, and the signal timeframe before the feed's first answer) |
 | `GET /api/candles/stream?timeframe=<chart timeframe>` | server-sent events, event name `candles`, see "The chart's live stream"; 422 as above, 503 with `Retry-After: 10` beyond 8 open chart streams |
 | `GET /api/quote`, `/api/signal/latest`, `/api/signals?limit=` | parts of the snapshot |
-| `GET /api/news`, `/api/stats` | `{"available": false, ...}` until Phases 4, 5 and 8 |
+| `GET /api/news` | the economic calendar's snapshot, the news filter's recent decisions and the digest's state (Phase 8), see "News" |
+| `GET /api/stats` | the live rule's backtest rows and the live simulated outcomes of the announced signals, see "Statistics"; grades not before Phase 8 |
 | `POST /api/notify/test` | sends a test email; 409 when SMTP is not configured |
+| `GET /api/outcomes?period=today\|7d\|30d\|all&side=BUY\|SELL\|all&origin=announced\|all` | the signal journal's simulated outcomes, see "Signal outcomes"; 422 for another period, side or origin (`origin` defaults to `all`) |
+| `GET /api/swing` | the next-swing view, see "Next swing" |
+| `GET /api/backtest` | the Phase 4 backtest summary, see "Backtest" |
+| `POST /api/mt5-check` | compares MT5 prices typed by hand with the source's bid / ask, see "MT5 price check" |
+| `GET /api/mt5-checks` | the recent readings and the progress toward 20 readings in 6 hours |
 
 All times are UTC Unix seconds. Prices are the feed's (Binance XAUUSDT), not the broker's.
 
@@ -199,14 +243,33 @@ card           the signal card, one of:
      last_time: the last price's own time; emailed: the feed-down email has gone out
   {kind: "signal", state: "valid" | "outside_zone", ...signal row}
   {kind: "hold" | "expired", candle_close, next_check, score, side, h1_score}
-  {kind: "blocked", code, candle_close, next_check, score, side, h1_score}
+  {kind: "blocked", code, candle_close, next_check, score, side, h1_score, news}
      code: HTF_CONFLICT | MARKET_CLOSED | INSUFFICIENT_BARS | STALE_FEED
+           | NEWS_WINDOW (enforce mode, inside a window) | NEWS_UNAVAILABLE (enforce, calendar
+           unavailable, policy hold); news: the news filter's record (below) or null
 ```
 
 Signal row: `time` (the candle's close), `side` (BUY / SELL), `entry`,
 `zone_low`, `zone_high`, `sl`, `tp`, `sl_distance`, `tp_distance` (positive
 amounts), `expires_at`, `valid_seconds`, `grade` ("B"), `run` (1 = first of a
-run of back-to-back signals of one side), `score`, `h1_score`.
+run of back-to-back signals of one side), `score`, `h1_score`, `email`, `news`.
+
+`news` is null unless the news filter touched the signal: `{mode, action, code,
+checked, event_id, event_name, revision, event_ids, window_start, window_end,
+decided_at, dispatched_at}`. On a sent signal `action` is `"would_block"`
+(shadow mode, inside a window) or `"unavailable_allowed"` (enforce mode, the
+calendar unavailable, policy allow); on a blocked card `"blocked"` or `"held"`.
+
+`email` is `null` for a signal this server run did not announce (history
+replay, late), else `{status, reason, at}`: `status` `"pending"` while the
+message is on its way to the mail server, `"sent"` only after the SMTP send
+returned without an error (`at` = that moment by the source's clock),
+`"failed"` with `reason` = the kind of failure (an exception's class name such
+as `TimeoutError` or `SMTPAuthenticationError`; never an address, a password
+or the server's reply), `"not_configured"` without SMTP. The same status is
+kept in the journal (`email_status`, `email_reason`, `email_at`) and shown on
+the signal card («И-мэйл илгээгдсэн / илгээж байна / илгээгдсэнгүй /
+тохируулаагүй»).
 
 ### Snapshot (`GET /api/state`): the tick plus
 
@@ -220,11 +283,36 @@ log       sent signals, newest first (up to 60): signal row + outcome
 today     {total, buy, sell}   signals since midnight of the display zone
 alerts    newest first: {id, time, level: "ok" | "warn" | "down", code, text}
           codes: started, feed_down, feed_back, reloaded, history_gaps, email_failed,
-          email_test, signal, signal_emailed. `text` is Mongolian, ready to show.
+          email_test, signal (no SMTP), signal_pending (email on its way), signal_emailed
+          (the mail server took it), signal_email_failed; news_blocked (enforce: blocked in a
+          window, names the event), news_held (enforce, calendar unavailable, policy hold),
+          news_unavailable (enforce, calendar unavailable, policy allow: sent with a warning),
+          news_shadow (shadow: inside a window, sent, recorded). A signal has ONE alert: its code and
+          text change from signal_pending to signal_emailed or signal_email_failed when the
+          send returns (same id). email_failed names the kind of failure. `text` is Mongolian,
+          ready to show.
 email     bool   whether SMTP is configured
 utc_offset_hours  8
 alert_after_seconds  300   how long the feed is down before the email alert
-rules     {status: "experimental", filters_off: ["NEWS_WINDOW"], market_hours: "approximate"}
+news      {mode: "off" | "shadow" | "enforce", unavailable_policy: "allow" | "hold",
+           calendar: "disabled" | "loading" | "ready" | "stale" | "error", provider,
+           unavailable: bool, active_window: null | {start, end, events: [...]},
+           next_event: null | {id, name, currency, impact, scheduled_at, revision, in_seconds, window}}
+          the same snapshot as GET /api/news, small; `v` grows when a window opens or closes,
+          the next event changes or the calendar changes state
+rules     {status: "experimental",
+           filters_off: ["NEWS_WINDOW"],  # filters that block nothing now: the news window except in enforce mode ([] then)
+           market_hours: "approximate",
+           news_filter: "shadow",         # TRADEPILOT_NEWS_FILTER_MODE: off | shadow | enforce
+           news_unavailable_policy: "allow",
+           calendar: "disabled",          # the calendar's status, as in `news`
+           digest: "none", grade_without_digest: "B",   # no AI digest yet (Phase 8)
+           backtest: null | {state: "done" | "missing", variant: "current", rule_status,
+                             costs: [0.13, 0.3, 0.6], gate_met: "all" | "some" | "none",
+                             intervals_include_zero: "all" | "some" | "none", generated_at}}
+          backtest: what Phase 4 found for the live rule (panels.backtest_status), read from
+          data/backtest_summary.json; "missing" = the file cannot be read now (it never means
+          "not done"). The signal email and the browser notification state these four facts.
 chart     {timeframes: [...], signal_timeframe: "M15", filter_timeframe: "H1",
            missing: {...}, shortest: "M1", stream: {available, timeframes}}
           timeframes: the chart timeframes this source can show, shortest first
@@ -291,6 +379,10 @@ Where a timeframe's candles come from (`backend/app/chart.py`):
   `age`) comes from the stream only while the stream's newest candle is the
   newest one shown; otherwise it is the feed's own, so a feed that is stuck
   reads late and then down on the chart too, however long the stream runs.
+  The final values the exchange gave for the feed's newest candle and the one
+  after it are kept until the feed's own REST poll has passed them, however
+  far the stream runs ahead meanwhile: a candle once shown closed never falls
+  back to the feed's older forming state.
 - A length the source has itself (Binance: M1, M3, M5, M30, H1, H2, H4, D1,
   W1, MN1): asked from the source, kept in memory, and refreshed with a
   3-candle request at most once per poll interval however many pages ask
@@ -374,7 +466,9 @@ mode         "stream": the origin's live stream is connected and delivered withi
              "poll":   the bars come from the REST-refreshed candles (no stream for this
                        source or timeframe, the setting is off, or the stream is down or quiet)
 at           the source's time of the newest confirmation of these candles, UTC seconds:
-             the exchange's event time of the last stream update, or, from polling, the
+             the exchange's event time of the last stream update (a message whose event
+             time lies more than a day before its candle's open or after its close is
+             refused as broken), or, from polling, the
              server's clock when the last REST answer (or the feed's last good cycle, for
              M15 and what is built from it) arrived; null before any
 age          seconds since the server received that confirmation (its own stopwatch;
@@ -702,6 +796,506 @@ On the page (`frontend/static/app.js`, `syncForecast`):
 - Nothing of the forecast goes into the signal card, the browser
   notification, the sound or the tab title.
 
+## Signal outcomes (`GET /api/outcomes`)
+
+One journal file, one feed at a time: every signal row, every kept M1 candle,
+every M1 window and every query belongs to the feed the server runs (source +
+source symbol + signal timeframe, `journal.Feed`). A change of source never
+scores an old signal with another source's candles, and the same id may exist
+once per feed. Schema 2 (2026-11-24) put the feed into the keys. A schema-1
+file (`data/signals.db` before that day) is migrated the first time the
+server opens it: a backup copy first (`signals.db.v1-backup-<UTC time>`,
+SQLite's backup API, beside the file), then ONE transaction that rebuilds the
+three tables with the feed in their keys; signal rows keep the source, symbol
+and timeframe they already named and get the current feed where they had
+none; a kept M1 candle of another source keeps that source with an unknown
+symbol, so it is never used for this feed; M1 windows get the current feed.
+A failure rolls everything back. Opening the file again changes nothing (no
+second backup); a file of a newer schema is refused.
+
+Every SENT signal (past the H1, duplicate, stale-feed and market-hours
+filters) gets one row in the signal journal, `data/signals.db`
+(`TRADEPILOT_JOURNAL_PATH`, SQLite from the standard library, written by
+`backend/app/journal.py` on its own thread). The id is
+`r<rules_version>-<side>-<signal_time>` (the same as
+`compare_rules.signal_id`); a row is inserted once and never rewritten by the
+startup replay or a later cycle, so the history survives a restart without
+duplicates. The replay after a start begins without the signal sent before its
+first candle, so it can call "sent" a candle the running feed had blocked as
+`DUPLICATE`; a `replay` row is therefore written only when no recorded row of
+the same rules version and side was still valid at its time (the same test
+as the duplicate filter, on what was really recorded). `origin`: `live` (decided while the server ran and announced),
+`late` (decided while the server ran, already expired, not announced) or
+`replay` (found by the history replay after a start; it may or may not have
+been announced by an earlier run).
+
+`origin=announced` keeps the `live` rows only: the signals this server
+announced on the page, by browser notification and by email, that is the
+signals the owner really received. `late` is NOT announced late: the feed
+decided it after its validity had run out and announced nothing
+(`live.py`, `_apply`). `origin=all` (the API's default) counts every row. The
+body says which: `"origin": "announced" | "all"` and `"origins": ["live"]` or
+`["live", "late", "replay"]`. The page's «Дохионы үр дүн» starts on «Зөвхөн
+зарласан» (announced) and can switch to «Бүгд»; each row shows its origin as a
+small badge («Зарласан», «Хоцорсон», «Дахин тооцсон»), and the note under the
+counts names the origins they include. The chart's marker groups (leg ids)
+still read `origin=all`: every sent signal is drawn.
+
+The outcome is a simulation on the feed's M15 candles (`core/simulate.py`,
+label "simulation" / «Симуляц»), worked out again on each newly closed M15
+candle while it can still change:
+
+- entry only when the price touched the entry zone while the signal was
+  valid (candles opening in `[signal_time, expires_at)`); a zone that was
+  not touched in time is `no_entry`, even when the price reaches TP later;
+- SL / TP are the signal's distances applied to the fill price;
+- when one M15 candle holds two competing events (the fill and a level, or
+  SL and TP), its M1 candles are read: only that 15-minute window, one small
+  request (weight 1), at most 3 per closed candle, 1 s apart, kept in the
+  database; a failed window waits 5 minutes before the next try (doubling,
+  up to 6 h); after HTTP 418 / 429 no M1 request for the time asked (15 min
+  when none is named). Without M1 candles the outcome is `uncertain`
+  («Тодорхойгүй») with `uncertain_reason` `no_fine_data`, tried again later.
+  Never "SL first";
+- a time exit after 96 candles (24 h) at that candle's close;
+- net R = (move from fill to exit - cost) / SL distance, cost =
+  `TRADEPILOT_OUTCOME_COST_USD` (default 0.30 USD round trip, an estimate,
+  «тооцоолсон зардал», until MOT Capital's real spread and commission are
+  known); |net R| <= 0.05 is `breakeven`. When the setting is changed, every
+  number in the answer is at the new cost: a row worked out at another cost is
+  re-priced from its gross R (net R, and so win / loss / breakeven, and
+  `costs`; the fill and the exit do not depend on the cost), at once in the
+  answer and in the file on the journal's next update, also for rows older
+  than the candles in memory.
+
+503 `{"detail": {"code": "journal_unavailable"}}` with `Retry-After: 10` when
+the journal file cannot be read (for example held by another program:
+"database is locked").
+
+States: `pending_entry`, `no_entry`, `open`, `win`, `loss`, `breakeven`,
+`uncertain`. A row older than the candles in memory (about 15 days) is not
+worked out again.
+
+Separately, each row keeps the OLD reference touch (`core/filters.outcome`:
+which of the feed's SL / TP levels, measured from the reference entry, the
+price touched first, SL first when one candle touched both). The page shows it
+as «Жишиг түвшний хүрэлт»; it is never counted in the statistics or any P&L.
+
+```
+{
+  "label": "simulation",
+  "cost": {"usd": 0.30, "label": "тооцоолсон зардал"},
+  "period": {"name": "today" | "7d" | "30d" | "all", "start": int | null, "end": int | null,
+             "utc_offset_hours": 8},          # today = the display day (UTC + offset); [start, end)
+  "side": "BUY" | "SELL" | "all",
+  "origin": "announced" | "all", "origins": ["live"] | ["live", "late", "replay"],
+  "feed": {"source": "binance", "symbol": "XAUUSDT", "timeframe": "M15"},
+  "stats": {"total", "pending_entry", "no_entry", "open", "win", "loss", "breakeven", "uncertain",
+            "n_closed",                        # win + loss + breakeven: the measured closed trades
+            "win_rate": float | null,          # win / n_closed
+            "avg_net_r": float | null,         # over the same n_closed trades
+            "no_entry_share": float | null},   # no_entry / (total - pending_entry)
+  "rows": [                                    # newest first
+    {"id": "r1-BUY-1795521600", "rules_version": 1, "side": "BUY", "signal_time": int,
+     "candle_time": int, "decided_at": float, "origin": "live" | "late" | "replay", "source": "binance",
+     "entry", "zone_low", "zone_high", "expires_at", "sl", "tp", "sl_distance", "tp_distance",
+     "atr", "score", "h1_score",
+     "leg_id": "1795515300-" | null,           # swing.leg_ids_as_sent at the signal time: group markers by it
+     "swing": {"f1": bool | null, "f2": bool | null, "experimental": true},
+     "outcome": {"state", "fill_price", "fill_time", "stop_loss", "take_profit", "exit_price",
+                 "exit_time", "exit_reason": "tp" | "sl" | "time" | null, "gross_r", "net_r",
+                 "costs", "resolved_by": "M15" | "M1" | null, "uncertain_reason", "uncertain_time",
+                 "updated_at"},
+     "email": {"status": "sent" | "failed" | "pending" | "not_configured" | null, "reason", "at"},
+     "reference": {"label": "reference", "kind": "tp" | "sl" | null, "time": int | null,
+                   "counted_in_pnl": false}}
+  ],
+  "reference_label": "Жишиг түвшний хүрэлт",
+  "shadow": {"e1": {                           # observed only, never announced (see "Shadow E1" below)
+    "label": "E1", "announced": false, "note": str,
+    "started_at": float | null,                # the observation start, written once; null before the tracker ran
+    "tp_atr": 3.0, "sl_atr": 1.5,
+    "stats": {...the same fields as "stats"...},                   # E1's simulated outcomes
+    "main_stats_same_signals": {...the same fields as "stats"...}  # the live rule on exactly those signals
+  }}
+}
+```
+
+The counts add up per filter: BUY + SELL = all, and today within 7d within
+30d within all (tested). The page shows the win rate always with `n_closed`
+next to it.
+
+### Shadow E1 (observed, never announced)
+
+After the two pre-registered rule searches of 2026-11-24 / 25 (33 distinct
+configurations, none passed; docs/reports/2026-11-24-signal-research.md,
+docs/reports/2026-11-25-market-data-research.md) the owner approved
+watching the best candidate, E1, on NEW data only: the same signals with
+TP 3.0 x ATR instead of 2.0 x ATR, the same SL (1.5 x ATR). `core/shadow.py`
+makes E1's input from a sent signal (only the TP distance changes); the
+journal simulates it with `core/simulate.py` exactly like the main outcome
+(the same entry zone and validity, the same stop, the same cost, the same M1
+settlement of a candle that holds two events, `uncertain` instead of "SL
+first") and keeps it in the table `shadow_outcomes` (schema 3; a schema-2
+file is backed up to `<name>.v2-backup-<time>` and migrated in one
+transaction, idempotent).
+
+- Counted: only announced signals (`origin` `live`) with `decided_at` at or
+  after `started_at`. `late` and `replay` rows never count. `started_at` is
+  written into the journal's `meta` table the first time the tracker runs
+  and is never moved (a restart keeps it), so no earlier signal is
+  back-filled.
+- The block follows the request's `period` and `side`, but always counts
+  announced signals only, whatever `origin` says. A counted signal whose E1
+  outcome is not worked out yet is `pending_entry` in `stats`.
+- `main_stats_same_signals` is the live rule's outcome on exactly the same
+  signals, so the two are compared like for like. `/api/stats` has no shadow
+  block.
+- E1 never creates, changes or blocks a signal: no card, no notification,
+  no email, no chart marker (tested). The page shows it as a small block
+  «Ажиглалт: E1 (TP 3.0 ATR) · зарлагдахгүй» in «Дохионы үр дүн», with the
+  note that nothing is concluded before more than 100 closed trades.
+
+## Statistics (`GET /api/stats`)
+
+PLAN 7 lists it as backtest and live metrics by grade. What exists now:
+
+```
+{
+  "available": true,
+  "backtest": {"available": false}
+            | {"available": true, "label", "generated_at", "rules_version", "variant": "current",
+               "status": "experimental", "costs": [...], "periods": {...}, "gate_rule",
+               "gate": {"0.00" | "0.13" | "0.30" | "0.60": {...}},          # the live rule's rows only
+               "results": {"<cost>": {"whole" | "first_70" | "last_30": {...}}},
+               "summary": {...the rules.backtest block of the snapshot...}},
+  "live": {"available": true, "label": "simulation", "cost": {"usd", "label"}, "origins": ["live"],
+           "feed": {...}, "stats": {...as in /api/outcomes...},
+           "by_side": {"BUY": {...}, "SELL": {...}}}                         # all time, announced only
+        | {"available": false, "reason": "journal_unavailable"},
+  "by_grade": {"available": false, "reason": "not_available_until_phase_8", "phase": 8}
+}
+```
+
+The backtest part is the dashboard block of `GET /api/backtest` cut to the
+live rule (F1 / F2 stay on `/api/backtest`). The live part is the simulated
+outcomes of the announced signals (`origin=announced`, all time). Grades are
+not reported: every signal is B until the AI digest exists (Phase 8), so a
+"by grade" split would be invented.
+
+## News (`GET /api/news`)
+
+Phase 5 (built 2026-11-24): the economic calendar and the news window filter.
+Code: `backend/app/news/` (providers, the calendar service, the filter, the
+audit log) and `core/newswindow.py` with `core/filters.py` (pure).
+
+The window: [T - 30 min, T + 15 min) around an event that is high impact, in
+USD, whose time is exact (`time_precision` `exact`) and whose status is not
+tentative, postponed, cancelled or removed. Overlapping or touching windows
+are shown as one span; for a decision each window counts with its own bounds.
+
+What a hit does (`TRADEPILOT_NEWS_FILTER_MODE`): `off` nothing; `shadow`
+(default) the signal is sent exactly as before and the would-be block is
+recorded with the event id and revision; `enforce` the signal is blocked as
+`NEWS_WINDOW` (no card, no browser notification, no email, no journal row as
+sent). In enforce mode, while the calendar is unavailable (status other than
+`ready`, or the moment outside its coverage), `TRADEPILOT_NEWS_UNAVAILABLE_POLICY`
+decides: `allow` sends with a warning (alert `news_unavailable`, a line in the
+email), `hold` holds the new announcement as `NEWS_UNAVAILABLE` and records it.
+Only a proposal that every other filter let through is checked: for that one
+decision the news filter never changes a side, a level or another filter's
+code. Across later candles it can, in enforce mode only: a blocked or held
+signal is not sent, so it is not the previous signal, and a later same-side
+proposal that would have been a `DUPLICATE` of it can be sent; later
+`DUPLICATE` codes and run counts then differ from `off`. `off` and `shadow`
+give the same decisions (shadow only adds the record).
+
+When: each newly closed M15 candle is checked against the windows known at its
+close (`decided_at`) and, because the feed may decide it late (after an
+outage, a slow source), against the windows known at the moment the feed
+decides it (`dispatched_at`, `checked: "dispatch"`). That second check, and
+the `hold` policy, apply only to a candle announced at that moment (newer than
+the last announced one and still valid). An older candle decided in the same
+catch-up is never announced: it is judged at its own close only and journaled
+as `late`. A revision counts from its
+`observed_at` (when this system first saw it) until the event's next revision
+was observed: a restart's replay never uses what was learnt later, and the
+history before the calendar was first observed has no windows.
+
+```
+{
+  "calendar": {
+    "status": "disabled" | "loading" | "ready" | "stale" | "error",
+    "empty": bool,                     # ready, but no event in the coverage
+    "provider": "off" | "csv" | "tradingeconomics",
+    "filter_mode": "off" | "shadow" | "enforce", "unavailable_policy": "allow" | "hold",
+    "unavailable": bool,               # what enforce mode would treat as unavailable right now
+    "fetched_at", "last_success_at",   # UTC seconds or null: the last attempt, the last good answer
+    "age_seconds",                     # since the last good answer, or null
+    "coverage": null | {"start", "end"},   # yesterday 00:00 UTC to 00:00 UTC 15 days after today
+    "error": null | {"kind", "message"},   # the last failure, short, never a key or a server's reply
+    "refresh_seconds", "next_refresh_at",
+    "requests_today", "max_requests_per_day",   # network providers only (null for CSV); a request never sent
+                                       # (no key: error.kind "no_key") is not counted
+    "bad_rows": [{"line", "reason"}],  # rows the provider could not read (left out, never guessed)
+    "next_event": null | {id, name, currency, impact, scheduled_at, revision, in_seconds, window: {start, end}},
+    "active_window": null | {start, end, events: [{id, name, scheduled_at, revision}]},
+    "events": [{id, provider, name, currency, impact, scheduled_at, time_precision, status,
+                actual, forecast, previous, source_url, observed_at, revision, revisions,
+                previous_scheduled_at,          # the time it had before it last moved, or null
+                opens_window, window: null | {start, end}}]   # newest revision of each event, from yesterday on
+  },
+  "decisions": [ ...audit rows, newest first, up to 30... ] | null (the audit file cannot be read now),
+  "digest": {"status": "disabled", "reason": "Phase 8"}
+}
+```
+
+Status: `disabled` no provider (TRADEPILOT_CALENDAR_PROVIDER=off, the
+default); `loading` no snapshot yet and nothing failed; `ready` a snapshot
+younger than twice the refresh interval (plus 5 minutes) whose coverage
+includes now; `stale` an older snapshot, or now past its coverage; `error` no
+snapshot and the last attempt failed. The last error shows beside any status.
+
+`impact`: high | medium | low. `time_precision`: exact | estimated | date.
+`status`: scheduled | confirmed | released | tentative | postponed | cancelled
+| removed (the event dropped out of the provider's answer for its day).
+`actual`, `forecast`, `previous`: numbers or null. `source_url`: https or null
+(the page links only to an allow-list of domains). `revision` grows when the
+event's time, status, impact, currency or precision changed; the id stays.
+
+Audit rows (`data/news_decisions.db`, `TRADEPILOT_NEWS_AUDIT_PATH`; one per
+candle and feed, written once): `signal_time`, `side`, `mode`, `action`
+(`blocked` | `would_block` | `held` | `unavailable_allowed`), `code`,
+`event_id`, `event_name`, `revision`, `event_ids`, `window_start`,
+`window_end`, `checked` (`decision` | `dispatch` | null), `decided_at`,
+`dispatched_at`, `origin` (`live` | `late` | `replay`), `announced`,
+`recorded_at`.
+
+Refresh (a thread of its own, started by the app's lifespan; never the
+2-second price loop): every `TRADEPILOT_CALENDAR_REFRESH_HOURS` (default 6
+for Trading Economics, at least 1; 1 for CSV, whose file is also read again
+within a minute of a change). At most `TRADEPILOT_CALENDAR_MAX_REQUESTS_PER_DAY`
+requests per UTC day (default 12), counted before each request and kept in the
+cache file across restarts. After a failure the wait grows from 15 minutes
+(1 minute for CSV) up to the refresh interval; after 401 (key refused) or no
+key 6 hours; after 403 (download limit) or the cap until 00:00 UTC; after 409
+/ 429 the service's own wait (at least a minute). The last good snapshot
+with every revision is kept in `data/calendar_cache.json`
+(`TRADEPILOT_CALENDAR_CACHE_PATH`) and loaded at start-up; a snapshot younger
+than the interval means no request until it is due.
+
+Trading Economics (`backend/app/news/tradingeconomics.py`): one request per
+refresh, `GET https://api.tradingeconomics.com/calendar/country/united%20states/{from}/{to}?c=<key>&importance=3&values=true&f=json`.
+`CalendarId` -> id, `Date` (UTC) -> scheduled_at, `Importance` 3/2/1 -> high /
+medium / low, `DateSpan` "0" -> exact (else estimated), `Country` United States
+-> USD, `ActualValue` / `ForecastValue` / `PreviousValue` (or plain-number text)
+-> numbers, `LastUpdate` -> the provider's change stamp, `SourceURL` (https).
+The key comes only from `.env` (`TRADEPILOT_CALENDAR_API_KEY`, a SecretStr);
+no page, answer, log line or exception carries it, and nothing is sent without
+it (a keyless request was answered 401 on 2026-11-24). Its answers in the tests
+are a hand-written fixture in the documented shape, not a recording.
+
+CSV (`backend/app/news/csv_provider.py`): header
+`id,name,currency,impact,scheduled_at,status,source_url` plus optional
+`time_precision,actual,forecast,previous`; `scheduled_at` ISO 8601 with `Z` or an
+offset (New York: `-05:00` in winter, `-04:00` in summer). A test event 20
+minutes ahead: `python -m backend.scripts.calendar_test_event --minutes 20
+--path data/calendar_fixture.csv` (with `TRADEPILOT_CALENDAR_PROVIDER=csv`).
+A copy for the tests: `backend/tests/fixtures/calendar_fixture.csv`.
+
+On the page (2026-11-25; `frontend/static/app.js`, "news"): one answer of
+`GET /api/news` per refresh (every 60 s from the page's one-second watchdog,
+5 s after an M15 close, and at once when the snapshot's `news` summary changes:
+calendar state, active window, next event; nothing while the page is hidden)
+feeds four parts; between answers only the clock moves (the server's, from the
+ticks, or the answer's own `last_success_at + age_seconds`). Ages and times are
+the server's `last_success_at` / `fetched_at`, never the browser's request time.
+
+- «Дараагийн мэдээ» tile: the countdown to the next event that opens a window,
+  its name, currency and impact, its time in the display zone with the offset
+  ("00:23 (UTC+8)"), and «Мэдээний цонх эхэлтэл mm:ss» or «Мэдээний цонх
+  идэвхтэй (HH:MM хүртэл)». Disabled, loading and error say so instead.
+- The window banner above the chart (apart from the signal card, which can show
+  an older valid signal): while a window is active by the clock, with the mode:
+  shadow «Ажиглалтын горим: сигналыг хаахгүй, зөвхөн тэмдэглэнэ», enforce «Шинэ
+  сигнал түр хаагдсан», off «… унтраалттай (off): сигналыг хаахгүй,
+  тэмдэглэхгүй»; the events of the span and up to 3 decisions of the audit log
+  inside it. In enforce mode with the calendar unavailable it says what the
+  policy does (allow / hold). Hidden otherwise, and in full screen. While
+  `GET /api/news` has not answered (it failed, or is still on its way) the
+  banner follows the snapshot's `news` summary (mode, policy, calendar state,
+  `active_window`), without each event's own window; the answer redraws it.
+- «Эдийн засгийн календарь»: the provider («Trading Economics» / «CSV
+  туршилтын өгөгдөл», with the tag «Туршилтын өгөгдөл» for CSV), the mode and
+  policy, the status in words (disabled, loading, ready with the update time and
+  age, ready but empty with the coverage, stale with its age, error with a short
+  Mongolian reason by `error.kind`; the last failure beside any status; unread
+  CSV rows by line number; requests today / cap for a network provider); the
+  events from today on grouped by day (display zone), USD only by default with
+  «Бүх валют» (remembered in local storage): impact dot, currency, status and
+  precision tags, the window, actual / forecast / previous when known, «Цаг
+  өөрчлөгдсөн: old → new (засвар n)» from `previous_scheduled_at`, and a source
+  link only for https on an allow-list (tradingeconomics.com, bls.gov, bea.gov,
+  census.gov, dol.gov, federalreserve.gov, newyorkfed.org, treasury.gov, eia.gov,
+  ismworld.org, conference-board.org, umich.edu, ecb.europa.eu; `rel="noopener
+  noreferrer"`). Below it the last 10 audit rows («Мэдээний шүүлтүүрийн бүртгэл»).
+- «AI мэдээний нэгтгэл»: the server's `digest` («AI нэгтгэл хараахан идэвхгүй
+  (Phase 8)» for `disabled`).
+
+A failed request shows the panels' usual error line with «Дахин оролдох» and the
+previous answer under it; it is asked again after the server's Retry-After or 30 s.
+
+## Next swing (`GET /api/swing`)
+
+`core/swing.py`'s state for the last closed M15 candle of the feed, cached
+until the next candle closes. It never creates, changes or blocks a signal.
+
+```
+{
+  "available": true,
+  "state": "up" | "down" | "wait",
+  "analysed_at": int,                # close time of the analysed M15 candle
+  "candle_time": int,                # its open time
+  "timeframe": "M15", "higher_timeframe": "H1",
+  "h1": {"state": "up" | "down" | "range", "highs": [pivot], "lows": [pivot]},
+  "last_close", "atr",
+  "support": pivot | null, "resistance": pivot | null,
+  "breaks": [{"direction", "level": pivot, "time", "at", "atr", "retest_time", "retest_at"}],
+  "confirm_levels": [pivot],         # up: resistance; down: support; wait: both (draw on the chart)
+  "invalidate_level": pivot | null,  # up: last H1 higher low; down: last H1 lower high
+  "reasons": [{"code": "h1_structure" | "m15_break" | "m15_retest" | "m15_resistance" | "m15_support",
+               "data": {...}}],
+  "agreement": null | {"side", "signal_time", "f1": bool, "f2": bool, "experimental": true},
+  "experimental_filters": true, "decides_signals": false
+}
+pivot = {"kind": "high" | "low", "time": int, "price": float, "confirmed_at": int}
+```
+
+`agreement` is there while the card shows a valid signal: whether the
+experimental filters F1 (swing state agrees with the side) and F2 (F1 and a
+recent retested break in that direction) would have kept it, judged on the
+candles closed by its signal time. `{"available": false, "reason":
+"no_candles" | "not_enough_candles", ...}` before the feed has candles.
+
+## Backtest (`GET /api/backtest`)
+
+The dashboard part of `data/backtest_summary.json`
+(`TRADEPILOT_BACKTEST_SUMMARY_PATH`, written by `python -m
+backend.scripts.backtest`), re-read when the file changes; `{"available":
+false}` without a readable file.
+
+```
+{
+  "available": true, "label", "generated_at", "rules_version", "engine",
+  "status": {"current": "experimental", "F1": "experimental", "F2": "experimental"},
+  "experimental": ["F1", "F2"],
+  "data": {"source", "first", "end", "candles", "holes", "sent_signals"},
+  "cut": {"time": "2026-08-11 09:00", "index": 23332},     # first 70% / last 30%
+  "hours_model": str,                                       # assumed broker hours (label)
+  "costs": [{"usd_per_oz": 0.13, "label": ...}, ...],       # each with its label (measured / estimated)
+  "periods": {"whole", "first_70", "last_30"},
+  "results": {"current" | "F1" | "F2": {"0.00" | "0.13" | "0.30" | "0.60": {"whole" | "first_70" | "last_30":
+              {"trades", "n_closed", "wins", "losses", "win_rate", "win_rate_ci", "avg_net_r",
+               "avg_net_r_ci", "avg_net_r_ci_days", "profit_factor", "total_net_r", "max_drawdown_r",
+               "longest_losing_streak", "hold_hours_median", ...}}}},
+  "gate_rule": str,
+  "gate": {"<variant>": {"<cost>": {"closed_last_30", "avg_net_r", "met", "interval": "includes 0" | ...,
+            "enough_trades", "positive", "reference_only"}}},
+  "sensitivity": {"cost": 0.3, "variant": "current",
+                  "delay_last_30": {"<rule label>": {"trades", "n_closed", "win_rate", "win_rate_ci",
+                                     "avg_net_r", "avg_net_r_ci", "avg_net_r_ci_days", "max_drawdown_r"}},
+                  "m1_ties": {"current|0.30|whole" | "current|0.30|last_30": {... , "both_touched",
+                              "changed_sl_to_tp"}},
+                  "measured_delay": {"median_s", ...}}
+}
+```
+
+## MT5 price check (`POST /api/mt5-check`, `GET /api/mt5-checks`)
+
+The owner reads XAUUSD's bid and ask in the MOT Capital MT5 terminal and
+types them on the page («Гараар оруулсан MT5 ханш»). There is no connection
+to MT5 or to any broker. On «Тулгах» the server asks the price source for its
+bid and ask at that moment (Binance bookTicker, one request) and compares.
+
+Request (JSON): `{"bid": 4062.08 | "4062,08", "ask": 4062.21 | "4062,21",
+"confirm": false}`. A number or text with a decimal point or comma; true /
+false or a list is refused. Validated like `compare_prices.parse_broker`
+(positive, finite, bid not above ask; at most 1,000,000): 422 with the reason.
+The `Origin` header must name the host the request was sent to (scheme http
+or https): 403 otherwise. At most one check every 2 seconds (429 with
+`Retry-After`). 503 with a code the page words in Mongolian: `{"detail":
+{"code": "no_quote", "source"}}` (the source gave no quote), `{"code":
+"no_bid_ask", "source"}` (the source gives one price and no bid / ask:
+Twelve Data's `/price`, for one; nothing to compare with, nothing saved) or
+`{"code": "quote_too_old", "source", "age"}` (older than
+`TRADEPILOT_STALE_AFTER_SECONDS`). After the source refuses (HTTP 418
+/ 429) no check asks it again until the wait it named is over (15 minutes when
+it named none, at most 1 hour): 503 `{"detail": {"code": "source_refused",
+"retry_after": int}}` with `Retry-After`, as the feed and the journal also stay
+away. The readings file is read before the source is asked: when it cannot be
+read or written (on Windows: open in Excel) the answer is 503 `{"detail":
+{"code": "readings_unavailable"}}` with `Retry-After: 10` and nothing is saved;
+`GET /api/mt5-checks` answers the same.
+
+A reading that needs a confirmation is answered 409 first, and nothing is
+saved:
+
+```
+{"detail": {"code": "confirm_needed",
+            "reasons": [{"code": "implausible" | "market_closed" | "frozen", "text": "..."}],
+            "reading": {...the comparison below without flags...}}}
+```
+
+`implausible`: `core/pricecheck.implausible` (spread over 0.1% of the price,
+or the mid more than 0.5% from the source's); `market_closed`:
+`pricecheck.probably_closed`; `frozen`: the same bid and ask as the last
+reading, more than 60 s ago. Sent again with `"confirm": true` it is saved and
+flagged.
+
+Answer 200:
+
+```
+{
+  "mt5": {"bid", "ask", "mid", "spread", "typed_by_hand": true},
+  "source": {"name": "binance", "symbol": "XAUUSDT", "bid", "ask", "mid", "spread",
+             "time": float | null, "age": float | null},    # the quote's own time and its age at the check
+  "bid_diff": float,     # MT5 bid - source bid
+  "ask_diff": float,     # MT5 ask - source ask
+  "mid_diff": float,     # MT5 mid - source mid
+  "checked_at": float,   # the server's time of the check
+  "zone_half_width": float | null,   # 0.25 x ATR14 on the feed's closed M15 candles in memory
+  "flags": [code], "flag": "" | "confirmed_unusual" | "market_closed", "confirmed": bool, "saved": true
+}
+```
+
+Numbers are rounded to 5 decimals. Each accepted reading is added to
+`data/price_compare.csv` (`TRADEPILOT_PRICE_COMPARE_PATH`) in the format of
+`backend/scripts/compare_prices.py`, whose `--report` counts it: `time` = the
+quote's own time, `difference` = source mid - MT5 mid (the script's meaning,
+the opposite sign of `mid_diff`), `zone_half_width` as above, `flag` as the
+script sets it (a reading taken while the market is probably closed or with a
+frozen-looking MT5 counts as `market_closed` and is left out of the verdict).
+`seconds` is filled differently from the script: the script measures the
+time between pressing Enter and typing the numbers (its two feed readings);
+on the page there is one source reading, and `seconds` is how long that
+bookTicker request took. The owner's own delay between reading MT5 and
+pressing «Тулгах» is not measured. Extra columns: `source_bid`,
+`source_ask`, `bid_diff`, `ask_diff` (MT5 minus source), `origin` (`web` from
+the page, `cli` from the script), `checked_at`.
+
+The typed numbers never reach the candles, the quotes, the signals, the
+journal or the forecast: the chart and the signals keep using the source's
+data only (tested).
+
+`GET /api/mt5-checks`:
+
+```
+{"readings": [{"time", "mt5_bid", "mt5_ask", "source_bid", "source_ask", "source_mid", "bid_diff",
+               "ask_diff", "mid_diff", "zone_half_width", "flag", "origin": "web" | "cli"}],  # newest 20
+ "progress": {"readings": int,      # this source's readings not flagged market_closed
+              "left_out": int, "target": 20, "hours": int, "min_hours": 6, "done": bool}}
+```
+
 ## The page's own safeguards
 
 - A request that gets no answer within 15 seconds is given up and retried, so
@@ -737,6 +1331,11 @@ On the page (`frontend/static/app.js`, `syncForecast`):
   ends, the "try again in N seconds" message is replaced.
 - When the session has ended the page leaves for the login page after 1.5
   seconds. "Log out" pressed in that time cancels this: one navigation.
+- The chart library's attribution (its licence asks for it) is the page's own
+  plain link under the chart («График: TradingView Lightweight Charts™» to
+  https://www.tradingview.com/, `rel="noopener noreferrer"`). The library's
+  logo is off (`attributionLogo: false`): its link put this page's host name
+  and path into the query string.
 
 ## The page and the chart
 
@@ -842,3 +1441,112 @@ The source's instrument can trade while the broker is closed (Binance
 XAUUSDT trades through the weekend). Those candles are real trades of the
 source and are drawn; the chart says so in a note while `market_closed` is
 true, and no signal is sent in those hours.
+
+## The page's layout and panels (2026-11-24)
+
+The chart is the centre of the page. On a desktop (wider than 1100 px) the
+right column holds two tabs, «Дараагийн swing» and «Одоогийн дохио» (the
+signal card and its reasons; a dot on the tab while a valid signal is on the
+card and the other tab is open), and «Дохионы үр дүн» folds open under the
+chart. Narrower: the chart first, then the tabs, then the outcomes. The tab,
+the fold, the outcome filters and the swing-lines switch are remembered in
+the browser (local storage, a convenience only). The chart's header holds the
+source's price, the feed state, the time left until the candle closes, the
+chart stream chip and O H L C V; its control row holds «MT5 ханш тулгах», the
+timeframe quick buttons and menu, and «Дэлгэц дүүргэх».
+
+The panels ask the server themselves, from the page's one-second watchdog (no
+timer of their own, nothing while the page is hidden): `/api/outcomes` (while
+unfolded, every 60 s and 5 s after each M15 close), `/api/outcomes?period=7d&side=all`
+for the marker groups (from the table's answer when that is the filter, else
+every 120 s), `/api/swing` (every 120 s, after each M15 close and when the
+card's signal changes), `/api/backtest` (once, then every 30 min).
+
+Failures (2026-11-24, the outside audit): each panel request carries a
+sequence number, and only the answer to the latest one is taken, so a late
+answer to an earlier filter never overwrites the newest choice; a new filter
+is asked for at once even while an older request is on its way. When a
+request fails (an error status such as 503, a 5xx, no answer in 15 s, no
+connection, or an answer the page cannot read), the panel leaves «Ачаалж
+байна» and shows a Mongolian line saying what failed («Сервер 15 секундэд
+хариу өгсөнгүй», «… (503)», the journal file held by another program, …),
+that it is asked again by itself, and a «Дахин оролдох» button. It is asked
+again after the server's `Retry-After` (5 s to 5 min) or 30 s. A panel that
+already showed an answer keeps it under the error line. «Ачаалж байна» means
+only "the first answer for this choice is on its way". The panels fail
+alone: outcomes, swing, backtest, the MT5 list and the chart do not wait for
+one another. The MT5 list's error line has the same button and is asked
+again when the dialog opens.
+
+- «Дохионы үр дүн»: the counts, «Win rate x% (n = closed)», the average net R
+  with the same n, the «Симуляц» tag (`label == "simulation"`) and `cost.label`
+  with its USD/oz; filters Өнөөдөр / 7 хоног / 30 хоног / Бүх хугацаа,
+  BUY / SELL / Бүгд and «Зөвхөн зарласан» (default) / «Бүгд» (the origin, see
+  "Signal outcomes"); at most 200 rows drawn (the counts cover all). The old
+  reference touch has its own column «Жишиг түвшний хүрэлт», neutral in
+  colour, and is in no number. Below it the «Phase 4 backtest» block: the
+  last-30% rows of current / F1 / F2 at 0.13 («нэг удаагийн хэмжсэн spread»),
+  0.30 and 0.60 («тооцоолсон зардал»), closed trades, win rate and average
+  net R with their 95% intervals, max drawdown, the gate as written, a plain
+  sentence that every interval includes 0 («Түүхэн шалгалтаар ашиг нотлогдоогүй
+  (интервал 0-ийг агуулж байна)»), a closed «Энэ юу гэсэн үг вэ?» with the
+  table's terms in plain words, the assumed hours and the report
+  `docs/reports/2026-11-24-phase4-backtest.md`. The server's English strings
+  (engine, hours model, gate rule) are not shown; the page has Mongolian words
+  for the ones it knows. Under the counts a closed «Энэ юу гэсэн үг вэ?»
+  (details / summary) explains in one sentence each: Симуляц, R, цэвэр R, win
+  rate and why n is shown, хаагдсан, оролтгүй дууссан, тодорхойгүй, «Жишиг
+  түвшний хүрэлт» and the three origins; every column header has a title
+  tooltip. Under the table the E1 block «Ажиглалт: E1 (TP 3.0 ATR) ·
+  зарлагдахгүй» (from `shadow.e1`): its start, closed trades, win rate and
+  average net R for E1 and for the current rule on the same signals, n / 100
+  closed and the sentence that nothing is concluded before more than 100.
+- «Дараагийн swing» (plain words since 2026-11-25, the owner did not understand
+  «Хүчингүй болох»): «Том зураг (1 цагийн график): өгсөж байна / уруудаж байна /
+  тодорхой чиглэлгүй» from `state`; «Ойрын хөдөлгөөн (15 минутын график): …»
+  from the latest M15 break or retest only (`reasons`, by `at`); «⚠ Хоёр нь
+  зөрж байна: итгэл бага» when the two point different ways, «Хоёр нь нэг
+  чиглэлтэй» when they agree; the levels as sentences («X-аас доош хаагдвал
+  уналт батлагдана», «Y-аас дээш гарвал «буурна» гэсэн таамаг хүчингүй (буруу)
+  болно») with what the level is right under each; a closed «Дэлгэрэнгүй»
+  (details / summary, keyboard accessible, its state kept while the page is
+  open) with the analysed candle, the H1 structure and at most the last 3 M15
+  events, each level and kind once with its latest time, one short sentence
+  each; the experimental F1 / F2 agreement of the card's signal, and that it
+  never changes a signal. `/api/swing` is unchanged. It is marked «Хуучирсан» (a tag, a line saying why,
+  the levels dimmed) while the feed is late or down, while the server is
+  lost, or when the analysed candle closed more than two M15 candles ago by
+  the page's clock; the mark goes as soon as none of these holds.
+- The two tabs follow the ARIA tabs pattern: Left / Right move to the
+  previous / next tab (wrapping), Home to the first («Дараагийн swing»), End
+  to the last («Одоогийн дохио»); the chosen tab is selected and focused, the
+  other is out of the Tab order. The switch draws the levels as price lines
+  («Батлагдах» dashed amber, «Таамаг буруу болох» orange) and removes them; while drawn
+  they stay inside the price range.
+- Signal markers of one swing (the same `leg_id`) are one marker «BUY ×3 ▸»;
+  a click on it (on the arrow, or in the band under a BUY / over a SELL
+  candle) opens it into «BUY 1/3 ▾», «2/3», «3/3», and a click on one of
+  those closes it. A signal without a known leg is its own marker as before.
+- A click (or Enter) on a history or outcomes row moves the chart to that
+  signal at the same zoom and draws its entry zone (violet dotted) and
+  «TP (түүх)» / «SL (түүх)»; a bar above the chart names it and clears it.
+  When the chosen timeframe's 1500 candles do not reach back, the chart stays
+  where it is and the bar says so, with a button for the shortest of M15 / H1
+  / H4 / D1 that reaches. «Шууд ханш руу» works as before.
+- «Дэлгэц дүүргэх»: the Fullscreen API on the chart block; refused, absent
+  (iPhone) or unanswered for 1.5 s, the block fills the browser window
+  instead. The same chart and streams go on; the forecast box and the legend
+  are hidden, the chart font is 13 px instead of 11, and the logical range in
+  view is put back after the resize. «Дэлгэц дүүргэхээс гарах» or Esc leaves
+  (fullscreenchange updates the button). An answer to a full-screen request
+  that comes after the user left (or asked again) changes nothing: a late
+  refusal does not bring the window mode back, and a late success is undone
+  at once.
+- «MT5 ханш тулгах»: Bid and Ask typed by hand (a decimal comma is fine),
+  checked on the page as the server does, then POSTed as typed. 409 shows the
+  reasons in Mongolian and «Тийм, хадгалах» sends them again with
+  `confirm: true`; at most one send every 2 s. The answer shows «Гараар
+  оруулсан MT5 ханш», the source's bid / ask of that moment, the signed
+  differences MT5 − source, both spreads, the check time in the display zone
+  and UTC, and the last 20 readings with the progress toward 20 readings in 6
+  hours. These numbers are never drawn or used by the chart or the signals.

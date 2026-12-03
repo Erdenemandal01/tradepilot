@@ -9,6 +9,8 @@ Signals only. Full plan: docs/PLAN.md.
 - Every external service sits behind an interface (datasource/, news/, notify.py)
   and has a fake for tests.
 - Never fabricate prices. If the feed is stale or down: no signal, send a system alert.
+- The news filter checks a decision only against calendar revisions observed by then; a replay
+  never re-decides old candles with a later calendar (core/newswindow.py, the audit log).
 - Signals use closed candles only.
 - The AI digest never creates or flips a signal; it only grades it.
 - Secrets live in .env on the server. Nothing secret in code or git.
@@ -28,10 +30,24 @@ Signals only. Full plan: docs/PLAN.md.
 - Gap check: python -m backend.scripts.check_candles data/collect_binance_M15.csv
 - Price comparison: python -m backend.scripts.compare_prices (then --report)
 - Login password: python -m backend.scripts.set_password (writes the hash to .env)
+- New session secret only (the owner runs it, e.g. after the .env was shared):
+  python -m backend.scripts.rotate_session_secret [--env PATH]; never run it on the real .env unasked
 - Web app: python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
   It runs the live feed loop itself (backend/app/live.py). API shapes: docs/WEB.md.
 - Forecast model: python -m backend.scripts.train_forecast (writes data/forecast_model.json
   with its measured record; restart the web app afterwards)
+- Backtest (Phase 4; public Binance data, downloaded only when missing in data/):
+  python -m backend.scripts.backtest_data --download-m1   (M1 history, paced, stops on 418/429)
+  python -m backend.scripts.backtest_data --measure-delay --boundaries 10
+  python -m backend.scripts.compare_rules                  (current rule vs F1/F2, zone-fill simulation)
+  python -m backend.scripts.backtest                       (PLAN 6 engine; writes data/backtest_summary.json,
+  data/backtest_trades.csv and docs/reports/2026-11-24-phase4-backtest.md)
+- Public access (owner's PC): deploy/windows/start_tradepilot.ps1 behind `tailscale funnel --bg 8000`;
+  deploy/windows/install_autostart.ps1 registers it at logon. Read docs/DEPLOY.md; do not run them unasked.
+- Calendar (Phase 5): TRADEPILOT_CALENDAR_PROVIDER=off|csv|tradingeconomics; a TEST event N minutes ahead
+  in a CSV: python -m backend.scripts.calendar_test_event --minutes 20 --path data/calendar_fixture.csv
+  The Trading Economics key lives only in .env (the owner adds it); never send a request without it,
+  never use another key, keep the daily cap (TRADEPILOT_CALENDAR_MAX_REQUESTS_PER_DAY).
 - Worker: python -m backend.app.worker (from Phase 6)
 
 ## Conventions
@@ -49,14 +65,40 @@ Signals only. Full plan: docs/PLAN.md.
 - The pages load nothing from other hosts (strict content security policy). Third-party
   browser code is kept in frontend/static/vendor with its licence. No inline scripts.
 - Server strings never go into innerHTML.
+- Simulated outcomes never use "SL first": a same-candle order is settled with M1 candles or the
+  outcome is "uncertain". The old reference touch (filters.outcome) is shown apart and never
+  counted in P&L. MT5 prices typed on the page never reach candles, quotes, signals or the forecast.
 
 ## Status
 - Phase 0 (repo and environment): done.
 - Phase 1 (indicators): done.
 - Phase 2 (scoring rule, levels, entry zone): done.
 - Phase 3 (price feed): code done; waiting on the owner's 24 h collection run
-  and 20 MT5 price readings, then choose the source. Do not start Phase 4 unasked.
+  and 20 MT5 price readings (now also typed on the page: «MT5 ханш тулгах»), then choose the source.
+- Phase 4 (backtest): done 2026-11-24. The gate as written is met at the tested costs (0.13 measured spread only; 0.30 / 0.60 estimated), but every
+  95% interval includes 0 (no edge shown). F1/F2 (core/swing.py) are experimental only, never live.
+  Waiting for the owner's review (docs/reports/2026-11-24-phase4-backtest.md).
+- Rule research (2026-11-24 / 25, docs/reports/2026-11-24-signal-research.md, 2026-11-25-market-data-research.md):
+  two pre-registered searches, 33 distinct configurations, none passed; the live rule is unchanged.
+  E1 (TP 3.0 x ATR, SL 1.5 x ATR) is observed in shadow only (core/shadow.py, journal schema 3
+  `shadow_outcomes`, /api/outcomes "shadow", the page's «Ажиглалт: E1» block): announced signals decided
+  after the start stored in data/signals.db on the server's first run with this code; never announced
+  (no card, push, email or marker); no conclusion before more than 100 closed trades.
+- Page wording (2026-11-25, the owner's request): the swing tab and the outcomes / backtest panels in plain
+  words for a beginner («Том зураг», «Ойрын хөдөлгөөн», conflict warning, «Дэлгэрэнгүй», «Энэ юу гэсэн үг вэ?»).
+- Phase 5 (calendar and news window): built on the server side 2026-11-24 at the owner's request.
+  backend/app/news/ (CSV, Trading Economics, fake; background refresh, cache, revisions with observed_at,
+  audit log data/news_decisions.db), core/newswindow.py + core/filters.py (pure, windows as input),
+  GET /api/news. Mode shadow by default; provider off by default; Trading Economics key pending.
+  The page's news panels (2026-11-25): next-event tile, calendar card, window banner, digest status,
+  all from GET /api/news (docs/WEB.md "News").
+  Not done: a real Trading Economics run, the H1 with/without backtest.
+  Do not start Phase 6 or 8 unasked.
+- Brought into the web app on 2026-11-24 at the owner's request: the signal journal
+  (data/signals.db, backend/app/journal.py) with simulated outcomes («Симуляц», estimated cost
+  TRADEPILOT_OUTCOME_COST_USD) and the old reference touch kept apart; /api/outcomes, /api/swing,
+  /api/backtest, /api/mt5-check(s); a per-address login brake; Tailscale Funnel deployment files.
 - Web (Phase 7) was brought forward at the owner's request on 2026-11-22: login, live
   dashboard, in-memory live feed with the H1 / duplicate / market-hours filters, browser
-  and email notifications. Still to come in their phases: backtest (4), news window (5),
-  SQLite and the separate worker (6), AI digest (8), deployment (9).
+  and email notifications. Still to come in their phases: the separate worker (6),
+  AI digest (8), the rest of deployment (9: backups, 72 h run).

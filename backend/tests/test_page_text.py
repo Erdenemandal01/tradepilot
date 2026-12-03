@@ -1,0 +1,151 @@
+"""Checks on the real page files for the dashboard fixes of 2026-11-24 (the outside audit, stage 1).
+
+The behaviour itself was checked in a browser on a scratch copy of the server (503, timeouts and late
+answers simulated per panel); these tests keep the wiring and the words from slipping back.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = (ROOT / "frontend" / "static" / "app.js").read_text(encoding="utf-8")
+PAGE = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
+
+
+def test_app_js_parses():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    result = subprocess.run([node, "--check", str(ROOT / "frontend" / "static" / "app.js")], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_panel_requests_carry_sequence_numbers_and_an_error_line_with_a_retry_button():
+    assert "const seq = job.seq + 1;" in APP and "if (seq !== job.seq) {" in APP  # a late answer is dropped
+    assert "'Дахин оролдох'" in APP and "panelErrorNode(out," in APP and "panelErrorNode(swing," in APP
+    assert "panelErrorNode(bt," in APP and "'Сүүлийн уншилтуудыг авч чадсангүй.'" in APP  # the MT5 list too
+    # Loading and error are different words.
+    assert "el('div', 'empty', 'Ачаалж байна')" in APP and "'Дохионы үр дүнг авч чадсангүй.'" in APP
+
+
+def test_the_outcomes_panel_has_the_origin_filter_and_badges_defaulting_to_announced():
+    assert 'id="out-origin"' in PAGE and 'data-origin="announced" aria-pressed="true"' in PAGE
+    assert "storedChoice(STORE.outOrigin, ORIGINS, 'announced')" in APP
+    for word in ("'Зарласан'", "'Хоцорсон'", "'Дахин тооцсон'"):
+        assert word in APP
+
+
+def test_the_tabs_follow_the_aria_keyboard_pattern():
+    for key in ("'ArrowRight'", "'ArrowLeft'", "'Home'", "'End'"):
+        assert key in APP
+    assert "next = 0;" in APP and "next = count - 1;" in APP
+
+
+def test_the_swing_view_can_say_it_is_stale():
+    assert "'Хуучирсан'" in APP and "SWING_STALE_AFTER = 2 * 900" in APP
+
+
+def test_the_mt5_check_shows_the_servers_reason_in_mongolian():
+    for code in ("'no_bid_ask'", "'quote_too_old'", "'no_quote'"):
+        assert code in APP
+
+
+def test_no_text_says_the_backtest_was_not_done():
+    for path in [*(ROOT / "backend" / "app").rglob("*.py"), ROOT / "frontend" / "index.html", ROOT / "frontend" / "static" / "app.js"]:
+        text = path.read_text(encoding="utf-8")
+        assert "backtest хийгдээгүй" not in text, path
+
+
+def test_server_strings_never_reach_inner_html():
+    assert not re.search(r"\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML", APP)
+
+
+def test_the_news_panels_are_fed_by_api_news_and_name_the_mode():
+    # One answer of /api/news feeds the tile, the calendar card, the banner and the digest card.
+    assert "runPanelJob(news, '/api/news', takeNews)" in APP and "NEWS_EVERY_MS = 60000" in APP
+    for word in ("'Ажиглалтын горим: сигналыг хаахгүй, зөвхөн тэмдэглэнэ.'", "'Шинэ сигнал түр хаагдсан'",
+                 "'Мэдээний цонх эхэлтэл '", "'Мэдээний цонх идэвхтэй ('", "'AI нэгтгэл хараахан идэвхгүй'",
+                 "'CSV туршилтын өгөгдөл'", "'Trading Economics'", "panelErrorNode(news,"):
+        assert word in APP, word
+    for node in ('id="news-banner"', 'id="news-tile"', 'id="news-list"', 'id="digest-body"', 'data-currency="usd" aria-pressed="true"'):
+        assert node in PAGE, node
+    # The old hard-coded placeholders are gone.
+    assert "Календарь хараахан холбогдоогүй" not in PAGE and "AI нэгтгэл хараахан байхгүй (8-р шат)" not in PAGE
+
+
+def test_the_banner_falls_back_to_the_snapshot_summary_while_api_news_has_no_answer():
+    assert "function snapNewsBanner(now)" in APP and "const fallback = snapNewsBanner(now);" in APP
+    assert "state.snap && state.snap.news" in APP
+    # The fallback has no per-event windows; the banner's key holds them, so the answer redraws it.
+    assert "e.window ? [e.window.start, e.window.end] : null" in APP
+
+
+def test_the_chart_attribution_is_the_pages_own_plain_link():
+    # The library's logo put the page's host name into its link; the page draws the notice itself.
+    assert "attributionLogo: false" in APP and "attributionLogo: true" not in APP
+    assert re.search(
+        r'<p class="chart-attr"><a href="https://www\.tradingview\.com/" target="_blank" rel="noopener noreferrer"[^>]*>'
+        r"График: TradingView Lightweight Charts™</a></p>",
+        PAGE,
+    )
+
+
+def test_news_source_links_are_https_on_an_allow_list_and_open_without_opener():
+    assert "parsed.protocol !== 'https:'" in APP and "NEWS_LINK_HOSTS" in APP
+    assert "a.rel = 'noopener noreferrer';" in APP
+
+
+def test_the_swing_tab_speaks_plain_words_and_warns_on_a_conflict():
+    # 2026-11-25: the owner did not understand «Хүчингүй болох»; the tab now says it in sentences.
+    for word in ("'Том зураг (1 цагийн график):'", "'Ойрын хөдөлгөөн (15 минутын график): '", "'⚠ Хоёр нь зөрж байна: итгэл бага.'",
+                 "'Хоёр нь нэг чиглэлтэй.'", "'-аас доош хаагдвал уналт батлагдана.'", "'-аас дээш хаагдвал өсөлт батлагдана.'",
+                 "'-аас дээш гарвал «буурна» гэсэн таамаг хүчингүй (буруу) болно.'",
+                 "'-аас доош орвол «өснө» гэсэн таамаг хүчингүй (буруу) болно.'",
+                 "el('details', 'swing-details')", "el('summary', null, 'Дэлгэрэнгүй')", "SWING_EVENTS_SHOWN = 3"):
+        assert word in APP, word
+    # Each M15 level and kind once, newest first.
+    assert "const key = e.kind + '|' + e.dir + '|' + e.level.toFixed(2);" in APP
+    # The M15 heading states only as many events as it lists (none, one or up to three).
+    assert "const shown = Math.min(events.length, SWING_EVENTS_SHOWN);" in APP
+    assert "for (const e of events.slice(0, shown))" in APP and "if (raw > shown)" in APP
+    assert "'15 минутын график: сүүлийн ' + SWING_EVENTS_SHOWN" not in APP
+    assert "'Туршилтын'" in PAGE or ">Туршилтын<" in PAGE
+    assert "Энэ харагдац сигналыг үүсгэхгүй, өөрчлөхгүй, хаахгүй." in PAGE
+    assert 'id="swing-lines"' in PAGE and "Батлах / хүчингүй болох түвшинг" not in PAGE + APP
+
+
+def test_the_outcomes_panel_explains_its_words_and_shows_the_e1_block():
+    assert '<details id="out-help" class="help-details">' in PAGE and "<summary>Энэ юу гэсэн үг вэ?</summary>" in PAGE
+    for word in ("<strong>Симуляц</strong>", "<strong>R</strong>: SL-д хүрвэл алдах хэмжээ = 1R; +0.10 R гэдэг нь тэр алдагдлын 10%-тай тэнцэх ашиг",
+                 "<strong>Win rate</strong>", "<strong>Жишиг түвшний хүрэлт</strong>", "«Дахин тооцсон» = сервер асахад түүхээс дахин тооцсон, танд хэзээ ч илгээгдээгүй"):
+        assert word in PAGE, word
+    # «Тодорхойгүй»: a re-check is promised only for the reasons the journal tries again.
+    from backend.app import journal
+    from backend.app.core import simulate as sim
+
+    help_item = PAGE[PAGE.index("<li><strong>Тодорхойгүй</strong>"):]
+    help_item = help_item[:help_item.index("</li>")]
+    assert "дараа дахин шалгана" in help_item and "тодорхойгүй хэвээр үлдэнэ" in help_item
+    assert set(journal.RETRY_REASONS) == {sim.NO_FINE_DATA, sim.FINE_INCOMPLETE, sim.MISSING_CANDLES}
+    table = APP[APP.index("const UNCERTAIN_WHY = {"):]
+    table = table[:table.index("};")]
+    for reason in (sim.NO_FINE_DATA, sim.FINE_INCOMPLETE, sim.MISSING_CANDLES, sim.FINE_TIE, sim.FINE_MISMATCH):
+        line = next(x for x in table.splitlines() if x.strip().startswith(reason + ":"))
+        if reason in journal.RETRY_REASONS:
+            assert "Дараа дахин шалгана." in line and "хэвээр үлдэнэ" not in line, reason
+        else:
+            assert "Тодорхойгүй хэвээр үлдэнэ." in line and "дахин шалгана" not in line, reason
+    assert "tag.title = pick(UNCERTAIN_WHY, outcome.uncertain_reason)" in APP
+    head = PAGE[PAGE.index('<table class="table out-table'):PAGE.index('<tbody id="out-rows">')]
+    assert head.count("<th ") == head.count(' title="') == 10  # every column header has a tooltip
+    assert 'id="out-shadow"' in PAGE
+    for word in ("' ATR) · зарлагдахгүй'", "'Ажиглалт: '", "SHADOW_ENOUGH = 100",
+                 "'Энэ нь баталгаа биш: шинэ өгөгдөл цуглуулж байна. Хангалттай (100-аас дээш хаагдсан) болохоос өмнө дүгнэлт хийхгүй.'",
+                 "e1.announced !== false", "'Түүхэн шалгалтаар ашиг нотлогдоогүй (интервал 0-ийг агуулж байна). '"):
+        assert word in APP, word

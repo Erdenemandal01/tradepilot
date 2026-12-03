@@ -631,6 +631,15 @@ class ChartCandles:
         bar = candle.bar()
         now = self._timer()
         if origin == self._feed.timeframe:
+            # The feed's newest candle and the one after it are the only ones the overlay lays
+            # (``_lay_signal``). Their exchange-closed values are kept, however far the stream runs
+            # ahead, until the feed's own REST poll has passed them (``_signal_view`` drops them then):
+            # a candle once shown closed never falls back to the feed's older forming state.
+            feed = self._feed.frame()
+            keep: set[int] = set()
+            if feed is not None and not feed.empty:
+                feed_newest = int(feed["time"].iloc[-1])
+                keep = {feed_newest, _next_open(feed_newest, origin)}
             with self._state:
                 sig = self._signal
                 start = int(bar["time"])
@@ -641,6 +650,8 @@ class ChartCandles:
                     sig.bars[start] = bar  # a candle the exchange closed is not reopened by a late update
                 sig.newest = start
                 for extra in sorted(sig.bars)[:-SIGNAL_BARS]:
+                    if extra in keep and sig.bars[extra]["closed"]:
+                        continue  # final values of a candle the feed has not polled past yet
                     del sig.bars[extra]
                 sig.version += 1
                 sig.stream_at, sig.event_time = now, candle.event_time

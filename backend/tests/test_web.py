@@ -129,6 +129,14 @@ def site(tmp_path, monkeypatch):
                 "history_candles": HISTORY,
                 # Never the model a training run left in data/ on this PC.
                 "forecast_model_path": str(tmp_path / "no_forecast_model.json"),
+                # Never the journal, the readings or the backtest summary in data/ on this PC.
+                "journal_path": str(tmp_path / "signals.db"),
+                "price_compare_path": str(tmp_path / "price_compare.csv"),
+                "backtest_summary_path": str(tmp_path / "backtest_summary.json"),
+                # Never the calendar cache, fixture or news audit log in data/ on this PC.
+                "calendar_cache_path": str(tmp_path / "calendar_cache.json"),
+                "calendar_csv_path": str(tmp_path / "calendar.csv"),
+                "news_audit_path": str(tmp_path / "news_decisions.db"),
             }
             settings = Settings(_env_file=None, **{**base, **values})
         source = FakeSource(UP, cursor, FakeClock(opens_at(cursor - 1) + 3))
@@ -172,8 +180,11 @@ def login(client: TestClient, password: str = PASSWORD) -> Any:
     return client.post("/api/login", json={"password": password})
 
 
-def session_cookie(response: Any) -> Any:
-    return SimpleCookie(response.headers["set-cookie"])[auth.COOKIE]
+def session_cookie(response: Any, name: str = auth.COOKIE) -> Any:
+    for line in response.headers.get_list("set-cookie"):  # one Set-Cookie line per cookie
+        if line.startswith(name + "="):
+            return SimpleCookie(line)[name]
+    raise KeyError(name)
 
 
 # --- who may see what ---------------------------------------------------------------
@@ -228,6 +239,8 @@ def test_a_session_opens_every_route_that_was_closed(site):
         # The two streams are endless: tested by their parts (the chart stream was added on 2026-11-23).
         if (method, path) in PUBLIC_ROUTES or path in ("/api/stream", "/api/candles/stream"):
             continue
+        if path == "/api/mt5-check":  # needs a body and an Origin header: tested in test_outcomes_web.py
+            continue
         response = member.request(method, fill(path), follow_redirects=False)
         assert response.status_code in (200, 404), f"{method} {path} answered {response.status_code} with a session"
         assert (response.status_code == 404) == path.startswith("/static/")  # "x" is no file
@@ -247,7 +260,13 @@ def test_nothing_can_be_posted_but_login_logout_and_the_test_email(site):
     # Signals only: no route sends, changes or closes an order, and none stores anything.
     reading = ("GET", "HEAD", "OPTIONS")
     changing = {(method, path) for method, path, _ in walk(site().app.routes) if method not in reading}
-    assert changing == {("POST", "/api/login"), ("POST", "/api/logout"), ("POST", "/api/notify/test")}
+    # The MT5 check stores a typed reading in data/price_compare.csv; it sends nothing anywhere.
+    assert changing == {
+        ("POST", "/api/login"),
+        ("POST", "/api/logout"),
+        ("POST", "/api/notify/test"),
+        ("POST", "/api/mt5-check"),
+    }
 
 
 def test_health_is_public_and_tells_nothing_but_liveness(site):
@@ -523,6 +542,34 @@ def test_the_pause_doubles_while_the_guessing_goes_on(site):
         assert login(visitor, "a wrong guess").status_code == 401  # the next failure doubles the pause
 
 
+def test_a_browser_that_logged_in_before_passes_the_global_net_a_new_one_waits(site):
+    s = site(trust_proxy_headers=True)
+    owner = s.visitor(client=("127.0.0.1", 50001))  # behind the local proxy, as with Tailscale Funnel
+    first = owner.post("/api/login", json={"password": PASSWORD}, headers={"x-forwarded-for": "198.51.100.20"})
+    assert first.status_code == 200
+    device = session_cookie(first, auth.DEVICE_COOKIE)
+    assert device["path"] == "/api/login" and device["httponly"] is True and device["samesite"].lower() == "strict"
+    assert device["max-age"] == str(auth.DEVICE_DAYS * 86400) and auth.device_token_valid(device.value, SECRET, s.clock.now)
+    assert not auth.token_valid(device.value, SECRET, s.clock.now)  # it opens nothing by itself
+    stranger = s.visitor(client=("127.0.0.1", 50002))
+    stranger.cookies.set(auth.DEVICE_COOKIE, device.value)
+    assert stranger.get("/api/state").status_code == 401
+    owner.post("/api/logout")  # the session ends; the mark of the browser stays
+
+    guesser = s.visitor(client=("127.0.0.1", 50003))
+    for k in range(auth.Throttle.GLOBAL_FREE + 1):  # wrong tries from many addresses switch the net on
+        wrong = guesser.post("/api/login", json={"password": "a guess"}, headers={"x-forwarded-for": f"10.0.0.{k + 1}"})
+        assert wrong.status_code == 401
+    new_browser = s.visitor(client=("127.0.0.1", 50004))
+    held = new_browser.post("/api/login", json={"password": PASSWORD}, headers={"x-forwarded-for": "198.51.100.20"})
+    assert held.status_code == 429  # inside the net's spacing
+    again = owner.post("/api/login", json={"password": PASSWORD}, headers={"x-forwarded-for": "198.51.100.20"})
+    assert again.status_code == 200 and owner.get("/api/state").status_code == 200
+    forged = s.visitor(client=("127.0.0.1", 50005))
+    forged.cookies.set(auth.DEVICE_COOKIE, auth.new_device_token("another-secret", s.clock.now))
+    assert forged.post("/api/login", json={"password": PASSWORD}, headers={"x-forwarded-for": "198.51.100.21"}).status_code == 429
+
+
 def test_a_successful_login_forgets_the_wrong_tries_before_it(site):
     visitor = site().visitor()
     for _ in range(2):
@@ -729,10 +776,19 @@ def test_before_the_first_load_the_api_says_starting_and_shows_no_price(site):
     assert member.get("/api/signal/latest").json() == {"kind": "starting"}
 
 
-def test_news_and_stats_say_plainly_that_they_do_not_exist_yet(site):
+def test_news_says_plainly_what_is_off_and_stats_have_no_invented_grades(site):
     member = site().member()
-    assert member.get("/api/news").json() == {"available": False, "events": [], "digest": None}
-    assert member.get("/api/stats").json() == {"available": False, "backtest": None, "live": None}
+    news = member.get("/api/news").json()
+    # Default settings: no calendar provider, the filter in shadow mode, no digest before Phase 8.
+    assert news["calendar"]["status"] == "disabled" and news["calendar"]["provider"] == "off"
+    assert news["calendar"]["filter_mode"] == "shadow" and news["calendar"]["events"] == []
+    assert news["digest"] == {"status": "disabled", "reason": "Phase 8"} and news["decisions"] == []
+    stats = member.get("/api/stats").json()
+    assert stats["available"] is True
+    assert stats["backtest"] == {"available": False}  # this site has no backtest summary file
+    assert stats["live"]["available"] is True and stats["live"]["origins"] == ["live"]
+    assert stats["live"]["stats"]["total"] == 0
+    assert stats["by_grade"] == {"available": False, "reason": "not_available_until_phase_8", "phase": 8}
 
 
 @pytest.mark.parametrize(
@@ -889,6 +945,29 @@ def test_an_open_stream_ends_when_its_session_runs_out(site, monkeypatch):
     first, quiet = asyncio.run(scenario())
     assert event(first)[0] == "tick" and quiet == ": keep-alive\n\n"
     assert s.feed._subscribers == {}  # and the feed no longer keeps a queue for it
+
+
+def test_a_tick_that_arrives_after_logout_is_not_sent(site):
+    s = site()
+    s.load()
+    token = auth.new_token(SECRET, s.clock.now, 12)
+    request = SimpleNamespace(cookies={auth.COOKIE: token})
+
+    async def scenario() -> None:
+        response = await stream_endpoint(s.app)(request)
+        events = response.body_iterator
+        assert event(await asyncio.wait_for(anext(events), timeout=5))[0] == "tick"
+        waiting = asyncio.ensure_future(anext(events))  # the stream now waits for the next feed cycle
+        await asyncio.sleep(0.05)
+        out = await asyncio.to_thread(s.with_token(token).post, "/api/logout")
+        assert out.status_code == 200
+        s.source.clock.now += 2
+        await asyncio.to_thread(s.feed.poll)  # the next cycle's tick reaches the queue after the logout
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(waiting, timeout=5)
+
+    asyncio.run(scenario())
+    assert s.feed._subscribers == {}
 
 
 # --- start-up and shutdown ------------------------------------------------------------------------------

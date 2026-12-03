@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -47,11 +48,47 @@ class Settings(BaseSettings):
     # No file: no forecast is shown.
     forecast_model_path: str = "data/forecast_model.json"
 
+    # The signal journal (SQLite, standard library): one row per sent signal with its simulated
+    # outcome ("Симуляц"). It survives a restart. Not in git (data/ is ignored).
+    journal_path: str = "data/signals.db"
+    # Round-trip cost in USD per ounce used for the simulated outcomes' net R. An ESTIMATE
+    # ("тооцоолсон зардал") until the owner gives MOT Capital's real spread and commission.
+    outcome_cost_usd: float = 0.30
+    # The Phase 4 backtest summary written by `python -m backend.scripts.backtest` (shown on the page).
+    backtest_summary_path: str = "data/backtest_summary.json"
+    # MT5 price checks typed on the page are added here, in compare_prices' format.
+    price_compare_path: str = "data/price_compare.csv"
+
+    # Economic calendar and the news window filter (Phase 5, backend/app/news, docs/WEB.md "News").
+    # off (default: no file, no network; the page says the calendar is off), csv (a file kept by hand
+    # or a test fixture) or tradingeconomics (needs the owner's key; frugal: see the cap below).
+    calendar_provider: Literal["off", "csv", "tradingeconomics"] = "off"
+    calendar_csv_path: str = "data/calendar_fixture.csv"
+    calendar_api_key: SecretStr = SecretStr("")  # Trading Economics; only in .env, never shown or logged
+    # Hours between refreshes; empty: 6 for Trading Economics (at least 1), 1 for CSV (a CSV file is
+    # also read again as soon as it changes).
+    calendar_refresh_hours: float | None = None
+    # Hard cap on requests to the calendar service per UTC day (kept across restarts in the cache file).
+    calendar_max_requests_per_day: int = 12
+    # The last good snapshot with every event's revisions; reloaded at start-up.
+    calendar_cache_path: str = "data/calendar_cache.json"
+    # off | shadow (default: record the would-be block, still send) | enforce (block as NEWS_WINDOW).
+    news_filter_mode: Literal["off", "shadow", "enforce"] = "shadow"
+    # Enforce mode while the calendar is unavailable (disabled, loading, stale, error, outside its
+    # coverage): allow (signals flow with a visible warning) or hold (new announcements are held).
+    news_unavailable_policy: Literal["allow", "hold"] = "allow"
+    # Every live decision the news filter touched (SQLite, its own file).
+    news_audit_path: str = "data/news_decisions.db"
+
     # Login. Both are written by `python -m backend.scripts.set_password`.
     password_hash: SecretStr = SecretStr("")
     session_secret: SecretStr = SecretStr("")
     session_hours: int = 12
     cookie_secure: bool = False  # set true once the site is served over HTTPS
+    # Behind a reverse proxy on the same PC (Tailscale Funnel): every request comes from 127.0.0.1,
+    # and the proxy puts the real client address in X-Forwarded-For. True: that header is read for the
+    # login brake, but only when the direct peer is a loopback address. Never on without such a proxy.
+    trust_proxy_headers: bool = False
 
     # Email (SMTP). Empty host or recipients: no email is sent.
     smtp_host: str = ""
@@ -60,6 +97,12 @@ class Settings(BaseSettings):
     smtp_password: SecretStr = SecretStr("")
     email_from: str = ""
     email_to: str = ""  # comma-separated addresses
+
+    @field_validator("calendar_refresh_hours", mode="before")
+    @classmethod
+    def _empty_is_default(cls, value: object) -> object:
+        # TRADEPILOT_CALENDAR_REFRESH_HOURS= (left empty in .env) means "the provider's default".
+        return None if isinstance(value, str) and not value.strip() else value
 
 
 @lru_cache
