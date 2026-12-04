@@ -250,10 +250,13 @@ def test_a_session_opens_every_route_that_was_closed(site):
 
 
 def test_the_public_routes_answer_without_a_session(site):
-    visitor = site().visitor()
+    s = site()
+    visitor = s.visitor()
     assert visitor.get("/api/health").status_code == 200
     page = visitor.get("/login")
-    assert page.status_code == 200 and page.text == FILES["login.html"]
+    # Changed on purpose (2026-12-04, one build): the page is served from the start-up snapshot with the
+    # build meta (and ?v=<build> on its /static links; the stand-in has none). tests in test_build.py.
+    assert page.status_code == 200 and page.text == main.stamp_page(FILES["login.html"], s.app.state.build)
     assert page.headers["content-type"] == "text/html; charset=utf-8"
     assert visitor.post("/api/logout").status_code == 200
     assert login(visitor, "wrong").json() == {"detail": "wrong password"}  # reached, and refused for the password
@@ -301,7 +304,8 @@ def test_the_pages_send_people_where_they_belong(site):
     away = visitor.get("/", follow_redirects=False)
     assert away.status_code == 303 and away.headers["location"] == "/login"
     dashboard = member.get("/", follow_redirects=False)
-    assert dashboard.status_code == 200 and dashboard.text == FILES["index.html"]
+    # Changed on purpose (2026-12-04): stamped with the build, as /login above.
+    assert dashboard.status_code == 200 and dashboard.text == main.stamp_page(FILES["index.html"], s.app.state.build)
     assert dashboard.headers["content-type"] == "text/html; charset=utf-8"
     home = member.get("/login", follow_redirects=False)
     assert home.status_code == 303 and home.headers["location"] == "/"
@@ -408,7 +412,11 @@ def test_static_refuses_windows_and_network_paths_before_any_file_call(site, mon
         assert response.status_code == 404, attempt
         assert "content-security-policy" in response.headers, attempt
     assert touched == []
-    assert member.get("/static/app.js").status_code == 200 and touched  # the stand-in does see real file calls
+    # Changed on purpose (2026-12-04, one build): a served file comes from the start-up snapshot, so no
+    # request makes a file call at all; the stand-in does see the snapshot's own file calls.
+    assert member.get("/static/app.js").status_code == 200 and touched == []
+    site()
+    assert touched
 
 
 # --- login ---------------------------------------------------------------------------------
@@ -724,7 +732,9 @@ def test_state_is_the_feeds_snapshot_and_the_smaller_routes_are_parts_of_it(site
         return {key: value for key, value in data.items() if key not in ("now", "age")}
 
     state = member.get("/api/state").json()
-    assert set(state) == SNAPSHOT_KEYS | {"chart", "prediction"} and state["feed"] == "ok"
+    # Changed on purpose (2026-12-04): "build" added (the one-build id; tests in test_build.py).
+    assert set(state) == SNAPSHOT_KEYS | {"chart", "prediction", "build"} and state["feed"] == "ok"
+    assert state.pop("build") == s.app.state.build
     chart, prediction = state.pop("chart"), state.pop("prediction")
     assert steady(state) == steady(strict_json(s.feed.snapshot()))
     # The test source has no intervals of its own: the chart is built from the M15 candles in memory.

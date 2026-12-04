@@ -307,6 +307,53 @@ def test_a_readings_file_held_by_another_program_is_a_503_with_its_reason_and_th
     monkeypatch.undo()
 
 
+def readings_file(path: Any, feeds: list[tuple[str, str | None]]) -> None:
+    """One reading per (source, source_symbol) in compare_prices' format; None: a row without the column's value."""
+    rows = []
+    for k, (source, symbol) in enumerate(feeds):
+        moment = 1_794_398_400 + k * 3600  # a Wednesday noon on, one an hour
+        rows.append(
+            {
+                "time": f"{moment:.3f}", "utc": f"u{k}", "broker_bid": "4062.08", "broker_ask": "4062.21",
+                "broker_mid": "4062.145", "broker_spread": "0.13", "source": source, "source_symbol": symbol or "",
+                "source_price": f"{4068.0 + k}", "difference": f"{5.855 + k}", "seconds": "5", "zone_half_width": "1.0",
+                "flag": "", "origin": "web", "checked_at": f"{moment:.3f}",
+            }
+        )  # fmt: skip
+    cp.write_rows(path, rows)
+
+
+def test_mt5_readings_of_another_symbol_or_of_no_symbol_are_never_counted(tmp_path):
+    from backend.app import mt5check
+
+    path = tmp_path / "price_compare.csv"
+    feeds = [("binance", "XAUUSDT"), ("binance", "PAXGUSDT"), ("binance", None), ("twelvedata", "XAUUSDT"), ("binance", "XAUUSDT")]
+    readings_file(path, feeds)
+    checks = mt5check.PriceChecks(path, "binance", "XAUUSDT")
+    assert [(r["source"], r["source_symbol"], r["utc"]) for r in checks.rows()] == [
+        ("binance", "XAUUSDT", "u0"),
+        ("binance", "XAUUSDT", "u4"),
+    ]
+    assert checks.progress()["readings"] == 2 and checks.progress()["left_out"] == 0
+    assert [r["source_mid"] for r in checks.recent()] == [4072.0, 4068.0]  # newest first, its own symbol only
+    assert [r["utc"] for r in mt5check.PriceChecks(path, "binance", "PAXGUSDT").rows()] == ["u1"]
+    assert mt5check.PriceChecks(path, "binance", "").rows() == []  # an unknown symbol is never a feed's
+    # The script reads the same file the same way when it is given the symbol (its --report gives the configured one).
+    said: list[str] = []
+    assert cp.report("binance", path, said.append, source_symbol="XAUUSDT") == 0
+    assert any(line.startswith("readings:") and " 2 (target 20), source binance XAUUSDT" in line for line in said)
+    assert cp.report("binance", path, [].append, source_symbol="GOLD") == 1
+    removed = cp.undo_last(path, "binance", "PAXGUSDT")
+    assert removed is not None and removed["utc"] == "u1"
+    assert [r["utc"] for r in cp.read_rows(path)] == ["u0", "u2", "u3", "u4"]
+
+
+def test_the_page_lists_only_this_feeds_mt5_readings(site, tmp_path):
+    readings_file(tmp_path / "price_compare.csv", [("fake", "XAUTEST"), ("fake", "OTHER"), ("fake", None), ("binance", "XAUTEST")])
+    listing = site().member().get("/api/mt5-checks").json()
+    assert listing["progress"]["readings"] == 1 and [r["source_mid"] for r in listing["readings"]] == [4068.0]
+
+
 def test_a_journal_held_by_another_program_is_a_503_not_a_500(site, monkeypatch):
     import sqlite3
 

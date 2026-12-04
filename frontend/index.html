@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0B1220">
+<meta name="theme-color" content="#071818">
 <meta name="robots" content="noindex, nofollow">
 <meta name="format-detection" content="telephone=no">
-<title>TradePilot AI · XAUUSD сигналын самбар</title>
+<title>TradePilot AI · XAUUSD дохионы самбар</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/styles.css">
 <script src="/static/vendor/lightweight-charts.standalone.production.js" defer></script>
@@ -24,8 +24,8 @@
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 4v3"></path><path d="M6 15v5"></path><rect x="4" y="7" width="4" height="8" rx="1"></rect><path d="M12 2v6"></path><path d="M12 16v6"></path><rect x="10" y="8" width="4" height="8" rx="1" fill="currentColor"></rect><path d="M18 5v4"></path><path d="M18 14v5"></path><rect x="16" y="9" width="4" height="5" rx="1"></rect></svg>
 </div>
 <div class="brand-text">
-<h1 class="brand-name">TradePilot AI</h1>
-<div class="brand-sub">XAUUSD · сигналын самбар</div>
+<p class="brand-name">TradePilot AI</p>
+<div class="brand-sub">XAUUSD · дохионы самбар</div>
 </div>
 </div>
 <div class="topbar-right">
@@ -38,38 +38,41 @@
 <span id="clock-zone" class="clock-zone">Улаанбаатар</span>
 </div>
 <div class="topbar-actions">
-<button type="button" id="notify-btn" class="btn btn-grow btn-wide" aria-pressed="false">
-<span id="notify-icon" class="btn-glyph" aria-hidden="true"></span>
-<span id="notify-text">Мэдэгдэл асаах</span>
-</button>
-<button type="button" id="sound-btn" class="btn btn-icon" aria-pressed="true" aria-label="Дуут дохио" title="Дуут дохио">
-<span id="sound-icon" class="btn-glyph" aria-hidden="true"></span>
-</button>
 <button type="button" id="logout-btn" class="btn btn-grow">Системээс гарах</button>
 </div>
 </div>
 </header>
 
+<div id="build-banner" class="build-banner" role="alert" hidden>
+<span class="build-banner-text">Шинэ хувилбар гарсан · хуудсыг дахин ачаална уу</span>
+<button type="button" id="build-reload" class="btn btn-small">Дахин ачаалах</button>
+</div>
+
 <div class="shell">
 
-<nav class="card rail" aria-label="Хэсгүүд">
-<div class="rail-list">
-<a class="rail-link" href="#chart" data-spy="chart" aria-label="График" title="График" aria-current="true">
+<nav class="card rail" aria-label="Үндсэн цэс">
+<ul class="rail-list">
+<li><a class="rail-link" href="#live" data-route="live" aria-current="page">
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 3v4"></path><path d="M7 17v4"></path><rect x="5" y="7" width="4" height="10" rx="1"></rect><path d="M17 2v4"></path><path d="M17 13v6"></path><rect x="15" y="6" width="4" height="7" rx="1"></rect></svg>
-</a>
-<a class="rail-link" href="#side" data-spy="side" data-tab="signal" aria-label="Одоогийн дохио" title="Одоогийн дохио">
-<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path></svg>
-</a>
-<a class="rail-link" href="#outcomes" data-spy="outcomes" aria-label="Дохионы үр дүн" title="Дохионы үр дүн">
+<span class="rail-word">Шууд самбар</span>
+</a></li>
+<li><a class="rail-link" href="#history" data-route="history">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"></path><path d="M3.5 4v4h4"></path><path d="M12 7.5V12l3 2"></path></svg>
+<span class="rail-word">Дохионы түүх</span>
+</a></li>
+<li><a class="rail-link" href="#research" data-route="research">
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 20V10"></path><path d="M12 20V4"></path><path d="M19 20v-7"></path></svg>
-</a>
-<a class="rail-link" href="#log" data-spy="log" aria-label="Сигналын түүх" title="Сигналын түүх">
-<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 6h12"></path><path d="M8 12h12"></path><path d="M8 18h12"></path><path d="M4 6h.01"></path><path d="M4 12h.01"></path><path d="M4 18h.01"></path></svg>
-</a>
-<a class="rail-link" href="#news" data-spy="news" aria-label="Мэдээ" title="Мэдээ">
+<span class="rail-word">Судалгаа</span>
+</a></li>
+<li><a class="rail-link" href="#calendar" data-route="calendar">
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10h18"></path><path d="M8 3v4"></path><path d="M16 3v4"></path></svg>
-</a>
-</div>
+<span class="rail-word">Календарь</span>
+</a></li>
+<li><a class="rail-link" href="#settings" data-route="settings">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h9"></path><path d="M17 6h3"></path><circle cx="15" cy="6" r="2"></circle><path d="M4 12h3"></path><path d="M11 12h9"></path><circle cx="9" cy="12" r="2"></circle><path d="M4 18h11"></path><path d="M19 18h1"></path><circle cx="17" cy="18" r="2"></circle></svg>
+<span class="rail-word">Тохиргоо</span>
+</a></li>
+</ul>
 </nav>
 
 <main id="main" class="main" tabindex="-1">
@@ -80,12 +83,19 @@
 
 <section id="news-banner" class="news-banner" aria-label="Мэдээний цонх" hidden></section>
 
+<!-- «Шууд самбар» (#live): the chart, the current signal and the tiles. -->
+<section id="screen-live" class="screen" data-screen="live" aria-labelledby="screen-live-title">
+<div class="screen-head">
+<h1 id="screen-live-title" class="screen-title" tabindex="-1">Шууд самбар</h1>
+</div>
+
 <div class="workspace">
 
 <section id="chart" class="card chart-card" aria-labelledby="chart-title">
 <div class="chart-head">
 <div class="chart-heading">
-<h2 id="chart-title" class="chart-title">XAUUSD · M15</h2>
+<h2 id="chart-title" class="chart-title" tabindex="-1">XAUUSD · M15</h2>
+<span id="tf-note" class="tf-note" hidden></span>
 <span id="chart-price" class="chart-price" title="Эх үүсвэрийн сүүлийн ханш (брокерын Bid / Ask биш)">—</span>
 <span id="chart-feed" class="feed-chip is-starting" title="Ханшийн урсгалын төлөв"><span class="shape" aria-hidden="true"></span><span id="chart-feed-text">Ачаалж байна</span></span>
 <span id="chart-left" class="chart-left" title="Сүүлийн лаа хаагдах хүртэл үлдсэн хугацаа" hidden></span>
@@ -101,19 +111,11 @@
 <span id="ohlc-left" title="Сүүлийн лаа хаагдах хүртэл үлдсэн хугацаа" hidden></span>
 </div>
 </div>
-<div class="tf-controls">
-<button type="button" id="mt5-btn" class="tool-btn" aria-expanded="false" aria-controls="mt5-pop" title="MT5 терминалын Bid, Ask-ийг гараар оруулж эх үүсвэрийн ханштай тулгах">
+<div class="chart-actions">
+<a id="mt5-btn" class="tool-btn" href="#settings" title="Тохиргоо дэлгэц дээр MT5 терминалын Bid, Ask-ийг гараар оруулж эх үүсвэрийн ханштай тулгана">
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h13"></path><path d="M14 4l3 3-3 3"></path><path d="M20 17H7"></path><path d="M10 14l-3 3 3 3"></path></svg>
 <span>MT5 ханш тулгах</span>
-</button>
-<div id="tf-quick" class="segmented" role="group" aria-label="Дуртай хугацаа"></div>
-<div class="tf-pick">
-<button type="button" id="tf-button" class="tf-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="tf-menu" title="Графикийн хугацаа">
-<span id="tf-current">M15</span>
-<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg>
-</button>
-<div id="tf-menu" class="tf-menu" role="dialog" aria-label="Графикийн хугацаа" hidden></div>
-</div>
+</a>
 <button type="button" id="fs-btn" class="tool-btn fs-btn" aria-pressed="false" title="Дэлгэц дүүргэх">
 <svg id="fs-icon-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 9V4h5"></path><path d="M20 9V4h-5"></path><path d="M4 15v5h5"></path><path d="M20 15v5h-5"></path></svg>
 <svg id="fs-icon-off" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" hidden><path d="M9 4v5H4"></path><path d="M15 4v5h5"></path><path d="M9 20v-5H4"></path><path d="M15 20v-5h5"></path></svg>
@@ -122,36 +124,42 @@
 </div>
 </div>
 
-<div id="mt5-pop" class="mt5-pop" role="dialog" aria-labelledby="mt5-title" hidden>
-<div class="mt5-head">
-<h3 id="mt5-title" class="mt5-title">MT5 ханш тулгах</h3>
-<button type="button" id="mt5-close" class="btn btn-small">Хаах</button>
-</div>
-<p class="mt5-help">MOT Capital-ийн MT5 терминалаас XAUUSD-ийн Bid, Ask-ийг харж яг тэр мөчид бичнэ үү. Аравтын таслал ч болно (4062,08). Энэ тоог график, сигнал, таамаг хэзээ ч ашиглахгүй. Брокер, MT5-тай холболт байхгүй.</p>
-<form id="mt5-form" class="mt5-form" novalidate>
-<div class="field">
-<label for="mt5-bid">MT5 Bid</label>
-<input id="mt5-bid" class="input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="4062.08">
-</div>
-<div class="field">
-<label for="mt5-ask">MT5 Ask</label>
-<input id="mt5-ask" class="input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="4062.21">
-</div>
-<button type="submit" id="mt5-submit" class="btn btn-primary">Тулгах</button>
-</form>
-<div id="mt5-msg" class="mt5-msg" role="status"></div>
-<div id="mt5-confirm" class="mt5-confirm" hidden>
-<div id="mt5-reasons" class="mt5-reasons"></div>
-<div class="mt5-actions">
-<button type="button" id="mt5-yes" class="btn btn-small">Тийм, хадгалах</button>
-<button type="button" id="mt5-no" class="btn btn-small">Болих</button>
+<div class="chart-tools" role="group" aria-label="Графикийн удирдлага">
+<div class="tool-group">
+<span id="tf-label" class="tool-label">Интервал (лааны хэмжээ)</span>
+<div class="tf-controls">
+<div id="tf-quick" class="segmented" role="group" aria-labelledby="tf-label"></div>
+<div class="tf-pick">
+<button type="button" id="tf-button" class="tf-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="tf-menu" title="Интервал (лааны хэмжээ)">
+<span id="tf-current">M15</span>
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg>
+</button>
+<div id="tf-menu" class="tf-menu" role="dialog" aria-label="Интервал (лааны хэмжээ)" hidden></div>
 </div>
 </div>
-<div id="mt5-result" class="mt5-result" hidden></div>
-<div class="mt5-recent">
-<div id="mt5-progress" class="mt5-progress"></div>
-<div id="mt5-list" class="table-wrap mt5-table" role="region" aria-label="Сүүлийн MT5 уншилтууд" tabindex="0" hidden></div>
 </div>
+<div class="tool-group">
+<span id="range-label" class="tool-label">Харах хүрээ</span>
+<div class="range-row">
+<div id="range-pick" class="segmented seg-small" role="group" aria-labelledby="range-label">
+<button type="button" data-range="6h" aria-pressed="false">6 цаг</button>
+<button type="button" data-range="1d" aria-pressed="false">1 өдөр</button>
+<button type="button" data-range="2d" aria-pressed="false">2 өдөр</button>
+<button type="button" data-range="5d" aria-pressed="false">5 өдөр</button>
+<button type="button" data-range="all" aria-pressed="false">Бүгд</button>
+</div>
+<span id="range-state" class="range-state" title="Графикийг гараар томруулсан эсвэл жижигрүүлсэн. Хүрээний аль нэгийг дарж буцаана." hidden>Гараар</span>
+</div>
+</div>
+<div class="tool-group">
+<span id="forecast-label" class="tool-label">Туршилтын давхарга</span>
+<button type="button" id="forecast-toggle" class="tool-btn forecast-toggle" aria-pressed="false" aria-describedby="forecast-note" title="M15 дээр дараагийн 4 лааны хаалтын туршилтын таамгийг нил ягаан тасархай шугамаар зурна. Дохио биш, зөвлөгөө биш.">
+<span class="swatch swatch-forecast" aria-hidden="true"></span>
+<span>Туршилтын таамаг</span>
+</button>
+</div>
+<p id="range-note" class="tool-note" hidden></p>
+<p id="forecast-note" class="tool-note">Туршилтын таамаг нуугдсан</p>
 </div>
 
 <div id="chart-notes" class="chart-notes" hidden></div>
@@ -179,19 +187,19 @@
 <div id="forecast-body" class="forecast-body">
 <p class="forecast-line">Таамаг бэлэн биш: ачаалж байна.</p>
 </div>
-<p class="forecast-foot">Энэ бол загварын туршилтын тооцоо. Сигнал биш, зөвлөгөө биш. Сигналыг үүсгэхгүй, өөрчлөхгүй, хаахгүй.</p>
+<p class="forecast-foot">Энэ бол загварын туршилтын тооцоо. Дохио биш, зөвлөгөө биш. Дохиог үүсгэхгүй, өөрчлөхгүй, хаахгүй.</p>
 </div>
 <div class="chart-legend">
-<span class="key"><span class="swatch swatch-buy" aria-hidden="true"></span><span>BUY сигнал</span></span>
-<span class="key"><span class="swatch swatch-sell" aria-hidden="true"></span><span>SELL сигнал</span></span>
-<span class="key"><span>BUY ×3 ▸: нэг swing-ийн давтагдсан 3 сигнал, дарвал 1/3, 2/3, 3/3 болж задарна, дахин дарвал хураана</span></span>
+<span class="key"><span class="swatch swatch-buy" aria-hidden="true"></span><span>BUY дохио</span></span>
+<span class="key"><span class="swatch swatch-sell" aria-hidden="true"></span><span>SELL дохио</span></span>
+<span class="key"><span>BUY ×3 ▸: нэг swing-ийн давтагдсан 3 дохио, дарвал 1/3, 2/3, 3/3 болж задарна, дахин дарвал хураана</span></span>
 <span class="key"><span class="swatch swatch-zone" aria-hidden="true"></span><span>Орох бүс, хүчинтэй хугацаанд</span></span>
 <span class="key"><span class="swatch swatch-tp" aria-hidden="true"></span><span>TP</span></span>
 <span class="key"><span class="swatch swatch-sl" aria-hidden="true"></span><span>SL</span></span>
 <span class="key"><span class="swatch swatch-forming" aria-hidden="true"></span><span>Бүрэлдэж буй лаа</span></span>
 <span class="key"><span class="swatch swatch-volume" aria-hidden="true"></span><span>Хэмжээ</span></span>
 <span class="key"><span class="swatch swatch-last" aria-hidden="true"></span><span>Үнийн тэнхлэг дээр: сүүлийн лааны хаалт · хаагдах хүртэл үлдсэн хугацаа (Bid / Ask биш; нарийн дэлгэц дээр хугацаа нь O H L C мөрөнд)</span></span>
-<span class="key" title="M15 дээр дараагийн 4 лааны (60 минут) хаалтын таамаг. Туршилтын тооцоо: сигнал биш, зөвлөгөө биш."><span id="forecast-swatch" class="swatch swatch-forecast is-off" aria-hidden="true"></span><span id="forecast-state">Таамаг бэлэн биш</span></span>
+<span class="key" title="M15 дээр дараагийн 4 лааны (60 минут) хаалтын таамаг. Туршилтын тооцоо: дохио биш, зөвлөгөө биш."><span id="forecast-swatch" class="swatch swatch-forecast is-off" aria-hidden="true"></span><span id="forecast-state">Туршилтын таамаг нуугдсан</span></span>
 <span class="dim">Эх үүсвэр: <span data-source="full">—</span>. Брокерын ханшаас зөрж болно.</span>
 </div>
 </div>
@@ -199,8 +207,8 @@
 
 <aside id="side" class="card side-card" aria-label="Дохио ба дараагийн swing">
 <div class="tabs" role="tablist" aria-label="Баруун талын самбар">
-<button type="button" role="tab" id="tab-swing" class="tab" data-tab="swing" aria-controls="swing" aria-selected="false" tabindex="-1">Дараагийн swing</button>
 <button type="button" role="tab" id="tab-signal" class="tab" data-tab="signal" aria-controls="signal" aria-selected="true">Одоогийн дохио<span id="tab-signal-dot" class="tab-dot" aria-hidden="true" hidden></span></button>
+<button type="button" role="tab" id="tab-swing" class="tab" data-tab="swing" aria-controls="swing" aria-selected="false" tabindex="-1">Дараагийн swing</button>
 </div>
 
 <section id="swing" class="side-pane swing-pane" role="tabpanel" aria-labelledby="tab-swing" tabindex="0" hidden>
@@ -212,12 +220,12 @@
 <div class="empty">Ачаалж байна</div>
 </div>
 <button type="button" id="swing-lines" class="btn btn-small swing-lines" aria-pressed="false">Эдгээр түвшнийг график дээр зурах</button>
-<p class="panel-note">Энэ харагдац сигналыг үүсгэхгүй, өөрчлөхгүй, хаахгүй. F1, F2 нь туршилтын шүүлтүүр: шууд ажиллахгүй, зөвхөн хэмжилтэд.</p>
+<p class="panel-note">Энэ харагдац дохиог үүсгэхгүй, өөрчлөхгүй, хаахгүй. F1, F2 нь туршилтын шүүлтүүр: шууд ажиллахгүй, зөвхөн хэмжилтэд.</p>
 </section>
 
 <section id="signal" class="side-pane signal-card" role="tabpanel" aria-labelledby="tab-signal" tabindex="0">
 <div class="card-head">
-<h2 id="signal-title" class="label">Одоогийн сигнал</h2>
+<h2 id="signal-title" class="label">Одоогийн дохио</h2>
 <div id="signal-chip" class="head-chip"></div>
 </div>
 <div id="signal-notes" class="signal-notes" hidden></div>
@@ -232,89 +240,46 @@
 </div>
 </div>
 </div>
-<div class="reasons" aria-labelledby="reasons-title">
-<h3 id="reasons-title" class="label">Үндэслэл</h3>
+<details id="reasons-fold" class="reasons-fold">
+<summary class="reasons-summary"><span id="reasons-title" class="label">Үндэслэл</span><span class="reasons-hint">оноо, таван нөхцөл, H1 оноо, RSI / ATR, шүүлтүүр</span></summary>
+<div id="reasons-status" class="panel-error snap-status" role="status" hidden>
+<span id="reasons-status-text" class="panel-error-text"></span>
+<button type="button" id="reasons-retry" class="btn btn-small retry-btn">Дахин оролдох</button>
+</div>
 <div id="reasons-body" class="reasons-body">
 <span class="meta-line">Ачаалж байна</span>
 </div>
-</div>
+</details>
 </section>
 </aside>
 
-<section id="outcomes" class="card panel outcomes" aria-labelledby="out-title">
-<div class="panel-head">
-<h2 class="label out-title-wrap"><button type="button" id="out-toggle" class="collapse-btn" aria-expanded="true" aria-controls="out-body"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg><span id="out-title">Дохионы үр дүн</span></button></h2>
-<span id="out-sim" class="tag tag-warn" hidden>Симуляц</span>
-<span id="out-cost" class="panel-note"></span>
 </div>
-<div id="out-body" class="out-body">
-<div class="out-filters">
-<div id="out-period" class="segmented seg-small" role="group" aria-label="Хугацаа">
-<button type="button" data-period="today" aria-pressed="false">Өнөөдөр</button>
-<button type="button" data-period="7d" aria-pressed="true">7 хоног</button>
-<button type="button" data-period="30d" aria-pressed="false">30 хоног</button>
-<button type="button" data-period="all" aria-pressed="false">Бүх хугацаа</button>
-</div>
-<div id="out-side" class="segmented seg-small" role="group" aria-label="Чиглэл">
-<button type="button" data-side="BUY" aria-pressed="false">BUY</button>
-<button type="button" data-side="SELL" aria-pressed="false">SELL</button>
-<button type="button" data-side="all" aria-pressed="true">Бүгд</button>
-</div>
-<div id="out-origin" class="segmented seg-small" role="group" aria-label="Гарал">
-<button type="button" data-origin="announced" aria-pressed="true" title="Сервер тэр даруй зарласан дохио (хуудас, хөтчийн мэдэгдэл, и-мэйл)">Зөвхөн зарласан</button>
-<button type="button" data-origin="all" aria-pressed="false" title="Хоцорсон, дахин тооцсон дохиог оруулна">Бүгд</button>
-</div>
-</div>
-<div id="out-stats" class="out-stats"><div class="empty">Ачаалж байна</div></div>
-<details id="out-help" class="help-details">
-<summary>Энэ юу гэсэн үг вэ?</summary>
-<ul>
-<li><strong>Симуляц</strong>: «энэ дохиогоор орсон бол юу болох байсан бэ» гэдгийг Binance-ийн 15 минутын лаан дээр тооцсон дүн; таны эсвэл брокер дээрх бодит арилжаа биш.</li>
-<li><strong>R</strong>: SL-д хүрвэл алдах хэмжээ = 1R; +0.10 R гэдэг нь тэр алдагдлын 10%-тай тэнцэх ашиг, −1 R гэдэг нь SL-д хүрч бүтэн алдсан гэсэн үг.</li>
-<li><strong>Цэвэр R</strong>: тооцоолсон зардлыг (spread) хассаны дараах R.</li>
-<li><strong>Win rate</strong>: хаагдсан арилжааны хэдэн хувь нь ашигтай гарсан; хаагдсан арилжаа (n) цөөн бол энэ хувь азаар их хэлбэлздэг тул n-ийг үргэлж хажууд нь бичнэ.</li>
-<li><strong>Хаагдсан</strong>: ашигтай + алдагдалтай + тэнцсэн; win rate, дундаж R нь зөвхөн эдгээр дээр тооцогдоно.</li>
-<li><strong>Оролтгүй дууссан</strong>: дохио хүчинтэй байх хугацаанд үнэ орох бүсэд хүрээгүй тул арилжаа нээгдээгүй.</li>
-<li><strong>Тодорхойгүй</strong>: лаагаар үр дүнг шийдэж чадаагүй; тоонд орохгүй. Ихэвчлэн нэг 15 минутын лаанд хоёр үйл явдал давхцаж (жишээ нь TP, SL хоёулаа), аль нь түрүүлснийг 1 минутын лаагаар шалгаж чадаагүй үед гардаг. 1 минутын лаа хараахан алга эсвэл дутуу, эсвэл арилжаа нээлттэй байх үед 15 минутын лаа дутсан бол дараа дахин шалгана. Нэг 1 минутын лаанд ч хоёулаа давхцсан, эсвэл 1 минутын лаа 15 минутын лаатай таарахгүй бол тодорхойгүй хэвээр үлдэнэ. Шалтгааныг «Тодорхойгүй» тэмдэг дээр хулганаа аваачиж харна.</li>
-<li><strong>Жишиг түвшний хүрэлт</strong>: хуучин энгийн шалгалт, ханш эхлээд TP-д хүрсэн үү, SL-д хүрсэн үү гэдгийг л хардаг (орох бүсийг тооцдоггүй); ашиг, алдагдлын тоонд хэзээ ч орохгүй.</li>
-<li><strong>Гарал</strong>: «Зарласан» = сервер тэр даруй танд зарласан (хуудас, мэдэгдэл, и-мэйл); «Хоцорсон» = шийдэх үед хугацаа нь аль хэдийн дууссан тул зарлаагүй; «Дахин тооцсон» = сервер асахад түүхээс дахин тооцсон, танд хэзээ ч илгээгдээгүй.</li>
-</ul>
-</details>
-<div id="out-wrap" class="table-wrap is-tall" role="region" aria-label="Дохио тус бүрийн симуляц" tabindex="0" hidden>
-<table class="table out-table is-clickable">
-<thead>
-<tr>
-<th scope="col" title="Дохио гарсан цаг: дохионы 15 минутын лаа хаагдсан мөч">Цаг</th>
-<th scope="col" title="BUY = үнэ өснө гэсэн дохио, SELL = үнэ буурна гэсэн дохио">Чиглэл</th>
-<th scope="col" title="Энэ дохиогоор орсон бол юу болох байсныг Binance-ийн лаан дээр тооцсон дүн (бодит арилжаа биш)">Симуляцын төлөв</th>
-<th scope="col" class="num" title="Дохио хүчинтэй байх хугацаанд үнэ энэ мужид хүрвэл орно гэж тооцно">Орох бүс</th>
-<th scope="col" class="num" title="Симуляцаар орсон үнэ (үнэ орох бүсэд хүрсэн мөч)">Орсон</th>
-<th scope="col" title="Юугаар гарсан: TP (ашиг авах), SL (алдагдал зогсоох) эсвэл 24 цаг өнгөрсөн">Гарсан</th>
-<th scope="col" class="num" title="Зардал хассан үр дүн, R-ээр: 1R = SL-д хүрвэл алдах хэмжээ">Цэвэр R</th>
-<th scope="col" title="Хуучин энгийн шалгалт: TP эсвэл SL-ийн аль нь түрүүлж хүрсэн. Ашиг, алдагдлын тоонд орохгүй">Жишиг түвшний хүрэлт</th>
-<th scope="col" title="Туршилтын swing шүүлтүүр: дохиог хаахгүй, зөвхөн хэмжилтэд">Swing F1 / F2</th>
-<th scope="col" title="Зарласан = танд тэр даруй ирсэн; Хоцорсон = хугацаа нь дууссан тул зарлаагүй; Дахин тооцсон = сервер асахад түүхээс тооцсон, танд илгээгдээгүй">Гарал</th>
-<th scope="col" title="Сигнал шийдэгдэх мөчид тогтоосон AI зэрэглэл (дараа нь өөрчлөгдөхгүй)">Зэрэглэл</th>
-</tr>
-</thead>
-<tbody id="out-rows"></tbody>
-</table>
-</div>
-<div id="out-empty" class="empty" hidden></div>
-<div id="out-shadow" class="shadow-box" aria-live="off" hidden></div>
-<div id="out-grades" class="shadow-box grade-box" aria-live="off" hidden></div>
-<div class="panel-note">Симуляц: эх үүсвэрийн (<span data-source="name">—</span>) M15 лаан дээрх тооцоо, брокер дээрх бодит арилжаа биш. Үнэ хүчинтэй хугацаанд орох бүсэд хүрээгүй бол «Оролтгүй дууссан». Нэг M15 лаанд хоёр үйл явдал давхцвал M1 лаагаар шийднэ, M1 байхгүй бол «Тодорхойгүй»: «SL түрүүлсэн» гэж таамаглахгүй. 24 цагийн дараа тэр лааны хаалтаар гарна. «Жишиг түвшний хүрэлт» нь хуучин жишиг TP / SL түвшинд ханш хүрснийг харуулна: ашиг, алдагдлын тоонд хэзээ ч орохгүй. Гарал: «Зарласан» = сервер тэр даруй зарласан; «Хоцорсон» = шийдэх үед хугацаа нь дууссан, зарлаагүй; «Дахин тооцсон» = сервер асахад түүхээс тооцсон, энэ удаа зарлаагүй. «Зөвхөн зарласан» нь танд бодитоор ирсэн дохиог л тоолно. Мөр дээр дарвал график тэр дохионы цаг руу очиж, орох бүс, TP, SL-ийг зурна.</div>
 
-<div id="bt" class="bt">
-<div class="bt-head">
-<h3 class="label">Phase 4 backtest</h3>
-<span class="tag tag-warn">Туршилтын</span>
+<div class="live-lower">
+<section id="news-tile" class="card tile news-card" aria-labelledby="news-tile-title">
+<h2 id="news-tile-title" class="tile-label">Дараагийн мэдээ</h2>
+<div id="news-next-value" class="tile-value">—</div>
+<div id="news-next-name" class="tile-sub">Ачаалж байна</div>
+<div id="news-next-time" class="tile-sub" hidden></div>
+<div id="news-next-span" class="tile-sub" hidden></div>
+<div id="news-next-window" class="flag" hidden></div>
+<div id="news-tile-stale" class="tile-stale" role="status" hidden>
+<span id="news-tile-stale-text" class="tile-stale-text"></span>
+<button type="button" id="news-tile-retry" class="btn btn-small retry-btn">Дахин оролдох</button>
 </div>
-<div id="bt-body" class="bt-body"><div class="empty">Ачаалж байна</div></div>
-</div>
-</div>
+<button type="button" id="news-tile-more" class="btn btn-small tile-more" aria-haspopup="dialog" hidden>Дэлгэрэнгүй</button>
+<a class="card-link" href="#calendar">Календарь нээх →</a>
 </section>
-
+<section id="recent" class="card panel recent-card" aria-labelledby="recent-title">
+<div class="panel-head">
+<h2 id="recent-title" class="label">Сүүлийн дохио</h2>
+<span class="tag tag-warn" title="Энэ дохиогоор орсон бол юу болох байсныг эх үүсвэрийн лаан дээр тооцсон дүн: бодит арилжаа биш">Симуляц</span>
+</div>
+<div id="recent-body" class="recent-body"><div class="empty">Ачаалж байна</div></div>
+<div id="recent-msg" class="result" role="status"></div>
+<p class="panel-note">Сервер тэр даруй зарласан сүүлийн 3 дохио (журналаас), симуляцын төлөвтэй: бодит арилжаа биш. Мөр дээр дарвал график тэр дохионы цаг руу очиж орох бүс, TP, SL-ийг зурна.</p>
+<a class="card-link" href="#history">Бүх дохионы түүх →</a>
+</section>
 </div>
 
 <section class="tiles" aria-label="Гол үзүүлэлтүүд">
@@ -325,31 +290,142 @@
 <div id="price-quote" class="tile-sub tile-quote" hidden><span id="price-bid"></span><span id="price-ask"></span></div>
 <div id="price-flag" class="flag" hidden></div>
 </div>
-<div class="card tile">
-<h3 class="tile-label">Өнөөдрийн сигнал</h3>
+<div id="today-tile" class="card tile">
+<h3 class="tile-label">Өнөөдрийн дохио</h3>
 <div id="today-total" class="tile-value">—</div>
-<div id="today-split" class="tile-sub">—</div>
+<div id="today-split" class="tile-sub">Ачаалж байна</div>
+<div id="today-source" class="tile-sub tile-source">Зөвхөн зарласан · журналаас, «Дохионы түүх»-ийн «Өнөөдөр»-тэй ижил</div>
+<div id="today-stale" class="tile-stale" role="status" hidden>
+<span id="today-stale-text" class="tile-stale-text"></span>
+<button type="button" id="today-retry" class="btn btn-small retry-btn">Дахин оролдох</button>
 </div>
-<div id="news-tile" class="card tile">
-<h3 class="tile-label">Дараагийн мэдээ</h3>
-<div id="news-next-value" class="tile-value">—</div>
-<div id="news-next-name" class="tile-sub">Ачаалж байна</div>
-<div id="news-next-time" class="tile-sub" hidden></div>
-<div id="news-next-window" class="flag" hidden></div>
 </div>
-<div class="card tile">
+<div id="rules-tile" class="card tile">
 <h3 class="tile-label">Дүрмийн төлөв</h3>
 <div id="rules-status" class="tile-value is-words">—</div>
 <div id="rules-note" class="tile-sub">—</div>
+<div id="rules-stale" class="tile-stale" role="status" hidden>
+<span id="rules-stale-text" class="tile-stale-text"></span>
+<button type="button" id="rules-retry" class="btn btn-small retry-btn">Дахин оролдох</button>
+</div>
+</div>
+</section>
+</section>
+
+<!-- «Дохионы түүх» (#history): the journal's simulated outcomes (KPIs from the server's counts over every row of
+     the filter, rows 50 at a time, a row opens its dialog), and the in-memory reference log apart. -->
+<section id="screen-history" class="screen" data-screen="history" aria-labelledby="screen-history-title" hidden>
+<div class="screen-head">
+<h1 id="screen-history-title" class="screen-title" tabindex="-1">Дохионы түүх</h1>
+<p class="screen-lead">Зарласан дохио ба симуляц · бодит арилжааны түүх биш</p>
+</div>
+
+<section id="outcomes" class="card panel outcomes" aria-labelledby="out-title">
+<div class="panel-head">
+<h2 id="out-title" class="label">Дохионы үр дүн</h2>
+<span id="out-sim" class="tag tag-warn" hidden>Симуляц</span>
+<span id="out-cost" class="panel-note"></span>
+</div>
+<div id="out-body" class="out-body">
+<div class="out-filters">
+<div class="filter-group">
+<span id="out-period-label" class="filter-label">Хугацаа</span>
+<div id="out-period" class="segmented seg-small" role="group" aria-labelledby="out-period-label">
+<button type="button" data-period="today" aria-pressed="false">Өнөөдөр</button>
+<button type="button" data-period="7d" aria-pressed="true">7 хоног</button>
+<button type="button" data-period="30d" aria-pressed="false">30 хоног</button>
+<button type="button" data-period="all" aria-pressed="false">Бүх хугацаа</button>
+</div>
+</div>
+<div class="filter-group">
+<span id="out-side-label" class="filter-label">Чиглэл</span>
+<div id="out-side" class="segmented seg-small" role="group" aria-labelledby="out-side-label">
+<button type="button" data-side="BUY" aria-pressed="false">BUY</button>
+<button type="button" data-side="SELL" aria-pressed="false">SELL</button>
+<button type="button" data-side="all" aria-pressed="true">Бүгд</button>
+</div>
+</div>
+<div class="filter-group">
+<span id="out-origin-label" class="filter-label">Дохионы гарал</span>
+<div id="out-origin" class="segmented seg-small" role="group" aria-labelledby="out-origin-label">
+<button type="button" data-origin="announced" aria-pressed="true" title="Сервер тэр даруй зарласан дохио (хуудас, хөтчийн мэдэгдэл, и-мэйл)">Зөвхөн зарласан</button>
+<button type="button" data-origin="all" aria-pressed="false" title="Хоцорсон, дахин тооцсон дохиог оруулна; гарал тус бүрийг тусад нь тоолно">Бүх гарал</button>
+</div>
+</div>
+</div>
+<div id="out-status" class="out-status" hidden></div>
+<div id="out-stats" class="out-stats"><div class="empty">Ачаалж байна</div></div>
+<details id="out-help" class="help-details">
+<summary>Энэ юу гэсэн үг вэ?</summary>
+<ul>
+<li><strong>Симуляц</strong>: «энэ дохиогоор орсон бол юу болох байсан бэ» гэдгийг эх үүсвэрийн (<span data-source="name">—</span>) 15 минутын лаан дээр тооцсон дүн; таны эсвэл брокер дээрх бодит арилжаа биш.</li>
+<li><strong>R</strong>: SL-д хүрвэл алдах хэмжээ = 1R; +0.10 R гэдэг нь тэр алдагдлын 10%-тай тэнцэх ашиг, −1 R гэдэг нь SL-д хүрч бүтэн алдсан гэсэн үг.</li>
+<li><strong>Цэвэр R</strong>: тооцоолсон зардлыг (spread) хассаны дараах R.</li>
+<li><strong>Win rate</strong>: хаагдсан арилжааны хэдэн хувь нь ашигтай гарсан; хаагдсан арилжаа (n) цөөн бол энэ хувь азаар их хэлбэлздэг тул n-ийг үргэлж хажууд нь бичнэ. Гарал бүрийг тусад нь тоолно: зарласан, дахин тооцсон дохиог нэг хувь болгож хольдоггүй.</li>
+<li><strong>Хаагдсан</strong>: ашигтай + алдагдалтай + тэнцсэн; win rate, дундаж R нь зөвхөн эдгээр дээр тооцогдоно.</li>
+<li><strong>Оролтгүй дууссан</strong>: дохио хүчинтэй байх хугацаанд үнэ орох бүсэд хүрээгүй тул арилжаа нээгдээгүй.</li>
+<li><strong>Тодорхойгүй</strong>: лаагаар үр дүнг шийдэж чадаагүй; тоонд орохгүй. Ихэвчлэн нэг 15 минутын лаанд хоёр үйл явдал давхцаж (жишээ нь TP, SL хоёулаа), аль нь түрүүлснийг 1 минутын лаагаар шалгаж чадаагүй үед гардаг. 1 минутын лаа хараахан алга эсвэл дутуу, эсвэл арилжаа нээлттэй байх үед 15 минутын лаа дутсан бол дараа дахин шалгана. Нэг 1 минутын лаанд ч хоёулаа давхцсан, эсвэл 1 минутын лаа 15 минутын лаатай таарахгүй бол тодорхойгүй хэвээр үлдэнэ. Шалтгааныг мөрийн дэлгэрэнгүйгээс харна.</li>
+<li><strong>Жишиг түвшний хүрэлт</strong>: хуучин энгийн шалгалт, ханш эхлээд TP-д хүрсэн үү, SL-д хүрсэн үү гэдгийг л хардаг (орох бүсийг тооцдоггүй); ашиг, алдагдлын тоонд хэзээ ч орохгүй.</li>
+<li><strong>Дохионы гарал</strong>: «Зарласан» = сервер тэр даруй танд зарласан (хуудас, мэдэгдэл, и-мэйл); «Хоцорсон» = шийдэх үед хугацаа нь аль хэдийн дууссан тул зарлаагүй; «Дахин тооцсон» = сервер асахад түүхээс дахин тооцсон: энэ удаа зарлаагүй, өмнөх ажиллалтад зарлагдсан байж магадгүй.</li>
+<li><strong>Хуудас</strong>: мөрийг 50-иар харуулна («Цааш»); дээрх тоо шүүлтүүрийн бүх мөрийг хамарна.</li>
+</ul>
+</details>
+<div id="out-wrap" class="table-wrap is-tall" role="region" aria-label="Дохио тус бүрийн симуляц" tabindex="0" hidden>
+<table class="table out-table is-clickable">
+<thead>
+<tr>
+<th scope="col" title="Дохио гарсан цаг: дохионы 15 минутын лаа хаагдсан мөч. Дарвал дохионы дэлгэрэнгүй нээгдэнэ">Цаг</th>
+<th scope="col" title="BUY = үнэ өснө гэсэн дохио, SELL = үнэ буурна гэсэн дохио">Чиглэл</th>
+<th scope="col" title="Энэ дохиогоор орсон бол юу болох байсныг эх үүсвэрийн лаан дээр тооцсон дүн (бодит арилжаа биш)">Симуляцын төлөв</th>
+<th scope="col" class="num" title="Дохио хүчинтэй байх хугацаанд үнэ энэ мужид хүрвэл орно гэж тооцно">Орох бүс</th>
+<th scope="col" class="num" title="Симуляцаар орсон үнэ (үнэ орох бүсэд хүрсэн мөч)">Орсон</th>
+<th scope="col" title="Юугаар гарсан: TP (ашиг авах), SL (алдагдал зогсоох) эсвэл 24 цаг өнгөрсөн">Гарсан</th>
+<th scope="col" class="num" title="Зардал хассан үр дүн, R-ээр: 1R = SL-д хүрвэл алдах хэмжээ">Цэвэр R</th>
+<th scope="col" title="Хуучин энгийн шалгалт: TP эсвэл SL-ийн аль нь түрүүлж хүрсэн. Ашиг, алдагдлын тоонд орохгүй">Жишиг түвшний хүрэлт</th>
+<th scope="col" title="Туршилтын swing шүүлтүүр: дохиог хаахгүй, зөвхөн хэмжилтэд">Swing F1 / F2</th>
+<th scope="col" title="Зарласан = танд тэр даруй ирсэн; Хоцорсон = хугацаа нь дууссан тул зарлаагүй; Дахин тооцсон = сервер асахад түүхээс тооцсон: энэ удаа зарлаагүй, өмнөх ажиллалтад зарлагдсан байж магадгүй">Гарал</th>
+<th scope="col" title="Дохио шийдэгдэх мөчид тогтоосон AI зэрэглэл (дараа нь өөрчлөгдөхгүй)">Зэрэглэл</th>
+</tr>
+</thead>
+<tbody id="out-rows"></tbody>
+</table>
+</div>
+<div id="out-pager" class="out-pager" hidden>
+<span id="out-count" class="out-count-text"></span>
+<button type="button" id="out-more" class="btn btn-small">Цааш</button>
+<span id="out-more-msg" class="result" role="status"></span>
+</div>
+<div id="out-empty" class="empty out-empty" role="status" hidden>
+<p id="out-empty-text" class="out-empty-text"></p>
+<button type="button" id="out-reset" class="btn btn-small">Шүүлтүүр цэвэрлэх</button>
+</div>
+<div class="panel-note">Симуляц: эх үүсвэрийн (<span data-source="name">—</span>) M15 лаан дээрх тооцоо, брокер дээрх бодит арилжаа биш. Үнэ хүчинтэй хугацаанд орох бүсэд хүрээгүй бол «Оролтгүй дууссан». Нэг M15 лаанд хоёр үйл явдал давхцвал M1 лаагаар шийднэ, M1 байхгүй бол «Тодорхойгүй»: «SL түрүүлсэн» гэж таамаглахгүй. 24 цагийн дараа тэр лааны хаалтаар гарна. «Жишиг түвшний хүрэлт» нь хуучин жишиг TP / SL түвшинд ханш хүрснийг харуулна: ашиг, алдагдлын тоонд хэзээ ч орохгүй. Гарал: «Зарласан» = сервер тэр даруй зарласан; «Хоцорсон» = шийдэх үед хугацаа нь дууссан, зарлаагүй; «Дахин тооцсон» = сервер асахад түүхээс тооцсон: энэ удаа зарлаагүй, өмнөх ажиллалтад зарлагдсан байж магадгүй. «Зөвхөн зарласан» нь танд бодитоор ирсэн дохиог л тоолно. Мөрийн цагийг дарвал дохионы дэлгэрэнгүй нээгдэнэ; тэндээс «График дээр харах» нь «Шууд самбар» руу шилжиж, орсон үнэ, TP, SL, гарсан цэгийг зурна.</div>
 </div>
 </section>
 
-<div class="row">
+<dialog id="out-dialog" class="row-dialog" aria-labelledby="out-dialog-title">
+<div class="dialog-head">
+<h2 id="out-dialog-title" class="dialog-title" tabindex="-1">Дохионы дэлгэрэнгүй</h2>
+<button type="button" id="out-dialog-close" class="btn btn-small">Хаах</button>
+</div>
+<div id="out-dialog-body" class="dialog-body"></div>
+<div class="dialog-actions">
+<button type="button" id="out-dialog-chart" class="btn btn-primary">График дээр харах</button>
+<p id="out-dialog-msg" class="result" role="status"></p>
+</div>
+</dialog>
 
-<section id="log" class="card panel panel-wide" aria-labelledby="log-title">
+<section id="log" class="card panel log-panel" aria-labelledby="log-title">
 <div class="panel-head">
-<h2 id="log-title" class="label">Сигналын түүх</h2>
-<div id="log-count" class="panel-note"></div>
+<h2 id="log-title" class="label">Жишиг түвшний бүртгэл (P&amp;L биш)</h2>
+</div>
+<details id="log-fold" class="log-fold">
+<summary class="log-summary"><span class="fold-word">Бүртгэлийн мөрүүд</span><span id="log-count" class="panel-note"></span></summary>
+<div class="log-inner">
+<p class="panel-note">Серверийн санах ой дахь сүүлийн илгээсэн дохио: сервер асахад түүхээс дахин тооцсон болон түүнээс хойш шууд зарласан дохио холилдсон, гарлыг нь ялгаагүй. Үр дүн нь зөвхөн жишиг TP / SL түвшинд хүрсэн эсэх: ашиг, алдагдлын тоонд орохгүй. Ашиг, алдагдлын симуляцыг дээрх «Дохионы үр дүн» харуулна.</p>
+<div id="log-status" class="panel-error log-status" role="status" hidden>
+<span id="log-status-text" class="panel-error-text"></span>
+<button type="button" id="log-retry" class="btn btn-small retry-btn">Дахин оролдох</button>
 </div>
 <div id="log-wrap" class="table-wrap is-tall" role="region" aria-labelledby="log-title" tabindex="0" hidden>
 <table class="table log-table is-clickable">
@@ -357,7 +433,7 @@
 <tr>
 <th scope="col">Цаг</th>
 <th scope="col">Чиглэл</th>
-<th scope="col">Үр дүн</th>
+<th scope="col">Жишиг түвшний хүрэлт</th>
 <th scope="col" class="num">Жишиг үнэ</th>
 <th scope="col" class="num">SL</th>
 <th scope="col" class="num">TP</th>
@@ -368,29 +444,70 @@
 </table>
 </div>
 <div id="log-empty" class="empty">Ачаалж байна</div>
-<div class="panel-note">«TP-д хүрсэн», «SL-д хүрсэн» нь эх үүсвэрийн (<span data-source="name">—</span>) ханш тэр жишиг түвшинд хүрснийг хэлнэ, таны арилжааны үр дүн биш. Мөр дээр дарвал график тэр дохионы цаг руу очино.</div>
+<div class="panel-note">«TP-д хүрсэн», «SL-д хүрсэн» нь эх үүсвэрийн (<span data-source="name">—</span>) ханш тэр жишиг түвшинд хүрснийг хэлнэ, таны арилжааны үр дүн биш. Мөр дээр дарвал «Шууд самбар» руу шилжиж, график тэр дохионы цаг руу очино.</div>
 <div class="log-legend">
 <span>Тайлбар:</span>
 <span class="log-legend-item"><span class="tag tag-up">Хүчинтэй</span><span>орох хугацаа дуусаагүй</span></span>
 <span class="log-legend-item"><span class="tag tag-neutral">Үр дүн гараагүй</span><span>орох хугацаа дууссан, TP, SL-ийн алинд нь ч хүрээгүй</span></span>
-<span class="tag tag-up">TP-д хүрсэн</span>
-<span class="tag tag-down">SL-д хүрсэн</span>
+<span class="tag tag-neutral">TP-д хүрсэн</span>
+<span class="tag tag-neutral">SL-д хүрсэн</span>
+</div>
+</div>
+</details>
+</section>
+</section>
+
+<!-- «Судалгаа» (#research): the measured records, apart from the live signals. Only the server's numbers: n and
+     95% intervals where the API gives them (the backtest), else «интервал тооцоогүй · n = X». -->
+<section id="screen-research" class="screen" data-screen="research" aria-labelledby="screen-research-title" hidden>
+<div class="screen-head">
+<h1 id="screen-research-title" class="screen-title" tabindex="-1">Судалгаа</h1>
+<p class="screen-lead">Давуу тал батлагдаагүй · симуляц, бодит арилжаа биш</p>
+</div>
+
+<section id="research-bt" class="card panel research-bt" aria-labelledby="research-bt-title">
+<div id="bt" class="bt">
+<div class="bt-head">
+<h2 id="research-bt-title" class="label">Түүхэн шалгалт (backtest)</h2>
+<span class="tag tag-warn">Туршилтын</span>
+</div>
+<div id="bt-body" class="bt-body"><div class="empty">Ачаалж байна</div></div>
 </div>
 </section>
 
-<section id="alerts" class="card panel panel-narrow" aria-labelledby="alerts-title">
-<div class="panel-head is-centered">
-<h2 id="alerts-title" class="label">Системийн мэдэгдэл</h2>
+<div class="research-grid">
+
+<section id="research-e1" class="card panel" aria-labelledby="research-e1-title">
+<div class="panel-head">
+<h2 id="research-e1-title" class="label">Ажиглалт: E1</h2>
+<span class="tag tag-neutral">Бүх хугацаа · зөвхөн зарласан дохио</span>
 </div>
-<ul id="alerts-list" class="alerts" aria-labelledby="alerts-title" tabindex="0" hidden></ul>
-<div id="alerts-empty" class="empty">Ачаалж байна</div>
-<div class="panel-foot">
-<div id="email-note" class="panel-note"></div>
-<button type="button" id="email-test" class="btn btn-small" hidden>Туршилтын и-мэйл илгээх</button>
-<div id="email-result" class="result" role="status"></div>
+<div id="out-shadow" class="shadow-box" aria-live="off"><div class="empty">Ачаалж байна</div></div>
+</section>
+
+<section id="research-grades" class="card panel" aria-labelledby="research-grades-title">
+<div class="panel-head">
+<h2 id="research-grades-title" class="label">Зэрэглэлийн хэмжилт</h2>
+<span class="tag tag-neutral">Бүх хугацаа · зөвхөн зарласан дохио</span>
+</div>
+<div id="out-grades" class="shadow-box grade-box" aria-live="off" hidden></div>
+</section>
+
+<section id="research-forecast" class="card panel" aria-labelledby="research-forecast-title">
+<div class="panel-head">
+<h2 id="research-forecast-title" class="label">Таамгийн үнэлгээ</h2>
+<span class="tag tag-warn">Туршилтын</span>
+</div>
+<div id="forecast-eval" class="shadow-box" aria-live="off"><div class="empty">Ачаалж байна</div></div>
+</section>
+
 </div>
 </section>
 
+<!-- «Календарь» (#calendar): the economic calendar and the AI digest. -->
+<section id="screen-calendar" class="screen" data-screen="calendar" aria-labelledby="screen-calendar-title" hidden>
+<div class="screen-head">
+<h1 id="screen-calendar-title" class="screen-title" tabindex="-1">Календарь</h1>
 </div>
 
 <div class="row">
@@ -399,6 +516,7 @@
 <div class="panel-head is-centered">
 <h2 id="news-title" class="label">Эдийн засгийн календарь</h2>
 <div class="news-tags">
+<span id="news-mode-badge" class="tag tag-neutral" hidden></span>
 <span id="news-provider" class="tag tag-neutral" hidden></span>
 <span id="news-sources" class="news-sources" hidden></span>
 <span id="news-test" class="tag tag-warn" title="Гараар бэлдсэн CSV файлын үйл явдал: бодит календарь биш" hidden>Туршилтын өгөгдөл</span>
@@ -413,28 +531,133 @@
 </div>
 <span id="news-hidden" class="panel-note"></span>
 </div>
-<div id="news-list" class="news-list" role="region" aria-label="Календарийн үйл явдлууд" tabindex="0" hidden></div>
+<div id="news-list" class="news-list table-wrap" role="region" aria-label="Календарийн үйл явдлууд" tabindex="0" hidden></div>
 <div class="news-log-wrap">
 <h3 class="label">Мэдээний шүүлтүүрийн бүртгэл</h3>
 <div id="news-log" class="news-log"></div>
 </div>
 <div class="panel-foot">
-<div class="panel-note">Мэдээний цонх: өндөр нөлөөтэй, цаг нь тодорхой, USD мэдээний 30 минутын өмнөөс 15 минутын дараа хүртэл. Нөлөө багатай, бусад валютын, цаг нь ойролцоо, хойшилсон эсвэл цуцлагдсан мэдээ цонх нээхгүй. Ажиглалтын горимд (shadow) сигнал урьдын адил гарч, хаах байсан нь тэмдэглэгдэнэ; хэрэгжүүлэх горимд (enforce) цонхны үед шинэ сигнал гарахгүй. Цаг: <span id="news-zone">—</span>.</div>
+<div class="panel-note">Мэдээний цонх: өндөр нөлөөтэй, цаг нь тодорхой, USD мэдээний 30 минутын өмнөөс 15 минутын дараа хүртэл. Нөлөө багатай, бусад валютын, цаг нь ойролцоо, хойшилсон эсвэл цуцлагдсан мэдээ цонх нээхгүй. Ажиглалтын горимд (shadow) дохио урьдын адил гарч, хаах байсан нь тэмдэглэгдэнэ; хэрэгжүүлэх горимд (enforce) цонхны үед шинэ дохио гарахгүй. Цаг: <span id="news-zone">—</span>.</div>
 </div>
 </section>
 
 <section id="digest" class="card panel panel-narrow" aria-labelledby="digest-title">
-<div class="panel-head is-centered">
+<div class="panel-head">
 <h2 id="digest-title" class="label">AI мэдээний нэгтгэл</h2>
 </div>
+<details id="digest-fold" class="digest-fold">
+<summary class="fold-summary"><span class="fold-word">Нэгтгэл</span><span id="digest-state" class="panel-note">ачаалж байна</span></summary>
+<div class="fold-inner">
 <div id="digest-body"><div class="empty">Ачаалж байна</div></div>
 <div class="panel-foot">
-<div class="small tone-muted">Зэрэглэл: A = мэдээ сигналтай нийцсэн · B = мэдээ саармаг, нэгтгэл байхгүй, хугацаа дууссан эсвэл AI алдаа · C = мэдээ сигналын эсрэг</div>
-<div class="panel-note">Зэрэглэлийг сигнал шийдэгдэх мөчид тогтоож, дараа нь өөрчлөхгүй; сигналын хугацааг ч өөрчлөхгүй. Зэрэглэл амжилтын магадлал биш: нөлөөг зөвхөн цаашдын бүртгэлээр хэмжинэ. Цаг: хуудасны цагийн бүсээр.</div>
+<div class="small tone-muted">Зэрэглэл: A = мэдээ дохиотой нийцсэн · B = мэдээ саармаг, нэгтгэл байхгүй, хугацаа дууссан эсвэл AI алдаа · C = мэдээ дохионы эсрэг</div>
+<div class="panel-note">Зэрэглэлийг дохио шийдэгдэх мөчид тогтоож, дараа нь өөрчлөхгүй; дохионы хугацааг ч өөрчлөхгүй. Зэрэглэл амжилтын магадлал биш: нөлөөг зөвхөн цаашдын бүртгэлээр хэмжинэ. Цаг: хуудасны цагийн бүсээр.</div>
+</div>
+</div>
+</details>
+</section>
+
+</div>
+</section>
+
+<!-- «Тохиргоо» (#settings): notifications, the manual MT5 check, the system alerts and e-mail. -->
+<section id="screen-settings" class="screen" data-screen="settings" aria-labelledby="screen-settings-title" hidden>
+<div class="screen-head">
+<h1 id="screen-settings-title" class="screen-title" tabindex="-1">Тохиргоо</h1>
+</div>
+
+<div class="settings-grid">
+
+<section id="notify-panel" class="card panel" aria-labelledby="notify-title">
+<div class="panel-head">
+<h2 id="notify-title" class="label">Мэдэгдэл ба дуу</h2>
+</div>
+<div class="settings-actions">
+<button type="button" id="notify-btn" class="btn" aria-pressed="false">
+<span id="notify-icon" class="btn-glyph" aria-hidden="true"></span>
+<span id="notify-text">Мэдэгдэл асаах</span>
+</button>
+<button type="button" id="sound-btn" class="btn" aria-pressed="true" aria-label="Дуут дохио" title="Дуут дохио">
+<span id="sound-icon" class="btn-glyph" aria-hidden="true"></span>
+<span id="sound-text">Дуут дохио</span>
+</button>
+</div>
+<p class="panel-note">Хөтчийн мэдэгдэл, дуут дохионы сонголт зөвхөн энэ хөтөч дээр хадгалагдана.</p>
+</section>
+
+<section id="mt5-pop" class="card panel mt5-pop" aria-labelledby="mt5-title">
+<div class="mt5-head">
+<h2 id="mt5-title" class="mt5-title">MT5 ханш тулгах</h2>
+</div>
+<p class="mt5-help">MOT Capital-ийн MT5 терминалаас XAUUSD-ийн Bid, Ask-ийг харж яг тэр мөчид бичнэ үү. Аравтын таслал ч болно (4062,08). Энэ тоог график, дохио, таамаг хэзээ ч ашиглахгүй. Брокер, MT5-тай холболт байхгүй.</p>
+<form id="mt5-form" class="mt5-form" novalidate>
+<div class="field">
+<label for="mt5-bid">MT5 Bid</label>
+<input id="mt5-bid" class="input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="4062.08">
+</div>
+<div class="field">
+<label for="mt5-ask">MT5 Ask</label>
+<input id="mt5-ask" class="input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="4062.21">
+</div>
+<button type="submit" id="mt5-submit" class="btn btn-primary">Тулгах</button>
+</form>
+<div id="mt5-msg" class="mt5-msg" role="status"></div>
+<div id="mt5-confirm" class="mt5-confirm" hidden>
+<div id="mt5-reasons" class="mt5-reasons"></div>
+<div class="mt5-actions">
+<button type="button" id="mt5-yes" class="btn btn-small">Тийм, хадгалах</button>
+<button type="button" id="mt5-no" class="btn btn-small">Болих</button>
+</div>
+</div>
+<div id="mt5-result" class="mt5-result" hidden></div>
+<div class="mt5-recent">
+<div id="mt5-progress" class="mt5-progress"></div>
+<div id="mt5-list" class="table-wrap mt5-table" role="region" aria-label="Сүүлийн MT5 уншилтууд" tabindex="0" hidden></div>
+</div>
+</section>
+
+<section id="data-status" class="card panel" aria-labelledby="data-status-title">
+<div class="panel-head">
+<h2 id="data-status-title" class="label">Өгөгдлийн төлөв</h2>
+</div>
+<div id="data-status-snap" class="panel-error snap-status" role="status" hidden>
+<span id="data-status-snap-text" class="panel-error-text"></span>
+<button type="button" id="data-status-retry" class="btn btn-small retry-btn">Дахин оролдох</button>
+</div>
+<dl id="data-status-list" class="detail-list data-status-list" aria-live="off"></dl>
+<p class="panel-note">Серверийн хариунаас (/api/state, /api/news): юу ч тааж бичихгүй. MT5 болон брокерт холболт байхгүй.</p>
+</section>
+
+<section id="alerts" class="card panel" aria-labelledby="alerts-title">
+<div class="panel-head is-centered">
+<h2 id="alerts-title" class="label">Системийн мэдэгдэл</h2>
+</div>
+<div id="alerts-status" class="panel-error snap-status" role="status" hidden>
+<span id="alerts-status-text" class="panel-error-text"></span>
+<button type="button" id="alerts-retry" class="btn btn-small retry-btn">Дахин оролдох</button>
+</div>
+<ul id="alerts-list" class="alerts" aria-labelledby="alerts-title" tabindex="0" hidden></ul>
+<div id="alerts-empty" class="empty">Ачаалж байна</div>
+<div class="panel-foot">
+<div id="email-note" class="panel-note"></div>
+<button type="button" id="email-test" class="btn btn-small" title="Тохируулсан хаяг руу бодит и-мэйл илгээнэ" aria-describedby="email-test-note" hidden>Бодит туршилтын и-мэйл илгээх</button>
+<div id="email-test-note" class="small tone-muted" hidden>Энэ товч тохируулсан хаяг руу бодит и-мэйл илгээнэ.</div>
+<div id="email-result" class="result" role="status"></div>
 </div>
 </section>
 
 </div>
+</section>
+
+<!-- An event's dialog: opened from «Календарь» and from the «Дараагийн мэдээ» tile on «Шууд самбар», so outside
+     every screen (a dialog inside a hidden screen would not show). -->
+<dialog id="news-dialog" class="row-dialog" aria-labelledby="news-dialog-title">
+<div class="dialog-head">
+<h2 id="news-dialog-title" class="dialog-title" tabindex="-1">Үйл явдлын дэлгэрэнгүй</h2>
+<button type="button" id="news-dialog-close" class="btn btn-small">Хаах</button>
+</div>
+<div id="news-dialog-body" class="dialog-body"></div>
+</dialog>
 
 </main>
 
@@ -444,7 +667,7 @@
 <span class="legend-item"><span class="shape shape-warn" aria-hidden="true"></span><span>Анхаарах</span></span>
 <span class="legend-item"><span class="shape shape-down" aria-hidden="true"></span><span>Зогссон</span></span>
 </div>
-<div>Сигнал нь санхүүгийн зөвлөгөө биш. Систем захиалга илгээдэггүй, арилжааг та MT5 дээр өөрөө хийнэ.</div>
+<div>Дохио нь санхүүгийн зөвлөгөө биш. Систем захиалга илгээдэггүй, арилжааг та MT5 дээр өөрөө хийнэ.</div>
 </footer>
 
 </div>

@@ -102,10 +102,12 @@ class PriceChecks:
         self._lock = threading.Lock()
 
     def rows(self) -> list[dict[str, str]]:
-        """This source's readings. Raises ReadingsUnavailable when the file cannot be read."""
+        """This feed's readings: the same source AND the same source symbol (a reading of another
+        symbol, or one that names no symbol, is of an unknown instrument and never counted here).
+        Raises ReadingsUnavailable when the file cannot be read."""
         with self._lock:
             try:
-                return [row for row in cp.read_rows(self.path) if row.get("source") == self.source_name]
+                return [row for row in cp.read_rows(self.path) if cp.same_feed(row, self.source_name, self.source_symbol)]
             except OSError as error:
                 raise ReadingsUnavailable(type(error).__name__) from None
 

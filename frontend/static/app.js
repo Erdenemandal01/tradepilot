@@ -84,38 +84,46 @@
     broken: 'tradepilot.notifyBroken', // '1': this browser granted notifications and could not show one
     tf: 'tradepilot.chart.timeframe',
     favorites: 'tradepilot.chart.favorites',
+    range: 'tradepilot.chart.range', // «Харах хүрээ»: '6h' | '1d' | '2d' | '5d' | 'all'; none: the default zoom
+    forecast: 'tradepilot.chart.forecast', // '1': «Туршилтын таамаг» is drawn (off by default)
+    reasons: 'tradepilot.side.reasons', // '1': «Үндэслэл» under the signal card is open (closed by default)
     tab: 'tradepilot.side.tab', // 'swing' | 'signal': the right panel's open tab
     swingLines: 'tradepilot.swing.lines', // '1': the swing levels are drawn on the chart
-    outOpen: 'tradepilot.outcomes.open', // '0': the outcomes panel is folded
     outPeriod: 'tradepilot.outcomes.period',
     outSide: 'tradepilot.outcomes.side',
     outOrigin: 'tradepilot.outcomes.origin', // 'announced' | 'all'
     newsAll: 'tradepilot.news.all', // '1': the calendar card lists every currency, not USD only
+    digest: 'tradepilot.news.digest', // '1': the «AI мэдээний нэгтгэл» fold on «Календарь» is open (closed by default)
   };
   const MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace';
+  // The chart's colours (the canvas cannot read the stylesheet's variables): the dark green and lime
+  // palette of 2026-12-04 (styles.css :root). Lime is the accent and an old signal's focus lines;
+  // purple is the experimental forecast only, so the two can never be taken for each other.
   const COLOR = {
-    card: '#111A2E',
-    raised: '#1C2945',
-    border: '#24314F',
-    grid: '#1A2540',
-    dim: '#8494B0',
-    accent: '#38BDF8',
-    up: '#2DD4BF',
-    down: '#FB7185',
-    upSoft: 'rgba(45, 212, 191, 0.16)', // the body of a candle that is still forming
-    downSoft: 'rgba(251, 113, 133, 0.16)',
-    page: '#0B1220',
+    card: '#0c2220',
+    raised: '#17352f',
+    border: '#31504a',
+    grid: '#163430',
+    dim: '#8fa59e',
+    muted: '#a3b5af', // the newest close's price line: quieter than the signal's own levels
+    accent: '#baf91a',
+    zone: '#f3fbf6', // the current signal's entry zone (white: lime is taken by the focus lines)
+    up: '#32c8ac',
+    down: '#f47787',
+    upSoft: 'rgba(50, 200, 172, 0.16)', // the body of a candle that is still forming
+    downSoft: 'rgba(244, 119, 135, 0.16)',
+    page: '#071818',
     warn: '#FBBF24',
-    // An old signal's levels (a history or outcomes row clicked) and the swing levels.
-    history: '#A78BFA',
-    historyTp: 'rgba(45, 212, 191, 0.75)',
-    historySl: 'rgba(251, 113, 133, 0.75)',
+    // An old signal's levels (a history or outcomes row clicked): lime, never purple (the forecast).
+    history: '#baf91a',
+    historyTp: 'rgba(50, 200, 172, 0.75)',
+    historySl: 'rgba(244, 119, 135, 0.75)',
     invalidate: '#FB923C',
     // Volume bars: the candle's colour, dimmer than the candles; dimmer still while it forms.
-    upVolume: 'rgba(45, 212, 191, 0.30)',
-    downVolume: 'rgba(251, 113, 133, 0.30)',
-    upVolumeSoft: 'rgba(45, 212, 191, 0.16)',
-    downVolumeSoft: 'rgba(251, 113, 133, 0.16)',
+    upVolume: 'rgba(50, 200, 172, 0.30)',
+    downVolume: 'rgba(244, 119, 135, 0.30)',
+    upVolumeSoft: 'rgba(50, 200, 172, 0.16)',
+    downVolumeSoft: 'rgba(244, 119, 135, 0.16)',
   };
   // Why a menu timeframe cannot be shown (snapshot.chart.missing), in words for its row.
   const MISSING_WORDS = {
@@ -144,10 +152,10 @@
   // The forecast: the line and its band, full and dimmed. Dimmed is for a model whose
   // measured record is no better than "the price stays where it is".
   const FORECAST_COLOR = {
-    line: '#F472B6',
-    band: 'rgba(244, 114, 182, 0.40)',
-    lineDim: 'rgba(244, 114, 182, 0.70)', // dimmer than the full line, still clearer than its band
-    bandDim: 'rgba(244, 114, 182, 0.22)',
+    line: '#a68aff', // purple dashed: the experimental forecast and nothing else
+    band: 'rgba(166, 138, 255, 0.40)',
+    lineDim: 'rgba(166, 138, 255, 0.70)', // dimmer than the full line, still clearer than its band
+    bandDim: 'rgba(166, 138, 255, 0.22)',
   };
   const FORECAST_TF = 'M15'; // the forecast exists on this timeframe only and is never converted
   const FORECAST_LATE_S = 120; // a forecast whose next candle is this long overdue is not shown
@@ -171,7 +179,7 @@
     MARKET_CLOSED: 'Зах зээл хаалттай',
     INSUFFICIENT_BARS: 'Лаа хүрэлцэхгүй',
     STALE_FEED: 'Ханш тасарсан',
-    DUPLICATE: 'Ижил чиглэлийн сигнал хүчинтэй байгаа',
+    DUPLICATE: 'Ижил чиглэлийн дохио хүчинтэй байгаа',
     NEWS_WINDOW: 'Мэдээний цонх',
     NEWS_UNAVAILABLE: 'Мэдээний календарь бэлэн биш (түр саатуулсан)',
   };
@@ -227,6 +235,8 @@
     flagKey: null,
     chartNoteKey: null,
     forecastKey: null,
+    forecastEvalKey: null, // «Таамгийн үнэлгээ» on «Судалгаа»
+    dataStatusKey: null, // «Өгөгдлийн төлөв» on «Тохиргоо»
   };
 
   const chart = {
@@ -256,8 +266,11 @@
     shift: 8 * 3600, // seconds added to every time handed to the chart
     request: 0,
     loading: false,
+    resetPending: false, // a load that starts the view afresh is on its way (a newer load of the same view inherits it)
     startedAt: 0,
     stale: false, // a candle on screen missed its close: load again until one load succeeds
+    okAt: null, // the server's time of the last candle answer that was drawn (a load, a tail, the stream, a tick)
+    loadError: null, // why the latest full load failed ({kind, status, code}, panelFailure); null after a success
     lines: [],
     linesKey: '',
     levels: null, // {min, max} of the price lines, kept inside the visible price range
@@ -297,8 +310,9 @@
     hiddenSince: document.hidden ? Date.now() : null, // Date.now() when the page was last hidden; null while shown
   };
 
-  // fails: /api/state requests failed in a row; timer: the retry after a failed one
-  const snapshotJob = { busy: false, queued: false, retryAt: 0, fails: 0, timer: null };
+  // fails: /api/state requests failed in a row; timer: the retry after a failed one; okServer: when the last one
+  // succeeded (the server's time where known), for «Хуучирсан · сүүлд амжилттай HH:MM»
+  const snapshotJob = { busy: false, queued: false, retryAt: 0, fails: 0, timer: null, okServer: null };
 
   const notif = {
     enabled: readStore(STORE.notify) !== '0',
@@ -351,6 +365,19 @@
         console.error(error);
       }
     }
+  }
+
+  /* addEventListener on a page node by its id: a node the page lacks costs this one handler only. */
+  function on(id, type, handler) {
+    const node = $(id);
+    if (!node) {
+      if (window.console && console.warn) {
+        console.warn('TradePilot: #' + id + ' is missing from the page');
+      }
+      return null;
+    }
+    node.addEventListener(type, handler);
+    return node;
   }
 
   function readStore(key) {
@@ -691,7 +718,7 @@
     safe(function () {
       pushNotice(
         'TradePilot · Нэвтрэх хугацаа дууссан',
-        'Мэдэгдэл зогслоо. Дахин нэвтэртэл шинэ сигнал энэ хөтчид мэдэгдэхгүй.',
+        'Мэдэгдэл зогслоо. Дахин нэвтэртэл шинэ дохио энэ хөтчид мэдэгдэхгүй.',
         'tradepilot-session'
       );
       beep('alert');
@@ -784,9 +811,14 @@
       for (let round = 0; round < 2; round += 1) {
         snapshotJob.queued = false;
         const snap = await getJSON('/api/state');
+        if (!snapshotShape(snap)) {
+          // Not a snapshot: a failure (the sections on screen stay, marked «Хуучирсан»), never «no signals».
+          throw new Error('snapshot: not the expected answer');
+        }
         snapshotJob.retryAt = 0;
         snapshotJob.fails = 0;
         applySnapshot(snap);
+        snapshotJob.okServer = nowSeconds();
         if (!snapshotJob.queued || !state.tick || state.tick.v === state.snapV) {
           break;
         }
@@ -813,6 +845,60 @@
       safe(checkTickSignal); // no snapshot to be had: a new signal is announced from the tick's own card
     }
     safe(renderCardNotes); // says so after a few failures in a row, and stops saying so after a success
+    safe(renderSnapStatus); // the log, the alerts, the reasons, the tiles and the status cards say so too
+  }
+
+  /* A /api/state answer the page can draw from: its version, the log and the alerts (lists, maybe empty). */
+  function snapshotShape(snap) {
+    return Boolean(snap) && typeof snap === 'object' && isNum(snap.v) && Array.isArray(snap.log) && Array.isArray(snap.alerts);
+  }
+
+  /*
+   * Whether the snapshot's sections say that /api/state fails: before any snapshot from the first failure on (there
+   * is nothing to show but «Ачаалж байна» otherwise, and that would be wrong), with one on screen after
+   * SNAPSHOT_FAILS_SHOWN failures in a row.
+   */
+  function snapshotFailing() {
+    return snapshotJob.fails >= (state.snap ? SNAPSHOT_FAILS_SHOWN : 1);
+  }
+
+  /* The line of a snapshot section while /api/state fails ('' while it does not): «Хуучирсан · сүүлд амжилттай
+     HH:MM» over an earlier snapshot, else what failed; the section adds «Дахин оролдох» (refreshSnapshot). */
+  function snapshotStatusText(short) {
+    if (!snapshotFailing()) {
+      return '';
+    }
+    const when = 'Хуучирсан · сүүлд амжилттай ' + (isNum(snapshotJob.okServer) ? fmtStamp(snapshotJob.okServer, estimatedNow()) : DASH);
+    if (short) {
+      return state.snap ? when : 'Серверээс авч чадсангүй.'; // a tile: the words that fit
+    }
+    const times = snapshotJob.fails > 1 ? ' ' + snapshotJob.fails + ' удаа дараалан' : '';
+    if (state.snap) {
+      return when + '. Серверийн төлөвийг (/api/state)' + times + ' авч чадсангүй; доорх нь өмнөх хариу. Автоматаар дахин оролдоно.';
+    }
+    return 'Серверийн төлөвийг (/api/state)' + times + ' авч чадсангүй. Автоматаар дахин оролдоно.';
+  }
+
+  /* One snapshot section's status box (static markup: text span + «Дахин оролдох»), shown while /api/state fails. */
+  function renderSnapBox(boxId, textId, hostId, short) {
+    const text = snapshotStatusText(short);
+    setText($(textId), text);
+    show($(boxId), text !== '');
+    const host = hostId ? $(hostId) : null;
+    if (host) {
+      host.classList.toggle('is-stale', text !== '' && Boolean(state.snap));
+    }
+  }
+
+  /* Every part drawn from /api/state, after each attempt: what failed (and since when), or nothing. */
+  function renderSnapStatus() {
+    safe(renderLogStatus);
+    safe(renderAlerts);
+    safe(renderReasons);
+    safe(renderRules);
+    safe(renderEmail);
+    safe(renderForecastEval);
+    safe(renderDataStatus);
   }
 
   function applySnapshot(snap) {
@@ -821,6 +907,7 @@
     }
     state.snap = snap;
     state.snapV = snap.v;
+    const offsetBefore = state.offset;
     if (isNum(snap.utc_offset_hours)) {
       state.offset = snap.utc_offset_hours;
     }
@@ -843,7 +930,13 @@
     renderSnapshotParts();
 
     if (chart.series && chart.loadedTf && chart.shift !== state.offset * 3600) {
-      loadCandles(false); // the display zone changed: the chart's times must move with it
+      // The display zone changed: the chart's times must move with it. A load that was to start the view afresh
+      // (a new interval, the first load) and is still on its way is replaced by this one, which starts afresh too
+      // (loadCandles keeps chart.resetPending); otherwise the view stays (the same candles at the same zoom).
+      loadCandles(chart.loadedTf !== chart.tf || chart.resetPending);
+    }
+    if (offsetBefore !== state.offset) {
+      safe(renderZoneParts); // the panels' times are in the display zone: drawn again now, not with their next answer
     }
     safe(function () {
       checkNotifications(snap);
@@ -1017,7 +1110,7 @@
         notif.lostSaid = true;
         pushNotice(
           'TradePilot · Холбоо тасарсан',
-          'Хуудас сервертэй холбогдож чадахгүй байна. Шинэ сигнал энд харагдахгүй.',
+          'Хуудас сервертэй холбогдож чадахгүй байна. Шинэ дохио энд харагдахгүй.',
           'tradepilot-link'
         );
         beep('alert');
@@ -1044,6 +1137,7 @@
     safe(panelTick); // outcomes, swing, backtest: asked again when due (no timer of their own)
     safe(renderSwing); // «Хуучирсан» follows the feed and the clock (drawn again only when it changes)
     safe(renderNewsClock); // the news countdowns and the window banner follow the clock
+    safe(renderDataStatus); // «Өгөгдлийн төлөв» while «Тохиргоо» shows (the feed's age moves each second)
   }
 
   // ------------------------------------------------------- live parts (ticks)
@@ -1186,31 +1280,92 @@
     }
   }
 
-  /* What the reader must know about the candles on screen: one note per fact, the worst first. */
+  /* The server's clock now, or this browser's while no tick has come (UTC seconds either way). */
+  function nowSeconds() {
+    const now = estimatedNow();
+    return now === null ? Date.now() / 1000 : now;
+  }
+
+  /*
+   * «Хуучирсан · сүүлд амжилттай 16:30:05.»: the candles on screen are kept after a failure, and the
+   * words say from when they are (chart.okAt, the last candle answer drawn). '' without candles.
+   */
+  function chartStaleWords() {
+    if (!chart.bars.length || chart.loadedTf !== chart.tf) {
+      return '';
+    }
+    return isNum(chart.okAt)
+      ? ' Хуучирсан · сүүлд амжилттай ' + fmtStampSec(chart.okAt, estimatedNow()) + '.'
+      : ' Хуучирсан.';
+  }
+
+  /* «Дахин оролдох» under the chart: the candles are loaded again now (the automatic retries go on as well). */
+  function retryChart() {
+    if (!chart.series || chart.loading || state.leaving || Date.now() - chart.startedAt < 1000) {
+      return; // a load is on its way (or just was): one click is one request, never a burst
+    }
+    chart.retryAt = 0; // the reader asked: the wait after a 503 (at most 60 s) is not waited out
+    loadCandles(chart.loadedTf !== chart.tf);
+    safe(renderChartNote);
+  }
+
+  /*
+   * What the reader must know about the candles on screen: one note per fact, the worst first. A failure
+   * never empties the chart: the candles stay, marked «Хуучирсан» with the time of the last good answer,
+   * and a note about a failed request carries «Дахин оролдох».
+   */
   function renderChartNote() {
     const host = $('chart-notes');
     const tick = state.tick;
-    const notes = []; // [kind, icon, words]
+    const notes = []; // [kind, icon, words, action]: action 'retry' adds «Дахин оролдох» (retryChart)
     let broken = true;
     const own = liveState().kind; // the chart's own candles: another timeframe can move while the feed is down
+    const kept = chartStaleWords();
+    const shown = chart.bars.length > 0 && chart.loadedTf === chart.tf;
     if (state.lost && tick) {
-      notes.push(['down', 'warn', 'Сервертэй холбоо тасарсан. График шинэчлэгдэхгүй байна.']);
+      // The page reconnects by itself (the stream, the snapshot). A history load that failed can be asked again.
+      notes.push([
+        'down',
+        'warn',
+        'Сервертэй холбоо тасарсан. График шинэчлэгдэхгүй байна.' + kept + ' Хуудас өөрөө дахин холбогдож байна.',
+        chart.loadError ? 'retry' : null,
+      ]);
     } else if (tick && tick.feed === 'down' && (chart.tf === state.timeframe || own === 'late' || own === 'down')) {
-      notes.push(['down', 'warn', 'Ханш тасарсан. Сүүлийн лаа шинэчлэгдэхгүй байна.']);
+      // The server's own feed is down: a new request here cannot bring a newer candle. A history load that
+      // failed as well is said too, with «Дахин оролдох» (that request can be made again).
+      notes.push([
+        'down',
+        'warn',
+        'Ханш тасарсан. Сүүлийн лаа шинэчлэгдэхгүй байна.' + kept +
+          (chart.loadError ? ' Графикийн түүхийг шинэчилж чадсангүй: ' + panelErrorText(chart.loadError) : ''),
+        chart.loadError ? 'retry' : null,
+      ]);
     } else if (chart.unavailable) {
       // A 503 or the stream's "unavailable": the source gives nothing right now. Not "too short a history".
       notes.push([
         'down',
         'warn',
         'Эх үүсвэр ' + chart.tf + ' лааг одоогоор өгөхгүй байна (түр саатал).' +
-          (chart.bars.length ? ' Дэлгэц дээрх сүүлийн лаа шинэчлэгдэхгүй байна.' : '') +
+          (shown ? ' Дэлгэц дээрх сүүлийн лаа шинэчлэгдэхгүй байна.' + kept : '') +
           ' Дахин оролдож байна.',
+        'retry',
       ]);
     } else if (chart.tailFails >= TAIL_FAILS_SHOWN) {
       notes.push([
         'down',
         'warn',
-        chart.tf + ' лааг эх үүсвэрээс авч чадахгүй байна. Сүүлийн лаа шинэчлэгдэхгүй байна.',
+        chart.tf + ' лааг эх үүсвэрээс авч чадахгүй байна. Сүүлийн лаа шинэчлэгдэхгүй байна.' + kept,
+        'retry',
+      ]);
+    } else if (chart.loadError) {
+      // A full load failed (no answer in time, no connection, an error code, an answer of the wrong shape).
+      notes.push([
+        'down',
+        'warn',
+        shown
+          ? 'Графикийн түүхийг шинэчилж чадсангүй: ' + panelErrorText(chart.loadError) + kept + ' Дахин оролдож байна.'
+          : chart.tf + ' лааны түүхийг татаж чадсангүй: ' + panelErrorText(chart.loadError) + ' Дахин оролдож байна.',
+        'retry',
       ]);
     } else {
       broken = false;
@@ -1243,7 +1398,7 @@
     }
     const key = notes
       .map(function (note) {
-        return note[0] + note[2];
+        return note[0] + note[2] + (note[3] || '');
       })
       .join('|');
     if (key === view.chartNoteKey) {
@@ -1253,7 +1408,7 @@
     host.replaceChildren.apply(
       host,
       notes.map(function (note) {
-        return noteNode(note[0], note[1], note[2]);
+        return noteNode(note[0], note[1], note[2], note[3] === 'retry' ? retryChart : null);
       })
     );
     host.hidden = notes.length === 0;
@@ -1291,7 +1446,7 @@
       case 'failed':
         return chipNode('И-мэйл илгээгдсэнгүй', 'warn', 'warn', emailReasonText(email.reason));
       case 'not_configured':
-        return chipNode('И-мэйл тохируулаагүй', '', null, 'Сигнал зөвхөн энэ хуудсанд, хөтчийн мэдэгдлээр гарна.');
+        return chipNode('И-мэйл тохируулаагүй', '', null, 'Дохио зөвхөн энэ хуудсанд, хөтчийн мэдэгдлээр гарна.');
       default:
         return null;
     }
@@ -1376,7 +1531,11 @@
     const sideName = String(card.side);
 
     const sub = el('div', 'side-sub');
+    // First what is happening (the side), then why in one line, then until when (the validity bar).
     const nodes = [sideRow(buy ? 'up' : 'down', outside ? 'muted' : buy ? 'up' : 'down', sideName, true, sub)];
+    if (isNum(card.score)) {
+      nodes.push(el('div', 'card-why', signalWhy(card)));
+    }
 
     const fill = el('div', outside ? 'bar-fill is-warn' : 'bar-fill');
     const bar = el('div', 'bar');
@@ -1402,22 +1561,23 @@
       const chips = el('div', 'chips');
       chips.appendChild(gradeChip(card)); // the stored grade, outside the zone as well
       nodes.push(
+        validity,
         chips,
         boxNode([
           el('div', 'box-strong', 'Ханш орох бүсээс гарсан. Хөөж орохгүй.'),
           el('div', 'box-text', 'Ханш бүсэд буцаж орвол ' + until + ' хүртэл хүчинтэй.'),
           where,
         ]),
-        validity,
-        footNode(['Хугацаа дуусвал энэ сигнал хүчингүй болно.', 'Санхүүгийн зөвлөгөө биш. Шийдвэрээ өөрөө гаргана.'])
+        footNode(['Хугацаа дуусвал энэ дохио хүчингүй болно.', 'Санхүүгийн зөвлөгөө биш. Шийдвэрээ өөрөө гаргана.'])
       );
     } else {
       chip = chipNode('', 'up', 'clock');
+      nodes.push(validity);
 
       const chips = el('div', 'chips');
       chips.appendChild(gradeChip(card));
       if (experimental()) {
-        chips.appendChild(chipNode('Туршилтын сигнал', 'warn'));
+        chips.appendChild(chipNode('Туршилтын дохио', 'warn'));
       }
       const mail = emailChip(card.email);
       if (mail) {
@@ -1429,7 +1589,7 @@
             'Дараалсан ' + card.run + ' дахь ' + sideName,
             '',
             null,
-            'Ижил чиглэлийн сигнал дараалан ' + card.run + ' дахь удаагаа гарч байна.'
+            'Ижил чиглэлийн дохио дараалан ' + card.run + ' дахь удаагаа гарч байна.'
           )
         );
       }
@@ -1450,7 +1610,7 @@
         levelBox('SL', 'Алдагдал зогсоох', 'down', slText, src, card.sl),
         levelBox('TP', 'Ашиг авах', 'up', tpText, src, card.tp)
       );
-      nodes.push(levels, validity);
+      nodes.push(levels);
 
       const howto = el('div', 'howto');
       const steps = el('ol', 'steps');
@@ -1471,8 +1631,8 @@
       nodes: nodes,
       chip: chip,
       said: outside
-        ? sideName + ' сигнал. Ханш орох бүсээс гарсан.'
-        : sideName + ' сигнал. ' + until + ' хүртэл хүчинтэй.',
+        ? sideName + ' дохио. Ханш орох бүсээс гарсан.'
+        : sideName + ' дохио. ' + until + ' хүртэл хүчинтэй.',
       update: function (tick) {
         const left = card.expires_at - tick.now;
         const words = countdownText(left);
@@ -1503,35 +1663,46 @@
     return boxNode([head, el('div', 'level-value', distance), ref], 'level');
   }
 
+  /*
+   * The card's first lines (the owner's UI map, 2026-12-04): what is happening (the title), why in one
+   * line (the score against the ±3 threshold, or the filter that stopped it), and when it is checked
+   * again. The score, the five conditions, the H1 score, RSI / ATR and the filter follow only in the
+   * closed «Үндэслэл» under the card (renderReasons), never twice.
+   */
+  function signalWhy(card) {
+    const buy = card.side === 'BUY';
+    return (
+      'Оноо ' + fmtScore(card.score) + ' / 5: ' + (buy ? 'BUY босго +3' : 'SELL босго ' + MINUS + '3') + ' хүрсэн' +
+      (isNum(card.h1_score) ? ' · H1 оноо ' + fmtScore(card.h1_score) : '')
+    );
+  }
+
+  function holdWhy(card) {
+    if (!isNum(card.score)) {
+      return 'Дүрмийн оноо хараахан тооцоологдоогүй.';
+    }
+    return 'Оноо ' + fmtScore(card.score) + ' / 5: BUY-д +3, SELL-д ' + MINUS + '3 хэрэгтэй, босгонд хүрээгүй.';
+  }
+
+  /* «Дараагийн шалгалт»: the line that says when the rule looks again (nextCheckText). */
+  function nextCheckNode() {
+    const line = el('div', 'card-next');
+    line.appendChild(icon('clock', 14, 2.2));
+    const words = el('span');
+    line.appendChild(words);
+    return { node: line, words: words };
+  }
+
   function buildHold(card) {
     const sub = el('div', 'side-sub');
-    const next = el('div');
-    const nodes = [
-      sideRow('pause', 'muted', 'Сигнал алга', false, sub),
-      boxNode([
-        el('div', 'box-label', 'Оноо'),
-        el('div', 'big-value', fmtScore(card.score) + ' / 5'),
-        el('div', 'box-text', 'BUY-д +3 ба түүнээс дээш, SELL-д ' + MINUS + '3 ба түүнээс доош оноо хэрэгтэй.'),
-      ]),
-    ];
-    const reasons = reasonsFor(card);
-    if (reasons) {
-      const list = el('div', 'cond-list');
-      for (const condition of reasons.conditions) {
-        list.appendChild(condNode(condition, true));
-      }
-      nodes.push(list, el('div', 'meta-line', metaText(reasons)));
-    } else {
-      nodes.push(el('div', 'meta-line', 'H1 оноо ' + fmtScore(card.h1_score)));
-    }
-    nodes.push(footNode([next]));
+    const next = nextCheckNode();
     return {
-      nodes: nodes,
+      nodes: [sideRow('pause', 'muted', 'Дохио алга', false, sub), el('div', 'card-why', holdWhy(card)), next.node],
       chip: null,
-      said: 'Сигнал алга.',
+      said: 'Дохио алга.',
       update: function (tick) {
         setText(sub, candleLine(card.candle_close, tick.now));
-        setText(next, nextCheckText(card.next_check, tick.now));
+        setText(next.words, nextCheckText(card.next_check, tick.now));
       },
     };
   }
@@ -1541,11 +1712,11 @@
     const title = pick(BLOCK_TITLES, code) || code;
     const proposed = card.side === 'BUY' || card.side === 'SELL';
     const sub = el('div', 'side-sub');
-    const next = el('div');
+    const next = nextCheckNode();
 
     let strong = proposed
-      ? state.timeframe + ' дүрэм ' + card.side + ' санал болгосон ч сигнал илгээгээгүй.'
-      : 'Сигнал илгээгээгүй.';
+      ? state.timeframe + ' дүрэм ' + card.side + ' санал болгосон ч дохио илгээгээгүй.'
+      : 'Дохио илгээгээгүй.';
     let detail = '';
     if (code === 'HTF_CONFLICT') {
       detail =
@@ -1557,50 +1728,48 @@
       if (proposed) {
         detail = 'H1 чигийг батлах лаа хүрэлцэхгүй байна.';
       } else {
-        strong = 'Дүрмийг тооцоолох лаа хүрэлцэхгүй байна. Сигнал илгээгээгүй.';
+        strong = 'Дүрмийг тооцоолох лаа хүрэлцэхгүй байна. Дохио илгээгээгүй.';
         detail = 'Лааны түүх хангалттай болмогц дүрэм ажиллана.';
       }
     } else if (code === 'STALE_FEED') {
-      detail = 'Лаа хаагдах үед ханш хуучирсан байсан. Систем хуучин үнээр сигнал гаргадаггүй.';
+      detail = 'Лаа хаагдах үед ханш хуучирсан байсан. Систем хуучин үнээр дохио гаргадаггүй.';
     } else {
       detail = 'Шүүлтүүр энэ саналыг зогсоосон.';
     }
 
-    const lines = [el('div', 'box-strong', strong), el('div', 'box-text', detail)];
-    if (proposed || isNum(card.score)) {
-      lines.push(
-        el('div', 'meta-line', 'Оноо ' + fmtScore(card.score) + ' / 5 · H1 оноо ' + fmtScore(card.h1_score))
-      );
-    }
+    // What (the filter's name and what it did), why (its reason), when (the next check).
     return {
-      nodes: [sideRow('stop', 'warn', title, false, sub), boxNode(lines), footNode([next])],
-      chip: chipNode('Сигнал илгээгээгүй', 'soft-warn'),
-      said: title + '. Сигнал илгээгээгүй.',
+      nodes: [
+        sideRow('stop', 'warn', title, false, sub),
+        el('div', 'box-strong', strong),
+        el('div', 'card-why', detail),
+        next.node,
+      ],
+      chip: chipNode('Дохио илгээгээгүй', 'soft-warn'),
+      said: title + '. Дохио илгээгээгүй.',
       update: function (tick) {
         setText(sub, candleLine(card.candle_close, tick.now));
-        setText(next, nextCheckText(card.next_check, tick.now));
+        setText(next.words, nextCheckText(card.next_check, tick.now));
       },
     };
   }
 
   function buildExpired(card) {
     const sub = el('div', 'side-sub');
-    const next = el('div');
-    const side = card.side === 'BUY' || card.side === 'SELL' ? card.side + ' сигналын' : 'Сигналын';
+    const next = nextCheckNode();
+    const side = card.side === 'BUY' || card.side === 'SELL' ? card.side + ' дохионы' : 'Дохионы';
     return {
       nodes: [
-        sideRow('clock', 'muted', 'Сигналын хугацаа дууссан', false, sub),
-        boxNode([
-          el('div', 'box-strong', side + ' орох хугацаа дууссан. Хөөж орохгүй.'),
-          el('div', 'box-text', 'Үр дүнг сигналын түүхээс харна.'),
-        ]),
-        footNode([next]),
+        sideRow('clock', 'muted', 'Дохионы хугацаа дууссан', false, sub),
+        el('div', 'card-why', side + ' орох хугацаа дууссан. Хөөж орохгүй.'),
+        next.node,
+        el('div', 'box-text', 'Үр дүнг «Дохионы түүх»-ээс харна.'),
       ],
       chip: chipNode('Хугацаа дууссан', 'neutral'),
-      said: 'Сигналын хугацаа дууссан.',
+      said: 'Дохионы хугацаа дууссан.',
       update: function (tick) {
         setText(sub, candleLine(card.candle_close, tick.now));
-        setText(next, nextCheckText(card.next_check, tick.now));
+        setText(next.words, nextCheckText(card.next_check, tick.now));
       },
     };
   }
@@ -1613,8 +1782,8 @@
     const nodes = [
       sideRow('warn', 'down', 'Ханш тасарсан', false, sub),
       boxNode([
-        el('div', 'box-strong', 'Ханш дахин ирэх хүртэл сигнал гарахгүй.'),
-        el('div', 'box-text', 'Систем хуучин үнээр сигнал гаргадаггүй.'),
+        el('div', 'box-strong', 'Ханш дахин ирэх хүртэл дохио гарахгүй.'),
+        el('div', 'box-text', 'Систем хуучин үнээр дохио гаргадаггүй.'),
       ]),
       row,
     ];
@@ -1626,7 +1795,7 @@
     return {
       nodes: nodes,
       chip: chipNode('Зогссон', 'down', 'warn'),
-      said: 'Ханш тасарсан. Сигнал гарахгүй.',
+      said: 'Ханш тасарсан. Дохио гарахгүй.',
       update: function (tick) {
         const card = tick.card || {};
         const age = isNum(card.age) ? card.age : tick.age || 0;
@@ -1648,7 +1817,7 @@
       nodes: [
         sideRow('clock', 'muted', 'Ханш ачаалж байна', false, el('div', 'side-sub', 'Лааны түүхийг эх үүсвэрээс татаж байна.')),
         boxNode([
-          el('div', 'box-strong', 'Түүх ачаалж дуустал сигнал гарахгүй.'),
+          el('div', 'box-strong', 'Түүх ачаалж дуустал дохио гарахгүй.'),
           el('div', 'box-text', 'Ихэвчлэн хэдхэн секунд болно.'),
         ]),
       ],
@@ -1679,7 +1848,7 @@
     return {
       nodes: [
         sideRow('pause', 'muted', 'Тодорхойгүй төлөв', false, el('div', 'side-sub', String(card.kind))),
-        boxNode([el('div', 'box-text', 'Энэ төлөвийг хуудас танихгүй байна. Сигнал гэж үзэхгүй.')]),
+        boxNode([el('div', 'box-text', 'Энэ төлөвийг хуудас танихгүй байна. Дохио гэж үзэхгүй.')]),
       ],
       chip: null,
       said: null,
@@ -1758,7 +1927,7 @@
       if (card) {
         const said = [card.kind, card.state, card.side].join('|');
         if (view.cardSaid !== null && view.cardSaid !== said && built.said) {
-          announce('Одоогийн сигнал: ' + built.said);
+          announce('Одоогийн дохио: ' + built.said);
         }
         view.cardSaid = said;
       }
@@ -1785,9 +1954,18 @@
     renderCardNotes();
   }
 
-  function noteNode(kind, iconName, text) {
+  /* A note; with `retry`, a «Дахин оролдох» button after the words that calls it. */
+  function noteNode(kind, iconName, text, retry) {
     const note = el('div', 'note note-' + kind);
-    note.append(icon(iconName, 14, 2.2), el('span', null, text));
+    note.append(icon(iconName, 14, 2.2), el('span', 'note-text', text));
+    if (typeof retry === 'function') {
+      const button = el('button', 'btn btn-small note-action retry-btn', 'Дахин оролдох');
+      button.type = 'button';
+      button.addEventListener('click', function () {
+        retry();
+      });
+      note.appendChild(button);
+    }
     return note;
   }
 
@@ -1807,7 +1985,7 @@
     const nodes = [];
     if (behind) {
       const words =
-        'Серверээс бүрэн мэдээлэл авч чадахгүй байна. Сигналын түүх, шалтгаан, мэдэгдлийн жагсаалт ' +
+        'Серверээс бүрэн мэдээлэл авч чадахгүй байна. Дохионы бүртгэл, үндэслэл, мэдэгдлийн жагсаалт ' +
         'шинэчлэгдээгүй байж магадгүй. Хуудас өөрөө дахин оролдож байна.';
       nodes.push(noteNode('down', 'warn', words));
       announce(words);
@@ -1826,7 +2004,7 @@
         noteNode(
           'warn',
           'clock',
-          'Брокерын зах зээл хаалттай байж магадгүй (ойролцоо цагийн хуваарь). Энэ үед сигнал гарахгүй.'
+          'Брокерын зах зээл хаалттай байж магадгүй (ойролцоо цагийн хуваарь). Энэ үед дохио гарахгүй.'
         )
       );
     }
@@ -1840,13 +2018,15 @@
     safe(renderSource);
     safe(syncSupported);
     safe(syncForecast);
-    safe(renderToday);
+    safe(renderForecastEval);
+    safe(renderDataStatus);
     safe(renderRules);
     safe(renderReasons);
     safe(renderLog);
     safe(renderAlerts);
     safe(renderEmail);
     safe(updateMarkers);
+    safe(renderBuild);
   }
 
   function renderSource() {
@@ -1859,25 +2039,12 @@
     updateTitle();
   }
 
-  function renderToday() {
-    const today = state.snap && state.snap.today;
-    if (!today || typeof today !== 'object') {
-      setText($('today-total'), DASH);
-      setText($('today-split'), DASH);
-      return;
-    }
-    setText($('today-total'), isNum(today.total) ? String(today.total) : DASH);
-    setText(
-      $('today-split'),
-      (isNum(today.buy) ? today.buy : DASH) + ' BUY · ' + (isNum(today.sell) ? today.sell : DASH) + ' SELL'
-    );
-  }
-
   function renderRules() {
+    renderSnapBox('rules-stale', 'rules-stale-text', 'rules-tile', true);
     const rules = state.snap && state.snap.rules;
     if (!rules || typeof rules !== 'object') {
       setText($('rules-status'), DASH);
-      setText($('rules-note'), DASH);
+      setText($('rules-note'), state.snap || snapshotFailing() ? DASH : 'Ачаалж байна'); // a failure: the line under it says so
       return;
     }
     if (rules.status === 'experimental') {
@@ -1890,8 +2057,19 @@
   }
 
   function renderReasons() {
+    renderSnapBox('reasons-status', 'reasons-status-text', 'reasons-body');
     const host = $('reasons-body');
     const snap = state.snap;
+    if (!snap) {
+      // No snapshot yet: «Ачаалж байна» while the first is on its way; after a failure, that it failed (the box
+      // above has «Дахин оролдох»), never a loading word that stays for good.
+      const words = snapshotFailing() ? 'Серверээс үндэслэлийг авч чадсангүй.' : 'Ачаалж байна';
+      if (view.reasonsKey !== words) {
+        view.reasonsKey = words;
+        host.replaceChildren(el('span', 'meta-line', words));
+      }
+      return;
+    }
     const reasons = snap && snap.reasons;
     const now = snap && isNum(snap.now) ? snap.now : null;
     const key = JSON.stringify(reasons || null) + '|' + state.offset + '|' + (now === null ? '' : dayIndex(now));
@@ -1938,11 +2116,12 @@
     if (outcome.kind === 'valid') {
       return el('span', 'tag tag-up', 'Хүчинтэй · ' + fmtStamp(row.expires_at, now) + ' хүртэл');
     }
+    // Neutral on purpose (as referenceNode): a reference touch is no result of the simulation, never a win or a loss.
     if (outcome.kind === 'tp') {
-      return el('span', 'tag tag-up', 'TP-д хүрсэн · ' + fmtStamp(outcome.time, now));
+      return el('span', 'tag tag-neutral', 'TP-д хүрсэн · ' + fmtStamp(outcome.time, now));
     }
     if (outcome.kind === 'sl') {
-      return el('span', 'tag tag-down', 'SL-д хүрсэн · ' + fmtStamp(outcome.time, now));
+      return el('span', 'tag tag-neutral', 'SL-д хүрсэн · ' + fmtStamp(outcome.time, now));
     }
     if (outcome.kind === 'none') {
       return el('span', 'tag tag-neutral', 'Үр дүн гараагүй');
@@ -1958,6 +2137,18 @@
       td.appendChild(child);
     }
     return td;
+  }
+
+  /* The time of a row that moves the chart (the reference log, «Сүүлийн дохио»): a real button, so a keyboard and a
+     screen reader know the row can be acted on (as the history's .row-open); the row itself takes clicks too. */
+  function rowChartButton(time, side, now) {
+    const button = el('button', 'row-open', fmtStamp(time, now));
+    button.type = 'button';
+    button.setAttribute(
+      'aria-label',
+      fmtDateTime(time) + ' ' + (side === 'BUY' || side === 'SELL' ? side + ' ' : '') + 'дохиог график дээр харах'
+    );
+    return button;
   }
 
   function renderLog() {
@@ -1977,12 +2168,11 @@
     const body = $('log-body');
     const list = rows.map(function (row, i) {
       const tr = el('tr');
-      // A click (or Enter) moves the chart to this signal and draws its levels (focusSignal).
+      // A click on the row (or its time button: Enter, Space) moves the chart to this signal and draws its levels.
       tr.setAttribute('data-i', String(i));
-      tr.setAttribute('tabindex', '0');
       tr.title = 'Графикт энэ дохиог харуулах';
       tr.append(
-        cell('time', fmtStamp(row.time, now)),
+        cell('time', rowChartButton(row.time, row.side, now)),
         cell('', sideWord(row.side)),
         cell('', outcomeNode(row, now)),
         cell('num', fmtPrice(row.entry)),
@@ -1995,23 +2185,54 @@
     body.replaceChildren.apply(body, list);
     show($('log-wrap'), rows.length > 0);
     const empty = $('log-empty');
-    setText(empty, 'Одоогоор сигнал алга. Шинэ сигнал гарахад энд нэмэгдэнэ.');
+    setText(empty, 'Одоогоор дохио алга. Шинэ дохио гарахад энд нэмэгдэнэ.');
     show(empty, rows.length === 0);
 
     const parts = [];
     if (rows.length > 0) {
-      parts.push('Сүүлийн ' + rows.length + ' сигнал');
+      parts.push('Сүүлийн ' + rows.length + ' дохио');
     }
     if (newsOff) {
       parts.push('мэдээний шүүлтүүргүй');
     }
     setText($('log-count'), parts.join(' · '));
     safe(markFocusedRows);
+    safe(renderLogStatus);
+  }
+
+  /*
+   * The reference log («Жишиг түвшний бүртгэл») comes with /api/state. While it fails (snapshotFailing: from the first
+   * failure before any snapshot, after SNAPSHOT_FAILS_SHOWN in a row with one) it says so: with a log on screen
+   * «Хуучирсан · сүүлд амжилттай HH:MM», without one an error line (never «no signals»), both with «Дахин оролдох»
+   * (one more /api/state now).
+   */
+  function renderLogStatus() {
+    const box = $('log-status');
+    if (!box) {
+      return;
+    }
+    const failing = snapshotFailing();
+    const kept = Boolean(state.snap);
+    const panel = $('log');
+    if (panel) {
+      panel.classList.toggle('is-stale', failing && kept);
+    }
+    if (failing && !kept) {
+      show($('log-wrap'), false);
+      setText($('log-empty'), 'Серверээс бүртгэлийг авч чадсангүй.');
+      show($('log-empty'), true);
+    }
+    setText($('log-status-text'), snapshotStatusText(false));
+    show(box, failing);
   }
 
   function renderAlerts() {
+    renderSnapBox('alerts-status', 'alerts-status-text', 'alerts');
     const snap = state.snap;
     if (!snap) {
+      // No snapshot yet: after a failure the list says it could not be had (the box above has «Дахин оролдох»).
+      setText($('alerts-empty'), snapshotFailing() ? 'Серверээс мэдэгдлийг авч чадсангүй.' : 'Ачаалж байна');
+      show($('alerts-empty'), true);
       return;
     }
     const alerts = Array.isArray(snap.alerts) ? snap.alerts.filter(function (a) { return a && typeof a === 'object'; }) : [];
@@ -2046,19 +2267,146 @@
   function renderEmail() {
     const snap = state.snap;
     if (!snap) {
+      setText($('email-note'), snapshotFailing() ? 'И-мэйлийн тохиргоог серверээс авч чадсангүй.' : '');
       return;
     }
     const on = snap.email === true;
     setText(
       $('email-note'),
       on
-        ? 'Шинэ сигнал бүр, мөн ханш удаан тасарсан үед и-мэйл давхар очно.'
+        ? 'Шинэ дохио бүр, мөн ханш удаан тасарсан үед и-мэйл давхар очно.'
         : 'И-мэйл тохируулаагүй. Мэдэгдэл зөвхөн энэ хуудсанд гарна.'
     );
     show($('email-test'), on);
+    show($('email-test-note'), on); // the line about the button only while the button is there
     if (!on) {
       setResult('', '');
     }
+  }
+
+  const CALENDAR_STATUS_WORDS = {
+    disabled: 'унтраалттай',
+    loading: 'анх удаа татаж байна',
+    ready: 'бэлэн',
+    stale: 'хуучирсан',
+    error: 'татаж чадаагүй',
+  };
+
+  /* The feed's state in words, as the status pill says it (renderStatus), for «Өгөгдлийн төлөв». */
+  function feedStatusWords() {
+    const tick = state.tick;
+    if (state.lost) {
+      return 'Сервертэй холбоо тасарсан' + (tick ? ' · ' + agoText(idleMs() / 1000) : '');
+    }
+    if (!tick) {
+      return snapshotFailing() ? 'Серверээс авч чадсангүй' : 'Ачаалж байна';
+    }
+    if (state.reconnecting) {
+      return 'Дахин холбогдож байна';
+    }
+    const seconds = Math.max(0, Math.round(tick.age || 0));
+    if (tick.feed === 'ok') {
+      return 'Хэвийн · ханш ' + seconds + ' сек өмнө';
+    }
+    if (tick.feed === 'late') {
+      return 'Хоцорч байна · ханш ' + seconds + ' сек өмнө';
+    }
+    if (tick.feed === 'down') {
+      return 'Тасарсан · ханш ' + Math.max(1, Math.floor((tick.age || 0) / 60)) + ' мин өмнө';
+    }
+    return tick.feed === 'starting' ? 'Эхэлж байна' : 'Тодорхойгүй';
+  }
+
+  /*
+   * «Өгөгдлийн төлөв» on «Тохиргоо», from the server's own answers only (nothing assumed): the source and symbol, the
+   * feed, the chart's candle stream, whether e-mail is configured, the calendar's provider, state and sources, the
+   * news filter's mode, the AI digest's provider and model, and the build of the page and of the server. A part
+   * whose answer failed or has not come says so. Drawn while «Тохиргоо» shows (the watchdog, each second).
+   */
+  function dataStatusRows() {
+    const snap = state.snap;
+    const rows = [];
+    rows.push([
+      'Эх үүсвэр',
+      state.source.name
+        ? sourceFull() + ' · ' + state.symbol + ' (дохио ' + state.timeframe + ' дүрмээр, шүүлтүүр H1)'
+        : snapshotFailing() ? 'Серверээс авч чадсангүй' : 'Ачаалж байна',
+    ]);
+    rows.push(['Ханшийн урсгал', feedStatusWords()]);
+    const stream = snap && snap.chart && snap.chart.stream && typeof snap.chart.stream === 'object' ? snap.chart.stream : null;
+    const seen = liveState();
+    rows.push([
+      'Графикийн урсгал',
+      (stream ? (stream.available === true ? 'Шууд урсгалтай эх үүсвэр' : 'Шууд урсгалгүй: асуулгаар') + ' · ' : '') +
+        chart.tf + ': ' + LIVE_WORDS[seen.kind],
+    ]);
+    rows.push([
+      'И-мэйл',
+      !snap
+        ? snapshotFailing() ? 'Серверээс авч чадсангүй' : 'Ачаалж байна'
+        : snap.email === true
+          ? 'Тохируулсан: шинэ дохио бүр, ханш удаан тасарвал и-мэйл давхар очно'
+          : 'Тохируулаагүй: мэдэгдэл зөвхөн энэ хуудсанд',
+    ]);
+    const news = panels.news;
+    const cal = news.data && news.data.calendar ? news.data.calendar : null;
+    const summary = snap && snap.news && typeof snap.news === 'object' ? snap.news : null;
+    const provider = cal ? cal.provider : summary ? summary.provider : null;
+    const calStatus = cal ? cal.status : summary ? summary.calendar : null;
+    let calendar = provider === 'off' ? 'Унтраалттай' : pick(NEWS_PROVIDERS, provider) || (provider ? String(provider).slice(0, 40) : null);
+    if (calendar && pick(CALENDAR_STATUS_WORDS, calStatus) && provider !== 'off') {
+      calendar += ' · ' + CALENDAR_STATUS_WORDS[calStatus];
+    }
+    const sources = newsSourcesLine(cal);
+    if (calendar && sources) {
+      calendar += ' · ' + sources.text;
+    }
+    if (news.error) {
+      calendar = (calendar ? staleWords(news) + ' · ' + calendar : 'Календарийн төлөвийг авч чадсангүй: ' + panelErrorText(news.error));
+    }
+    rows.push(['Календарь', calendar || 'Ачаалж байна']);
+    const mode = cal ? cal.filter_mode : summary ? summary.mode : null;
+    rows.push(['Мэдээний шүүлтүүр', pick(NEWS_MODE_BADGES, mode) ? NEWS_MODE_BADGES[mode][0] : DASH]);
+    const digest = news.data && news.data.digest && typeof news.data.digest === 'object' ? news.data.digest : snap && snap.digest;
+    let digestText = DASH;
+    if (digest && typeof digest === 'object' && pick(DIGEST_STATUS_WORDS, digest.status)) {
+      digestText = 'AI нэгтгэл ' + DIGEST_STATUS_WORDS[digest.status];
+      if (digest.status !== 'disabled') {
+        if (pick(DIGEST_PROVIDERS, digest.provider)) {
+          digestText += ' · ' + DIGEST_PROVIDERS[digest.provider];
+        }
+        if (typeof digest.model === 'string' && digest.model) {
+          digestText += ' · загвар ' + digest.model.slice(0, 60);
+        }
+      }
+    }
+    rows.push(['AI нэгтгэл', digestText]);
+    const server = snap && typeof snap.build === 'string' && snap.build ? snap.build : null;
+    rows.push([
+      'Хувилбар',
+      'хуудас ' + (PAGE_BUILD || DASH) + ' · сервер ' + (server || DASH) +
+        (buildDiffers(PAGE_BUILD, server) ? ' · өөр: хуудсыг дахин ачаална уу' : ''),
+    ]);
+    return rows;
+  }
+
+  function renderDataStatus() {
+    const host = $('data-status-list');
+    if (!host || !screenShown('settings')) {
+      return; // drawn while «Тохиргоо» shows (showScreen draws it at once)
+    }
+    renderSnapBox('data-status-snap', 'data-status-snap-text', 'data-status-list');
+    const rows = dataStatusRows();
+    const key = JSON.stringify(rows);
+    if (key === view.dataStatusKey) {
+      return;
+    }
+    view.dataStatusKey = key;
+    const nodes = [];
+    for (const row of rows) {
+      nodes.push(el('dt', null, row[0]), el('dd', null, row[1]));
+    }
+    host.replaceChildren.apply(host, nodes);
   }
 
   function setResult(text, kind) {
@@ -2362,7 +2710,7 @@
         borderDownColor: COLOR.down,
         priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
         priceLineVisible: true,
-        priceLineColor: COLOR.accent,
+        priceLineColor: COLOR.muted,
         priceLineStyle: LWC.LineStyle.SparseDotted, // thinner and sparser than the entry zone's lines
         priceLineWidth: 1,
         lastValueVisible: true,
@@ -2401,6 +2749,16 @@
         });
       });
       safe(function () {
+        // «Харах хүрээ»: a zoom by hand shows «Гараар»; a resize keeps the chosen span; a choice made
+        // while the chart had no size goes in when it has one.
+        chart.api.timeScale().subscribeVisibleLogicalRangeChange(function () {
+          safe(onViewRangeChange);
+        });
+        chart.api.timeScale().subscribeSizeChange(function () {
+          safe(onChartSize);
+        });
+      });
+      safe(function () {
         // A click on a grouped signal marker opens or closes its group (updateMarkers).
         if (typeof chart.api.subscribeClick === 'function') {
           chart.api.subscribeClick(onChartClick);
@@ -2426,6 +2784,9 @@
     }
     const tf = chart.tf;
     const token = ++chart.request;
+    if (resetView) {
+      chart.resetPending = true; // kept until a load is drawn: a load that replaces this one starts afresh too
+    }
     chart.loading = true;
     chart.startedAt = Date.now();
     // chart.stale stays as it is until this load has succeeded (setBars). Cleared here, a load
@@ -2435,9 +2796,13 @@
       if (token !== chart.request) {
         return; // a newer choice was made meanwhile: only its answer goes into the chart
       }
+      if (!body || typeof body !== 'object' || !Array.isArray(body.bars)) {
+        // Not a candle answer: a failure (the candles on screen stay), never an empty chart.
+        throw new Error('candles: not the expected answer');
+      }
       const bars = [];
       let before = -Infinity;
-      for (const row of body && Array.isArray(body.bars) ? body.bars : []) {
+      for (const row of body.bars) {
         if (validBar(row) && row.time > before) {
           bars.push(barOf(row));
           before = row.time;
@@ -2451,7 +2816,7 @@
       chart.rev = body && isNum(body.rev) ? body.rev : null; // the chart stream's `rev` is compared with it
       chart.tailFails = 0;
       chart.unavailable = null;
-      setBars(tf, bars, resetView);
+      setBars(tf, bars, Boolean(resetView) || chart.resetPending);
       safe(renderChartNote);
     } catch (error) {
       if (token === chart.request) {
@@ -2474,6 +2839,9 @@
         // Not answered after all. Without this the ticks that follow would move the last
         // known time on, and the candle that missed its close would stay wrong for good.
         chart.stale = true;
+        if (!(error instanceof AuthError)) {
+          chart.loadError = panelFailure(error); // the note says so, with «Дахин оролдох» (renderChartNote)
+        }
         if (!(error instanceof AuthError) && chart.bars.length === 0) {
           chartMessage(
             error && error.status === 503
@@ -2508,6 +2876,9 @@
       });
     }
     chart.stale = false; // a fresh load answers every gap seen so far
+    chart.resetPending = false;
+    chart.loadError = null;
+    chart.okAt = nowSeconds();
     chart.shift = state.offset * 3600;
     chart.bars = bars;
     chart.index = new Map();
@@ -2525,7 +2896,7 @@
     });
     safe(syncForecastSlots); // before the view is reset: the time axis is complete then
     if (resetView && bars.length) {
-      chart.api.timeScale().resetTimeScale(); // the newest candles at the default zoom
+      startView(); // the chosen «Харах хүрээ» over these candles, or the newest at the default zoom
     } else if (keep) {
       safe(function () {
         restoreView(keep);
@@ -2533,6 +2904,7 @@
     }
     safe(updatePriceLabel);
     safe(updateFollowButton);
+    safe(renderViewRange); // which «Харах хүрээ» options these candles can hold
     chartMessage(
       bars.length
         ? ''
@@ -2696,6 +3068,8 @@
       live.fallbackWall = Date.now(); // the chart moves by the tick or by tail requests now
       live.fallbackAt = via === 'tick' && state.tick && isNum(state.tick.now) ? state.tick.now : estimatedNow();
     }
+    // The newest candle answer drawn: the time «Хуучирсан · сүүлд амжилттай» names after a failure.
+    chart.okAt = via === 'stream' && live.data && isNum(live.data.at) ? live.data.at : via === 'tick' && isNum(live.fallbackAt) ? live.fallbackAt : nowSeconds();
     if (reload) {
       chart.stale = true;
     }
@@ -2705,6 +3079,7 @@
     if (added) {
       safe(updateMarkers); // a signal's marker may sit on the candle that just opened
       safe(updateFollowButton);
+      safe(renderViewRange); // the loaded span grew: an option that was too long may fit now (its reason with it)
     }
     if (chart.hover === null) {
       renderLegend();
@@ -3033,12 +3408,316 @@
     show(button, away);
   }
 
+  /* Whether the reader asked the system for less motion (the stylesheet honours it too). */
+  function reducedMotion() {
+    try {
+      return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /* The newest candle at the right edge, at the same zoom. The chart's scrollToRealTime always animates (400 ms):
+     with reduced motion the same position (the time scale's right offset) is taken at once. */
+  function toRealTime(scale) {
+    if (!reducedMotion()) {
+      scale.scrollToRealTime();
+      return;
+    }
+    const options = typeof scale.options === 'function' ? scale.options() : null;
+    scale.scrollToPosition(options && isNum(options.rightOffset) ? options.rightOffset : 0, false);
+  }
+
   /* Back to the newest candle at the same zoom; from there the chart follows new candles again. */
   function onFollowClick() {
     if (chart.api) {
-      chart.api.timeScale().scrollToRealTime();
+      toRealTime(chart.api.timeScale());
     }
     safe(updateFollowButton);
+  }
+
+  // ----- «Харах хүрээ»: how much of the loaded candles is in view, apart from the interval
+
+  /*
+   * «Харах хүрээ» (6 цаг / 1 өдөр / 2 өдөр / 5 өдөр / Бүгд) only sets the visible range over the candles
+   * already loaded: it never asks the server for anything and never changes the interval (chart.tf).
+   * The choice is kept in this browser and put back after an interval change and after a fresh load
+   * (startView). An option the loaded candles cannot hold is off, with the reason in words. A zoom by
+   * hand (wheel, pinch, the price axis) shows «Гараар»; a scroll keeps the width and the choice, and
+   * «Шууд ханш руу» keeps the width too.
+   */
+  const RANGES = [
+    ['6h', '6 цаг', 6 * 3600],
+    ['1d', '1 өдөр', 86400],
+    ['2d', '2 өдөр', 2 * 86400],
+    ['5d', '5 өдөр', 5 * 86400],
+    ['all', 'Бүгд', null],
+  ];
+  const RANGE_MIN_CANDLES = 3; // a span shorter than this many candles of the interval is no view of it
+  const RANGE_RIGHT_GAP = 4; // empty candles right of the newest one, as the chart's own rightOffset
+  // The chart applies a range the page sets in a later frame (read back at once, it is still the old one), and
+  // says so then: its change events until this long after the page set it are the page's own, never a zoom.
+  const RANGE_SETTLE_MS = 600;
+  const viewRange = {
+    choice: storedRange(), // the option picked last ('6h' ... 'all'), or null: the chart's default zoom
+    width: null, // candles in view just after the last choice or reset; another width by hand is «Гараар»
+    px: 0, // the chart's width then, in pixels: a new width is a resize (the window, full screen), not a zoom
+    manual: false, // zoomed by hand since: «Гараар»
+    pending: false, // the chart had no size (its screen hidden): the choice goes in once it has one
+    applying: false, // the page itself is setting the range: its change events are not the reader's
+    settleUntil: 0, // Date.now() until which a change event sets the width above instead of being a zoom
+  };
+
+  function storedRange() {
+    const kept = readStore(STORE.range);
+    return rangeRow(kept) ? kept : null;
+  }
+
+  function rangeRow(id) {
+    for (const row of RANGES) {
+      if (row[0] === id) {
+        return row;
+      }
+    }
+    return null;
+  }
+
+  /* Seconds of one candle of tf; a month counts 30 days (only for comparing spans). */
+  function tfSeconds(tf) {
+    const months = pick(MONTHS, tf);
+    return months === undefined ? STEP[tf] : months * 30 * 86400;
+  }
+
+  /* What the loaded candles of the interval on screen cover, in UTC seconds: {first, end, span}; null while none. */
+  function rangeReach() {
+    if (!chart.bars.length || chart.loadedTf !== chart.tf || !tfSeconds(chart.tf)) {
+      return null;
+    }
+    const first = chart.bars[0].time;
+    const end = chart.bars[chart.bars.length - 1].time + tfSeconds(chart.tf);
+    return { first: first, end: end, span: end - first };
+  }
+
+  /* '25 цаг', '5.2 өдөр': a span in words, rounded down (never more than the candles hold). */
+  function spanWords(seconds) {
+    if (seconds < 2 * 86400) {
+      return Math.max(1, Math.floor(seconds / 3600)) + ' цаг';
+    }
+    return String(Math.floor((seconds / 86400) * 10) / 10) + ' өдөр';
+  }
+
+  /* Why option `id` is off on the interval on screen: 'long' (past the loaded candles), 'short' (under
+     RANGE_MIN_CANDLES candles) or '' (it can be shown; 'all' always can). */
+  function rangeLimit(id, reach) {
+    const row = rangeRow(id);
+    if (!row || row[2] === null || !reach) {
+      return '';
+    }
+    if (row[2] > reach.span) {
+      return 'long';
+    }
+    if (row[2] < RANGE_MIN_CANDLES * tfSeconds(chart.tf)) {
+      return 'short';
+    }
+    return '';
+  }
+
+  /* What the view shows for option `id`: itself; 'all' when it is longer than the loaded candles (as much
+     as there is); null (the default zoom) without a choice or for one shorter than a few candles. */
+  function rangeShown(id, reach) {
+    if (!rangeRow(id) || !reach) {
+      return null;
+    }
+    const limit = rangeLimit(id, reach);
+    return limit === 'long' ? 'all' : limit === 'short' ? null : id;
+  }
+
+  /* The logical range of option `id`: from the first loaded candle inside it to the newest, plus the right gap. */
+  function rangeLogical(id, scale) {
+    const bars = chart.bars;
+    const last = bars.length - 1;
+    const row = rangeRow(id);
+    let at = 0;
+    if (row && row[2] !== null) {
+      const start = bars[last].time + tfSeconds(chart.tf) - row[2];
+      at = last;
+      while (at > 0 && bars[at - 1].time >= start) {
+        at -= 1;
+      }
+    }
+    const from = scale.timeToIndex(toChartTime(bars[at].time), false);
+    const to = scale.timeToIndex(toChartTime(bars[last].time), false);
+    if (!isNum(from) || !isNum(to)) {
+      return null;
+    }
+    return { from: from - 0.5, to: to + RANGE_RIGHT_GAP };
+  }
+
+  /*
+   * The width the page just set becomes the one a zoom by hand is measured against: `wanted` (the logical range
+   * it asked for), else (the default zoom) the width now in view. Either way the chart's own change events of the
+   * next RANGE_SETTLE_MS set it again (onViewRangeChange): the chart applies a range in a later frame, so the
+   * width read back at once is still the old one, and taking that for the choice made every pick look like a zoom.
+   */
+  function noteViewWidth(scale, wanted) {
+    const range = scale.getVisibleLogicalRange();
+    const px = scale.width();
+    viewRange.px = isNum(px) ? px : 0;
+    const inView = px > 0 && range && isNum(range.from) && isNum(range.to) && range.to > range.from ? range.to - range.from : null;
+    viewRange.width = px > 0 && isNum(wanted) && wanted > 0 ? wanted : inView;
+    viewRange.settleUntil = Date.now() + RANGE_SETTLE_MS;
+  }
+
+  /*
+   * The chosen range over the loaded candles, or the newest candles at the default zoom without a choice.
+   * False when there is nothing to put it on (no candles of this interval yet). A chart without a size
+   * (its screen hidden) gets the default zoom now and the choice once it has a size (onChartSize).
+   */
+  function applyViewRange() {
+    if (!chart.api || !chart.bars.length || chart.loadedTf !== chart.tf) {
+      return false;
+    }
+    const scale = chart.api.timeScale();
+    const shown = rangeShown(viewRange.choice, rangeReach());
+    let logical = null;
+    viewRange.applying = true;
+    try {
+      logical = shown && scale.width() > 0 ? rangeLogical(shown, scale) : null;
+      if (logical) {
+        scale.setVisibleLogicalRange(logical);
+      } else {
+        scale.resetTimeScale();
+      }
+    } finally {
+      viewRange.applying = false;
+    }
+    viewRange.pending = !(scale.width() > 0) && shown !== null;
+    viewRange.manual = false;
+    noteViewWidth(scale, logical ? logical.to - logical.from : null);
+    safe(renderViewRange);
+    return true;
+  }
+
+  /* The view a fresh load starts with (setBars on a new interval, «Шууд самбар» shown again with nothing kept). */
+  function startView() {
+    if (!applyViewRange() && chart.api) {
+      chart.api.timeScale().resetTimeScale();
+    }
+  }
+
+  /* A click on an option: only the visible range changes (no request, no other interval). */
+  function pickViewRange(id, button) {
+    if (!rangeRow(id)) {
+      return;
+    }
+    if (button && button.getAttribute('aria-disabled') === 'true') {
+      announce(button.title); // off on this interval: the reason, and nothing changes
+      return;
+    }
+    viewRange.choice = id;
+    writeStore(STORE.range, id);
+    if (!applyViewRange()) {
+      safe(renderViewRange); // no candles yet: the choice waits for them (setBars)
+    }
+  }
+
+  /* A change of the visible range: a new chart width keeps the span in view (a resize, not a zoom); another
+     span at the same width is a zoom by hand: «Гараар». */
+  function onViewRangeChange() {
+    if (!chart.api || viewRange.applying || viewRange.manual) {
+      return;
+    }
+    if (!screenShown('live') || screens.restoring) {
+      return; // hidden (0 px wide), or its view is being put back (enterLive)
+    }
+    const scale = chart.api.timeScale();
+    const px = scale.width();
+    const range = scale.getVisibleLogicalRange();
+    if (!(px > 0) || !range || !isNum(range.from) || !isNum(range.to) || !(range.to > range.from)) {
+      return;
+    }
+    const width = range.to - range.from;
+    if (viewRange.width === null || Date.now() <= viewRange.settleUntil) {
+      // The range the page itself just set, as the chart applied it (or the first one seen): the width to keep.
+      viewRange.width = width;
+      viewRange.px = px;
+      return;
+    }
+    const holding = Boolean(fs.held) && Date.now() <= fs.heldUntil; // full screen in or out: applyHeldView puts it back
+    if (px !== viewRange.px || holding) {
+      viewRange.px = px;
+      if (!holding && Math.abs(width - viewRange.width) > 0.01) {
+        const kept = viewRange.width;
+        viewRange.applying = true;
+        try {
+          scale.setVisibleLogicalRange({ from: range.to - kept, to: range.to });
+        } finally {
+          viewRange.applying = false;
+        }
+        viewRange.settleUntil = Date.now() + RANGE_SETTLE_MS; // its change event comes in a later frame
+        viewRange.width = kept;
+      }
+      return;
+    }
+    if (Math.abs(width - viewRange.width) > Math.max(0.5, viewRange.width * 0.02)) {
+      viewRange.manual = true;
+      safe(renderViewRange);
+    }
+  }
+
+  /* The chart got a size: a choice that waited for one goes in now. */
+  function onChartSize() {
+    if (viewRange.pending && chart.api && screenShown('live') && !screens.restoring && chart.api.timeScale().width() > 0) {
+      applyViewRange();
+    }
+  }
+
+  /* The buttons (pressed: the choice, unless zoomed by hand; off: with the reason), «Гараар» and the note. */
+  function renderViewRange() {
+    const group = $('range-pick');
+    if (!group) {
+      return;
+    }
+    const reach = rangeReach();
+    const long = [];
+    const short = [];
+    for (const button of group.querySelectorAll('[data-range]')) {
+      const id = button.getAttribute('data-range');
+      const row = rangeRow(id);
+      if (!row) {
+        continue;
+      }
+      const limit = rangeLimit(id, reach);
+      let title = row[1] + ' харах: ачаалсан лаан дээр, дахин ачаалахгүй';
+      if (limit === 'long') {
+        long.push(row[1]);
+        title = 'Ачаалсан ' + chart.tf + ' түүх ' + spanWords(reach.span) + ': ' + row[1] + ' багтахгүй';
+      } else if (limit === 'short') {
+        short.push(row[1]);
+        title = row[1] + ' нь ' + chart.tf + ' интервалд ' + RANGE_MIN_CANDLES + ' лаа ч хүрэхгүй';
+      }
+      button.setAttribute('aria-pressed', !viewRange.manual && id === viewRange.choice ? 'true' : 'false');
+      button.setAttribute('aria-disabled', limit ? 'true' : 'false');
+      button.title = title;
+    }
+    show($('range-state'), viewRange.manual);
+    const parts = [];
+    const chosen = rangeRow(viewRange.choice);
+    if (chosen && rangeLimit(viewRange.choice, reach)) {
+      parts.push(
+        '«' + chosen[1] + '» энэ интервалд багтахгүй: ' +
+          (rangeShown(viewRange.choice, reach) === 'all' ? 'ачаалсан бүх лааг' : 'анхдагч томруулгаар') + ' харуулж байна.'
+      );
+    }
+    if (long.length) {
+      parts.push('Ачаалсан ' + chart.tf + ' түүх ' + spanWords(reach.span) + ' тул ' + long.join(', ') + ' багтахгүй.');
+    }
+    if (short.length) {
+      parts.push(short.join(', ') + ' нь ' + chart.tf + ' интервалд ' + RANGE_MIN_CANDLES + ' лаа ч хүрэхгүй.');
+    }
+    const note = $('range-note');
+    setText(note, parts.join(' '));
+    show(note, parts.length > 0);
   }
 
   /*
@@ -3126,6 +3805,9 @@
       }
       for (const item of singles.values()) {
         out.push(markerOf(item.at, item.side, item.text, item.id, 1));
+      }
+      for (const marker of focusMarkers(log)) {
+        out.push(marker);
       }
       out.sort(function (a, b) {
         return a.time - b.time;
@@ -3228,8 +3910,8 @@
     };
     add(card.tp, COLOR.up, style.Dashed, 2, true, 'TP');
     add(card.sl, COLOR.down, style.Dashed, 2, true, 'SL');
-    add(card.zone_high, COLOR.accent, style.Dotted, 2, false, '');
-    add(card.zone_low, COLOR.accent, style.Dotted, 2, false, '');
+    add(card.zone_high, COLOR.zone, style.Dotted, 2, false, '');
+    add(card.zone_low, COLOR.zone, style.Dotted, 2, false, '');
     chart.levels = { min: Math.min(card.tp, card.sl), max: Math.max(card.tp, card.sl) };
   }
 
@@ -3305,7 +3987,22 @@
     if (host) {
       host.setAttribute('aria-label', subject + ' ' + chart.tf + ' лааны график');
     }
+    safe(renderTfNote);
     safe(renderLiveState); // the chip names the source too
+  }
+
+  /* «График H1 · дохио M15 дүрмээр»: on any interval but the signal's, said beside the title. */
+  function renderTfNote() {
+    const note = $('tf-note');
+    if (!note) {
+      return;
+    }
+    const other = chart.tf !== state.timeframe;
+    setText(note, other ? 'График ' + chart.tf + ' · дохио ' + state.timeframe + ' дүрмээр' : '');
+    note.title = other
+      ? 'Интервал нь зөвхөн графикийн харагдац: дохио ' + state.timeframe + ' лаан дээр, шүүлтүүр нь H1 дээр тооцогдсон хэвээр.'
+      : '';
+    show(note, other);
   }
 
   /* Day, week and month candles carry a date on the time axis, shorter ones a time of day. */
@@ -3348,7 +4045,7 @@
       el(
         'p',
         'tf-foot',
-        'Энэ нь зөвхөн графикийн харагдац. Сигнал M15 лаан дээр, шүүлтүүр нь H1 дээр тооцогдсон хэвээр.'
+        'Интервал нь зөвхөн графикийн харагдац. Дохио M15 лаан дээр, шүүлтүүр нь H1 дээр тооцогдсон хэвээр.'
       )
     );
     menu.replaceChildren.apply(menu, parts);
@@ -3357,7 +4054,7 @@
   /* The quick buttons (starred timeframes), the menu button and the menu rows, from chart.tf and chart.favorites. */
   function renderTimeframes() {
     setText($('tf-current'), chart.tf);
-    $('tf-button').title = 'Графикийн хугацаа: ' + (pick(TF_NAMES, chart.tf) || chart.tf);
+    $('tf-button').title = 'Интервал (лааны хэмжээ): ' + (pick(TF_NAMES, chart.tf) || chart.tf);
     const quick = $('tf-quick');
     const wanted = chart.favorites.filter(tfSupported);
     const key = wanted.join(',');
@@ -3470,16 +4167,16 @@
   }
 
   function wireTimeframes() {
-    $('tf-quick').addEventListener('click', function (event) {
+    on('tf-quick', 'click', function (event) {
       const button = event.target.closest('[data-tf]');
       if (button) {
         pickTimeframe(button.getAttribute('data-tf'));
       }
     });
-    $('tf-button').addEventListener('click', function () {
+    on('tf-button', 'click', function () {
       setTfMenu(!chart.menuOpen);
     });
-    $('tf-menu').addEventListener('click', function (event) {
+    on('tf-menu', 'click', function (event) {
       const star = event.target.closest('[data-star]');
       if (star) {
         toggleFavorite(star.getAttribute('data-star'));
@@ -3510,6 +4207,7 @@
     renderTimeframes();
     updateTitle();
     applyTimeScale();
+    safe(renderViewRange);
   }
 
   /* What the server says it can show. A timeframe picked earlier that this source lacks falls back. */
@@ -3547,11 +4245,14 @@
 
   /*
    * The forecast (snapshot.prediction, docs/WEB.md): the expected close of the next four M15
-   * candles, drawn as a pink dashed line with a faint band. It is shown beside the signals
-   * and is never part of one: nothing here touches the signal card, the notification, the
-   * sound or the tab title.
+   * candles, drawn as a purple dashed line with a faint band, an overlay of its own beside the
+   * candles (it takes no part in their price scale). It is shown beside the signals and is never
+   * part of one: nothing here touches the signal card, the notification, the sound or the tab title.
    *
    * Rules kept here:
+   * - Drawn only while the reader turned «Туршилтын таамаг» on (off by default, kept in this
+   *   browser). Shown, it says «давуу тал батлагдаагүй» when the server's measured record is no
+   *   better than the baseline, else «туршилтын · баталгаа биш».
    * - The page draws only what the server sent. It never makes, moves or stretches a line.
    * - Only on the M15 chart. On another timeframe nothing is converted and nothing is drawn.
    * - Only while the forecast fits the candles on screen: it must have been made on the close
@@ -3577,6 +4278,15 @@
     feed_down: ' Ханш сэргэхэд таамаг дахин гарна.',
   };
   const DIRECTION_WORDS = { up: 'өсөх', down: 'буурах', flat: 'тодорхойгүй' };
+  // «Туршилтын таамаг»: off until the reader turns it on ('1' kept in this browser).
+  const forecastPref = { on: readStore(STORE.forecast) === '1' };
+
+  function toggleForecast() {
+    forecastPref.on = !forecastPref.on;
+    writeStore(STORE.forecast, forecastPref.on ? '1' : '0');
+    safe(syncForecast);
+    safe(renderForecastEval); // «Судалгаа» says whether it is drawn on «Шууд самбар»
+  }
 
   /*
    * The forecast's series. None of them carries a price label, a price line or a crosshair
@@ -3766,8 +4476,9 @@
   }
 
   /*
-   * What to show now: {kind: 'drawn', p, skill}, {kind: 'other_tf'}, or {kind: 'off', why, skill}.
-   * Every reason to show nothing is checked here, so a line can never outlive its moment.
+   * What to show now: {kind: 'drawn', p, skill}, {kind: 'hidden'} (the toggle is off), {kind: 'other_tf'},
+   * or {kind: 'off', why, skill}. Every reason to show nothing is checked here, so a line can never
+   * outlive its moment.
    */
   function forecastView() {
     const p = state.snap && state.snap.prediction;
@@ -3775,6 +4486,9 @@
     const off = function (why) {
       return { kind: 'off', why: why, skill: skill };
     };
+    if (!forecastPref.on) {
+      return { kind: 'hidden', skill: skill };
+    }
     if (!state.snap) {
       return off('loading');
     }
@@ -4042,6 +4756,16 @@
 
   function forecastNodes(shown) {
     const nodes = [];
+    if (shown.kind === 'hidden') {
+      nodes.push(
+        el(
+          'p',
+          'forecast-line',
+          'Туршилтын таамаг нуугдсан. Графикийн дээрх «Туршилтын таамаг» товчоор асаана (зөвхөн M15 дээр зурагдана). Дохио биш, зөвлөгөө биш.'
+        )
+      );
+      return nodes;
+    }
     if (shown.kind === 'other_tf') {
       nodes.push(el('p', 'forecast-line', 'Таамаг зөвхөн M15 дээр харагдана. Өөр хугацаанд хөрвүүлж зурдаггүй.'));
       return nodes;
@@ -4105,6 +4829,140 @@
     return nodes;
   }
 
+  /*
+   * The forecast's state in a few words (the legend and the note beside «Туршилтын таамаг»): hidden, M15
+   * only, not ready and why, or drawn with «давуу тал батлагдаагүй» when the server's measured record is
+   * no better than the baseline (better_than_baseline false), else «туршилтын · баталгаа биш».
+   */
+  function forecastWords(shown, dim) {
+    if (shown.kind === 'hidden') {
+      return 'Туршилтын таамаг нуугдсан';
+    }
+    if (shown.kind === 'other_tf') {
+      return 'Таамаг зөвхөн M15 дээр харагдана';
+    }
+    if (shown.kind === 'drawn') {
+      return 'Туршилтын таамаг · ' + (dim ? 'давуу тал батлагдаагүй' : 'баталгаа биш'); // «туршилтын» once, in the name
+    }
+    return 'Таамаг бэлэн биш: ' + FORECAST_WHY[shown.why];
+  }
+
+  /* The line of a part drawn from /api/state while it fails: «Хуучирсан · сүүлд амжилттай HH:MM» over an earlier
+     snapshot, else what failed; «Дахин оролдох» asks /api/state again now. */
+  function snapStatusNode() {
+    const box = el('div', 'panel-error' + (state.snap ? ' is-stale' : ''));
+    box.setAttribute('role', 'status');
+    box.appendChild(icon('warn', 16, 2.4));
+    box.appendChild(el('span', 'panel-error-text', snapshotStatusText(false)));
+    const button = el('button', 'btn btn-small retry-btn', 'Дахин оролдох');
+    button.type = 'button';
+    button.addEventListener('click', function () {
+      refreshSnapshot();
+    });
+    box.appendChild(button);
+    return box;
+  }
+
+  /*
+   * «Таамгийн үнэлгээ» on «Судалгаа»: the forecast's measured walk-forward record (snapshot.prediction.skill), checked
+   * as for the chart (forecastSkill). Only the server's numbers: n, the hit rate beside the constant call's, the error
+   * beside "the price stays", the band's coverage. The API gives no interval for them: «интервал тооцоогүй · n = X».
+   * Whether the line is drawn on «Шууд самбар» is the reader's toggle there (off by default), M15 only.
+   */
+  function renderForecastEval() {
+    const host = $('forecast-eval');
+    if (!host) {
+      return;
+    }
+    const snap = state.snap;
+    const p = snap && snap.prediction && typeof snap.prediction === 'object' ? snap.prediction : null;
+    const skill = p ? forecastSkill(p.skill) : null;
+    const status = snapshotStatusText(false);
+    const key = JSON.stringify([Boolean(snap), p ? p.reason : null, p ? p.skill || null : null, status, forecastPref.on, state.offset]);
+    if (key === view.forecastEvalKey) {
+      return;
+    }
+    view.forecastEvalKey = key;
+    host.classList.toggle('is-stale', status !== '' && Boolean(snap));
+    if (!snap) {
+      host.replaceChildren(status ? snapStatusNode() : el('div', 'empty', 'Ачаалж байна'));
+      return;
+    }
+    const nodes = [];
+    if (status) {
+      nodes.push(snapStatusNode());
+    }
+    const head = el('div', 'shadow-head');
+    head.appendChild(el('span', null, 'Таамаг · дараагийн 60 минут (M15, 4 лаа) · дохио биш'));
+    if (skill) {
+      head.appendChild(
+        skill.better_than_baseline
+          ? el('span', 'tag tag-neutral', 'туршилтын · баталгаа биш')
+          : el('span', 'tag tag-warn', 'давуу тал батлагдаагүй')
+      );
+    }
+    nodes.push(head);
+    if (!skill) {
+      let why = 'Хэмжсэн бүртгэл серверийн хариунд алга.';
+      if (p && p.reason === 'no_model') {
+        why = 'Таамгийн загварын файл алга (эсвэл хүчингүй): хэмжсэн бүртгэл алга.';
+      } else if (p && p.skill) {
+        why = 'Серверийн хэмжсэн бүртгэл бүтэн биш эсвэл өөртэйгөө зөрчилдсөн тул харуулахгүй.';
+      }
+      nodes.push(el('div', 'empty', why));
+    } else {
+      const constant = skill.hit_rate_baseline_call === 'up' ? 'өсөх' : 'буурах';
+      const digits = skill.mae !== skill.baseline_mae && skill.mae.toFixed(2) === skill.baseline_mae.toFixed(2) ? 4 : 2;
+      const list = el('dl', 'detail-list');
+      detailItem(list, 'Хэмжсэн хугацаа', fmtDate(skill.from) + ' ' + EN_DASH + ' ' + fmtDate(skill.to));
+      detailItem(list, 'Хэмжсэн таамаг', 'n = ' + fmtCount(skill.samples) + ' (модель урьд нь хараагүй лаа, брокерын зах зээл нээлттэй гэж тооцсон цагт)');
+      detailItem(
+        list,
+        'Чиглэл хэлсэн',
+        skill.calls > 0
+          ? 'n = ' + fmtCount(skill.calls) + ' (өсөх ' + fmtCount(skill.calls_up) + ', буурах ' + fmtCount(skill.calls_down) + ')'
+          : 'n = 0: чиглэлийн үгийг хэмжиж чадаагүй'
+      );
+      detailItem(
+        list,
+        'Зөв чиглэл',
+        skill.calls > 0
+          ? fmtPercent(skill.hit_rate) + ' · үргэлж «' + constant + '» гэвэл ' + fmtPercent(skill.hit_rate_baseline)
+          : DASH
+      );
+      detailItem(
+        list,
+        '60 минутын дараах дундаж алдаа',
+        skill.mae.toFixed(digits) + ' · «ханш байрандаа үлдэнэ» гэвэл ' + skill.baseline_mae.toFixed(digits)
+      );
+      detailItem(list, 'Зурваст багтсан', fmtPercent(skill.coverage) + ' (ойролцоогоор 80% байхаар тооцсон)');
+      detailItem(list, 'Интервал', 'интервал тооцоогүй · n = ' + fmtCount(skill.samples));
+      nodes.push(list);
+      nodes.push(
+        el(
+          'p',
+          'shadow-note',
+          skill.better_than_baseline
+            ? 'Туршилтаар энэ таамаг «ханш байрандаа үлдэнэ» гэж үзсэнээс бага алдаатай байсан. Цаашид ч тийм байх баталгаа биш.'
+            : 'Туршилтаар энэ таамаг «ханш байрандаа үлдэнэ» гэж үзсэнээс илүү байгаагүй: давуу тал батлагдаагүй. Үүнд тулгуурлаж шийдвэр гаргах хэрэггүй.'
+        )
+      );
+      const more = el('details', 'help-details');
+      more.appendChild(el('summary', null, 'Тооцооллын арга ба хязгаарлалт'));
+      more.appendChild(el('p', 'shadow-note', forecastRecordText(skill)));
+      nodes.push(more);
+    }
+    nodes.push(
+      el(
+        'div',
+        'shadow-note',
+        '«Шууд самбар»-ын «Туршилтын таамаг» товч: ' + (forecastPref.on ? 'асаалттай' : 'унтраалттай (анхдагч)') +
+          '. Шугам зөвхөн M15 дээр, нил ягаан тасархай зурагдана; дохио үүсгэхгүй, өөрчлөхгүй, зөвлөгөө биш.'
+      )
+    );
+    host.replaceChildren.apply(host, nodes);
+  }
+
   /* The line on the chart, the legend entry and the words under the chart, all from one decision. */
   function syncForecast() {
     safe(syncForecastSlots);
@@ -4119,20 +4977,18 @@
       }
     });
 
-    let legend = 'Таамаг бэлэн биш';
-    if (shown.kind === 'other_tf') {
-      legend = 'Таамаг зөвхөн M15 дээр харагдана';
-    } else if (drawn) {
-      legend = dim ? 'Таамаг (туршилтаар давуу тал гараагүй)' : 'Таамаг (туршилтын)';
-    } else {
-      legend += ': ' + FORECAST_WHY[shown.why];
-    }
+    const legend = forecastWords(shown, dim);
     setText($('forecast-state'), legend);
     const swatch = $('forecast-swatch');
     if (swatch) {
       swatch.classList.toggle('is-dim', dim);
       swatch.classList.toggle('is-off', !drawn);
     }
+    const toggle = $('forecast-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', forecastPref.on ? 'true' : 'false');
+    }
+    setText($('forecast-note'), legend); // beside the toggle: what it shows now, and how far to trust it
 
     const body = $('forecast-body');
     if (!body) {
@@ -4164,6 +5020,7 @@
     chart.rev = null;
     chart.retryAt = 0;
     chart.unavailable = null;
+    chart.loadError = null; // another interval: an earlier interval's failure is not this one's
     live.gaps = null;
     live.fallbackWall = 0;
     live.fallbackAt = null;
@@ -4189,6 +5046,7 @@
       renderLegend();
       safe(updatePriceLabel);
       safe(updateFollowButton);
+      safe(renderViewRange); // nothing loaded on the new interval yet; the choice is put back by its load
       chartMessage('График ачаалж байна');
       loadCandles(true);
       // The chart stream of the new timeframe; the old one's events are no longer drawn.
@@ -4211,12 +5069,23 @@
    * journal works on its own thread, so a few seconds later), and otherwise now and then.
    * Nothing is asked for while the page is hidden. Server strings go through textContent only.
    */
-  const PANEL_EVERY_MS = { outcomes: 60000, legs: 120000, swing: 120000, backtest: 1800000, grades: 120000 };
+  const PANEL_EVERY_MS = {
+    outcomes: 60000, legs: 120000, swing: 120000, backtest: 1800000, grades: 120000, recent: 60000, today: 60000,
+    e1: 120000,
+  };
+  // «Шууд самбар»: the newest announced signals («Сүүлийн дохио», /api/outcomes limit) and today's count from
+  // the journal (the same rows as «Дохионы түүх» with «Өнөөдөр» and «Зөвхөн зарласан»).
+  const RECENT_ROWS = 3;
+  const TODAY_LIMIT = 200; // today's rows read for the BUY / SELL split; the total is the server's (stats.total)
   const PANEL_AFTER_CLOSE_MS = 5000; // after a candle closed: the journal and the swing view have moved on
   const PANEL_FAIL_PAUSE_MS = 30000; // a failed answer is asked again this much later (or the server's Retry-After)
   const PANEL_RETRY_MIN_MS = 5000; // a Retry-After shorter than this is not obeyed more often
   const PANEL_RETRY_MAX_MS = 300000;
-  const OUT_ROWS_SHOWN = 200; // rows drawn in the outcomes table; the counts cover them all
+  // «Дохионы түүх»: the rows come 50 at a time (GET /api/outcomes limit, «Цааш» with before=); the counts are the
+  // server's over every row of the filter, whatever page is shown.
+  const OUT_PAGE = 50;
+  const CURSOR_RE = /^[0-9]{1,12}:[A-Za-z0-9_.-]{1,64}$/; // the server's next_before (journal.parse_cursor)
+  const STAT_ORIGINS = ['live', 'late', 'replay']; // stats_by_origin: each origin counted apart, never blended
   const PERIODS = ['today', '7d', '30d', 'all'];
   const SIDES = ['BUY', 'SELL', 'all'];
   const ORIGINS = ['announced', 'all']; // «Зөвхөн зарласан» (the signals this server announced) or «Бүгд»
@@ -4232,20 +5101,36 @@
     candleWall: 0, // Date.now() when it changed
     // Each job: seq = the number of its latest request (an older answer is dropped); error = why the
     // latest one failed ({kind, status, code}), shown with «Дахин оролдох»; retryAt = when it is due again.
-    out: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, want: false, key: '', viewKey: '' },
+    // «Дохионы түүх»: data = the newest page-1 answer (its counts, its feed); rows = the rows drawn, newest first
+    // (page 1, then those loaded with «Цааш»: joinPages); cursor = before= for «Цааш» (null: no older rows);
+    // extra = rows past page 1 are drawn; listTotal = rows_total those rows were joined against; loadedAt = the
+    // server's time when the first of them came; note = why the list started again from page 1.
+    out: {
+      data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, want: false, key: '', viewKey: '',
+      okServer: null, rows: null, cursor: null, extra: false, listTotal: null, loadedAt: null, note: '',
+    },
+    // «Цааш»: one older page under the rows drawn (asked for by the reader only).
+    outMore: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null },
+    // «Ажиглалт: E1» on «Судалгаа»: its own request (period=all, origin=announced, limit=1: "shadow" covers every row).
+    e1: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
     legs: { map: new Map(), at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0 },
     swing: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, signalKey: null, viewKey: '', detailsOpen: false },
     bt: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, viewKey: '', helpOpen: false },
     // GET /api/stats "by_grade" (Phase 8): the announced signals' outcomes per stored grade, all time.
     grades: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, viewKey: '' },
+    // GET /api/outcomes?period=all&side=all&origin=announced&limit=3: «Сүүлийн дохио» on «Шууд самбар».
+    recent: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '', rows: null },
+    // GET /api/outcomes?period=today&side=all&origin=announced&limit=200: the «Өнөөдрийн дохио» tile.
+    today: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
     // GET /api/news: one answer for the tile, the calendar card, the banner and the digest card. serverAt:
     // the server's time when it answered (gotWall: Date.now() then); snapKey: the snapshot's news summary.
     news: {
       data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, want: false, version: 0,
-      serverAt: null, gotWall: 0, snapKey: null, viewKey: '', bannerKey: '', digestKey: '',
+      serverAt: null, gotWall: 0, snapKey: null, viewKey: '', bannerKey: '', digestKey: '', okServer: null,
+      rows: null, // the calendar rows drawn, in table order (a row's data-i)
+      tileEvent: null, // the event the «Дараагийн мэдээ» tile shows (its «Дэлгэрэнгүй» opens its dialog)
       all: readStore(STORE.newsAll) === '1',
     },
-    open: readStore(STORE.outOpen) !== '0',
     period: storedChoice(STORE.outPeriod, PERIODS, '7d'),
     side: storedChoice(STORE.outSide, SIDES, 'all'),
     origin: storedChoice(STORE.outOrigin, ORIGINS, 'announced'),
@@ -4319,6 +5204,7 @@
       job.fail = 0;
       job.error = null;
       job.retryAt = 0;
+      job.okServer = nowSeconds(); // the last successful answer (staleWords): by the server's clock where known
       return true;
     } catch (error) {
       if (seq === job.seq && !(error instanceof AuthError)) {
@@ -4376,18 +5262,56 @@
   }
 
   /* The error line of a panel: what failed, when it is asked again, and «Дахин оролдох». `later`: the
-     words for when it is asked again by itself (default: on the panel's own schedule). */
-  function panelErrorNode(job, lead, later) {
+     words for when it is asked again by itself (default: on the panel's own schedule). `retry`: what the
+     button does (default: the panel job is due at once, retryPanel). */
+  function panelErrorNode(job, lead, later, retry) {
     const box = el('div', 'panel-error');
     box.setAttribute('role', 'status');
     box.appendChild(icon('warn', 16, 2.4));
     box.appendChild(
       el('span', 'panel-error-text', lead + ' ' + panelErrorText(job.error) + ' ' + (later || 'Автоматаар дахин оролдоно.'))
     );
-    const button = el('button', 'btn btn-small', 'Дахин оролдох');
+    const button = el('button', 'btn btn-small retry-btn', 'Дахин оролдох');
     button.type = 'button';
     button.addEventListener('click', function () {
-      retryPanel(job);
+      if (typeof retry === 'function') {
+        retry();
+      } else {
+        retryPanel(job);
+      }
+    });
+    box.appendChild(button);
+    return box;
+  }
+
+  /* «Хуучирсан · сүүлд амжилттай 16:30»: the data shown is an earlier answer, and from when (runPanelJob okServer). */
+  function staleWords(job) {
+    return 'Хуучирсан · сүүлд амжилттай ' + (isNum(job.okServer) ? fmtStamp(job.okServer, estimatedNow()) : DASH);
+  }
+
+  /*
+   * The line over a panel whose latest request failed while its earlier answer stays on screen: the word
+   * «Хуучирсан» with the time of the last successful answer, what failed, and «Дахин оролдох». A failure
+   * is never shown as empty or 0 (the old data stays); without earlier data use panelErrorNode.
+   */
+  function staleNode(job, lead, retry, later) {
+    const box = el('div', 'panel-error is-stale');
+    box.setAttribute('role', 'status');
+    box.appendChild(icon('warn', 16, 2.4));
+    const text = el('span', 'panel-error-text');
+    text.append(
+      el('strong', 'stale-word', staleWords(job)),
+      '. ' + lead + ' ' + panelErrorText(job.error) + ' ' + (later || 'Автоматаар дахин оролдоно.')
+    );
+    box.appendChild(text);
+    const button = el('button', 'btn btn-small retry-btn', 'Дахин оролдох');
+    button.type = 'button';
+    button.addEventListener('click', function () {
+      if (typeof retry === 'function') {
+        retry();
+      } else {
+        retryPanel(job);
+      }
     });
     box.appendChild(button);
     return box;
@@ -4437,10 +5361,231 @@
     );
   }
 
+  /*
+   * An /api/outcomes answer checked before anything is drawn from it: an object with its stats and its
+   * rows (an array). Anything else throws, so runPanelJob keeps it as a failure (shown as one, with
+   * «Дахин оролдох»), never as «no signals» or 0.
+   */
+  function outcomesAnswer(body, what) {
+    if (!body || typeof body !== 'object' || !body.stats || typeof body.stats !== 'object' || !Array.isArray(body.rows)) {
+      throw new Error(what + ': not the expected answer');
+    }
+    return body;
+  }
+
+  /* A stats block of /api/outcomes: its counts are whole numbers (0 or more), its rates numbers or null. */
+  function statsShape(stats) {
+    if (!stats || typeof stats !== 'object') {
+      return false;
+    }
+    for (const name of ['total', 'n_closed', 'pending_entry', 'no_entry', 'open', 'win', 'loss', 'breakeven', 'uncertain']) {
+      if (!Number.isInteger(stats[name]) || stats[name] < 0) {
+        return false;
+      }
+    }
+    for (const name of ['win_rate', 'avg_net_r', 'no_entry_share']) {
+      if (stats[name] !== null && !isNum(stats[name])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /*
+   * A page of «Дохионы түүх» (GET /api/outcomes with limit) checked before anything is drawn from it: the counts
+   * over every row of the filter (stats) and per origin (stats_by_origin), rows_total, the cursor for «Цааш» and at
+   * most `limit` rows, each with its id and signal time; page 1 (`first`) holds min(limit, rows_total) rows.
+   * Anything else throws, so runPanelJob keeps it as a failure (shown as one, with «Дахин оролдох»), never as
+   * «no signals» or 0.
+   */
+  function outcomesPage(body, limit, first) {
+    const page = outcomesAnswer(body, 'outcomes');
+    const by = page.stats_by_origin;
+    const ok =
+      statsShape(page.stats) &&
+      Boolean(by) && typeof by === 'object' &&
+      STAT_ORIGINS.every(function (origin) { return statsShape(by[origin]); }) &&
+      Number.isInteger(page.rows_total) && page.rows_total === page.stats.total &&
+      (page.next_before === null || (typeof page.next_before === 'string' && CURSOR_RE.test(page.next_before))) &&
+      page.rows.length <= limit &&
+      (!first || page.rows.length === Math.min(limit, page.rows_total)) &&
+      page.rows.every(function (row) {
+        return row && typeof row === 'object' && typeof row.id === 'string' && row.id !== '' && isNum(row.signal_time);
+      });
+    if (!ok) {
+      throw new Error('outcomes: not the expected answer');
+    }
+    return page;
+  }
+
+  /* Whether row a comes after row b in the server's order: newest first, signal_time then id, descending. */
+  function olderRow(a, b) {
+    return a.signal_time < b.signal_time || (a.signal_time === b.signal_time && a.id < b.id);
+  }
+
+  /*
+   * How a refresh keeps the pages already loaded consistent. A refresh asks for page 1 only. The rows loaded
+   * before with «Цааш» (`before`, the list drawn; null when only page 1 was) stay under the new page 1, joined at
+   * the keyset (signal time, id): a row on both is drawn once, as the new page 1 has it; a row that has left the
+   * period (the 7 / 30 day window moved on, or a new day for «Өнөөдөр») goes; «Цааш» goes on from where the loaded
+   * rows end (`cursor`). Rows are never deleted, so the server's total can only grow by rows written since; if it
+   * grew by more than the new rows page 1 shows (a row written into an older stretch, as a replay after a restart
+   * does), or the end had been reached and rows are now missing, the loaded rows can no longer be trusted to be
+   * complete: the list starts again from page 1 (restarted). `total` is the rows_total `before` was joined against.
+   * Returns {rows, cursor, extra, restarted}; extra: rows past page 1 are kept.
+   */
+  function joinPages(before, cursor, total, page) {
+    const fresh = { rows: page.rows.slice(), cursor: page.next_before, extra: false, restarted: false };
+    if (!before || !before.length || page.next_before === null || !page.rows.length) {
+      return fresh; // nothing past page 1 was loaded, or page 1 now holds every row
+    }
+    const known = new Set(before.map(function (row) { return row.id; }));
+    const onPage = new Set(page.rows.map(function (row) { return row.id; }));
+    const last = page.rows[page.rows.length - 1];
+    const start = page.period && typeof page.period === 'object' && isNum(page.period.start) ? page.period.start : null;
+    let added = 0; // rows of the new page 1 that were not drawn before: written since
+    for (const row of page.rows) {
+      if (!known.has(row.id)) {
+        added += 1;
+      }
+    }
+    let gone = 0; // rows drawn before that have left the period
+    const tail = [];
+    for (const row of before) {
+      if (start !== null && row.signal_time < start) {
+        gone += 1;
+      } else if (!onPage.has(row.id) && olderRow(row, last)) {
+        tail.push(row);
+      }
+    }
+    if (!tail.length) {
+      return fresh; // every loaded row is on the new page 1 now, or has left the period
+    }
+    const rows = page.rows.concat(tail);
+    const unexplained = !Number.isInteger(total) || page.rows_total > total + added - gone;
+    const missing = cursor === null && rows.length !== page.rows_total;
+    if (unexplained || missing) {
+      fresh.restarted = true;
+      return fresh;
+    }
+    // Every row of the filter is drawn (the window moved past the older ones): nothing left for «Цааш».
+    return { rows: rows, cursor: rows.length >= page.rows_total ? null : cursor, extra: true, restarted: false };
+  }
+
+  /* «Цааш»: the next page goes under the rows drawn: only rows older than the last one, each once. */
+  function appendPage(list, page) {
+    const last = list.length ? list[list.length - 1] : null;
+    const ids = new Set(list.map(function (row) { return row.id; }));
+    return list.concat(page.rows.filter(function (row) { return !ids.has(row.id) && (last === null || olderRow(row, last)); }));
+  }
+
+  function feedKey(feed) {
+    return feed && typeof feed === 'object' ? [feed.source, feed.symbol, feed.timeframe].map(String).join('|') : '';
+  }
+
+  function outKey() {
+    return panels.period + '|' + panels.side + '|' + panels.origin;
+  }
+
+  const OUT_RESTARTED =
+    'Жагсаалт сервер дээр өөрчлөгдсөн тул эхний ' + OUT_PAGE + ' мөрөөс дахин эхлүүллээ. «Цааш» дарж үргэлжлүүлнэ.';
+  const OUT_FEED_CHANGED =
+    'Сервер өөр эх үүсвэрээр ажиллаж эхэлсэн тул жагсаалтыг эхний ' + OUT_PAGE + ' мөрөөс дахин эхлүүллээ.';
+
+  /*
+   * A page-1 answer of the filter on show: its counts, and the rows joined with those loaded before (joinPages).
+   * The rows loaded with «Цааш» belong to the feed page 1 had then: when the server answers for another feed (it was
+   * started again with another source or symbol), they would mix two instruments' rows under one count and «Цааш»
+   * would go on from the old feed's cursor, so they go and the list starts again from the new page 1.
+   */
+  function takeOutPage(page) {
+    const out = panels.out;
+    const otherFeed = Boolean(out.data) && feedKey(page.feed) !== feedKey(out.data.feed);
+    const joined = joinPages(out.extra && !otherFeed ? out.rows : null, out.cursor, out.listTotal, page);
+    if (otherFeed) {
+      out.note = OUT_FEED_CHANGED;
+      panels.outMore.error = null;
+    }
+    if (!joined.extra) {
+      out.loadedAt = null;
+      if (out.extra) {
+        panels.outMore.error = null; // a failed «Цааш» of the rows that went
+      }
+    }
+    if (joined.restarted) {
+      out.note = OUT_RESTARTED;
+    }
+    out.data = page;
+    out.rows = joined.rows;
+    out.cursor = joined.cursor;
+    out.extra = joined.extra;
+    out.listTotal = page.rows_total;
+  }
+
+  /*
+   * «Цааш»: the 50 rows older than the last one drawn (before=<that row's cursor>). The answer is taken only while
+   * the filter and the cursor are still the ones it was asked for (a refresh or another filter meanwhile drops it).
+   * When its total differs from the one page 1 had, rows changed meanwhile: page 1 is asked for again at once (the
+   * counts, and the join check).
+   */
+  function loadMore() {
+    const out = panels.out;
+    const more = panels.outMore;
+    if (more.busy || !out.data || !out.rows || typeof out.cursor !== 'string' || !CURSOR_RE.test(out.cursor)) {
+      return;
+    }
+    const key = outKey();
+    const cursor = out.cursor;
+    const parts = key.split('|');
+    more.error = null;
+    let firstNew = -1; // the index of the first row this page added (-1: none, or the answer was dropped)
+    runPanelJob(
+      more,
+      outcomesUrl(parts[0], parts[1], parts[2]) + '&limit=' + OUT_PAGE + '&before=' + encodeURIComponent(cursor),
+      function (body) {
+        const page = outcomesPage(body, OUT_PAGE, false);
+        if (key !== outKey() || cursor !== out.cursor || !out.rows || !out.data) {
+          return; // the list moved on meanwhile: this page belongs to another one
+        }
+        if (feedKey(page.feed) !== feedKey(out.data.feed)) {
+          throw new Error('outcomes: another feed than page 1');
+        }
+        const drawn = out.rows.length;
+        out.rows = appendPage(out.rows, page);
+        firstNew = out.rows.length > drawn ? drawn : -1;
+        out.cursor = page.next_before;
+        if (!out.extra) {
+          out.extra = true;
+          out.loadedAt = nowSeconds();
+        }
+        out.note = '';
+        if (page.rows_total !== out.listTotal) {
+          out.want = true; // rows changed since page 1: page 1 again now
+        }
+      }
+    ).then(function () {
+      // The reader asked for these rows: when the keyboard was on «Цааш» (or lost), it goes to the first new row,
+      // and «1–N / нийт M» is said (the button may be gone: the last page).
+      const active = document.activeElement;
+      const button = $('out-more');
+      const followed = !active || active === document.body || active === button;
+      safe(renderOutcomes);
+      if (firstNew >= 0 && followed) {
+        const row = $('out-rows').querySelector('tr[data-i="' + firstNew + '"] .row-open');
+        if (row) {
+          focusNode(row);
+        }
+        announce($('out-count').textContent);
+      }
+      safe(panelTick);
+    });
+    safe(renderOutcomes); // «Цааш» says it is loading
+  }
+
   /* Leg ids of the rows of an outcomes answer, for grouping the markers. */
   function takeLegs(body) {
-    if (!body || !Array.isArray(body.rows)) {
-      return;
+    if (!body || typeof body !== 'object' || !Array.isArray(body.rows)) {
+      throw new Error('legs: not the expected answer'); // a failure (asked again later), never "no legs"
     }
     const map = panels.legs.map;
     if (map.size > 5000) {
@@ -4465,39 +5610,70 @@
     }
   }
 
+  /*
+   * Which panels are asked for follows the screen on show (the router, screens.current): the history's
+   * outcomes while «Дохионы түүх» shows, the grades while «Судалгаа» shows. The swing view, the news,
+   * the marker legs, the backtest (the rules tile on «Шууд самбар») and both streams run on every screen.
+   */
+  function wantsOutcomes() {
+    return screenShown('history');
+  }
+
+  function wantsGrades() {
+    return screenShown('research');
+  }
+
   function panelTick() {
-    if (!state.snap || state.leaving || document.visibilityState === 'hidden') {
+    if (state.leaving || document.visibilityState === 'hidden') {
       return; // nobody looks: asked again when the page shows
+    }
+    if (!state.snap && snapshotJob.fails === 0) {
+      return; // the first /api/state is on its way (it brings the display zone); after a failure the panels go on alone
     }
     noteCandle();
     const out = panels.out;
-    const key = panels.period + '|' + panels.side + '|' + panels.origin;
-    const markersFromOut = panels.open && key === '7d|all|all'; // the table's answer gives the legs too
+    const key = outKey();
+    const outShown = wantsOutcomes();
     // A new choice is asked for at once, also while an older request is on its way (its answer is
-    // then dropped: runPanelJob's sequence number).
-    if (panels.open && (out.key !== key || (!out.busy && (out.want || panelDue(out, PANEL_EVERY_MS.outcomes))))) {
+    // then dropped: runPanelJob's sequence number). A refresh asks for page 1 only (takeOutPage joins it
+    // with the rows loaded with «Цааш»).
+    if (outShown && (out.key !== key || (!out.busy && (out.want || panelDue(out, PANEL_EVERY_MS.outcomes))))) {
       out.want = false;
       out.key = key;
       const period = panels.period;
       const side = panels.side;
       const origin = panels.origin;
-      runPanelJob(out, outcomesUrl(period, side, origin), function (body) {
-        if (!body || typeof body !== 'object' || !body.stats || typeof body.stats !== 'object') {
-          throw new Error('outcomes: not the expected answer');
-        }
-        if (origin === 'all') {
-          takeLegs(body); // the markers group every sent signal, announced or not
-        }
+      runPanelJob(out, outcomesUrl(period, side, origin) + '&limit=' + OUT_PAGE, function (body) {
+        const page = outcomesPage(body, OUT_PAGE, true);
         if (period === panels.period && side === panels.side && origin === panels.origin) {
-          out.data = body;
+          takeOutPage(page);
         }
       }).then(function () {
         safe(renderOutcomes); // the answer, or the error line
       });
     }
+    // The markers' leg ids: every sent signal of 7 days in one answer (the history's pages hold 50 rows only).
     const legs = panels.legs;
-    if (!markersFromOut && panelDue(legs, PANEL_EVERY_MS.legs)) {
+    if (panelDue(legs, PANEL_EVERY_MS.legs)) {
       runPanelJob(legs, outcomesUrl('7d', 'all', 'all'), takeLegs);
+    }
+    // «Шууд самбар»: the three newest announced signals and today's count, asked for on every screen
+    // (small answers: limit) so the screen is current the moment it shows.
+    const recent = panels.recent;
+    if (panelDue(recent, PANEL_EVERY_MS.recent)) {
+      runPanelJob(recent, outcomesUrl('all', 'all', 'announced') + '&limit=' + RECENT_ROWS, function (body) {
+        recent.data = outcomesAnswer(body, 'recent');
+      }).then(function () {
+        safe(renderRecent); // the answer, or the error line
+      });
+    }
+    const today = panels.today;
+    if (panelDue(today, PANEL_EVERY_MS.today)) {
+      runPanelJob(today, outcomesUrl('today', 'all', 'announced') + '&limit=' + TODAY_LIMIT, function (body) {
+        today.data = outcomesAnswer(body, 'today');
+      }).then(function () {
+        safe(renderToday);
+      });
     }
     const swing = panels.swing;
     const card = state.tick && state.tick.card;
@@ -4505,7 +5681,7 @@
     if (!swing.busy && (swing.signalKey !== signalKey || panelDue(swing, PANEL_EVERY_MS.swing))) {
       swing.signalKey = signalKey; // the agreement belongs to the signal on the card
       runPanelJob(swing, '/api/swing', function (body) {
-        if (!body || typeof body !== 'object') {
+        if (!body || typeof body !== 'object' || typeof body.available !== 'boolean') {
           throw new Error('swing: not the expected answer');
         }
         swing.data = body;
@@ -4526,8 +5702,23 @@
         renderNewsAll(); // the answer, or the error line
       });
     }
+    // «Ажиглалт: E1» on «Судалгаа»: all time, announced signals only (its "shadow" covers every row; one row is
+    // the smallest page).
+    const e1 = panels.e1;
+    if (wantsGrades() && panelDue(e1, PANEL_EVERY_MS.e1)) {
+      runPanelJob(e1, outcomesUrl('all', 'all', 'announced') + '&limit=1', function (body) {
+        const answer = outcomesAnswer(body, 'e1');
+        const shadow = answer.shadow && typeof answer.shadow === 'object' ? answer.shadow : null;
+        if (!shadow || !shadow.e1 || typeof shadow.e1 !== 'object') {
+          throw new Error('e1: not the expected answer');
+        }
+        e1.data = shadow.e1;
+      }).then(function () {
+        safe(renderShadow); // the answer, or the error line
+      });
+    }
     const grades = panels.grades;
-    if (panels.open && panelDue(grades, PANEL_EVERY_MS.grades)) {
+    if (wantsGrades() && panelDue(grades, PANEL_EVERY_MS.grades)) {
       runPanelJob(grades, '/api/stats', takeGrades).then(function () {
         safe(renderGrades); // the answer, or the error line
       });
@@ -4535,7 +5726,7 @@
     const bt = panels.bt;
     if (panelDue(bt, PANEL_EVERY_MS.backtest) && (bt.at === 0 || Date.now() - bt.at >= PANEL_EVERY_MS.backtest || bt.data === null || bt.error)) {
       runPanelJob(bt, '/api/backtest', function (body) {
-        if (!body || typeof body !== 'object') {
+        if (!body || typeof body !== 'object' || typeof body.available !== 'boolean') {
           throw new Error('backtest: not the expected answer');
         }
         bt.data = body;
@@ -4572,7 +5763,7 @@
   const ORIGIN_BADGES = {
     live: ['Зарласан', 'tag-info', 'Сервер ажиллаж байхад хаагдсан лаан дээр гарч, тэр даруй зарлагдсан (хуудас, хөтчийн мэдэгдэл, и-мэйл).'],
     late: ['Хоцорсон', 'tag-warn', 'Сервер шийдэх үед хүчинтэй хугацаа нь аль хэдийн дууссан: зарлаагүй.'],
-    replay: ['Дахин тооцсон', 'tag-neutral', 'Сервер асах үед түүхээс дахин тооцсон: энэ удаа зарлаагүй.'],
+    replay: ['Дахин тооцсон', 'tag-neutral', 'Сервер асах үед түүхээс дахин тооцсон: энэ удаа зарлаагүй, өмнөх ажиллалтад зарлагдсан байж магадгүй.'],
   };
   const ORIGIN_NAMES = { live: 'зарласан', late: 'хоцорсон', replay: 'дахин тооцсон' };
 
@@ -4651,16 +5842,152 @@
     return 'F1 ' + word(swing.f1) + ' · F2 ' + word(swing.f2);
   }
 
+  /* One origin's counts: the win rate, the average net R and the no-entry share, each with its n; never blended. */
+  function originCard(origin, stats) {
+    const card = el('div', 'origin-card');
+    card.setAttribute('data-origin', origin);
+    const head = el('div', 'origin-card-head');
+    head.append(originNode(origin), el('span', 'origin-card-total', countOf(stats.total) + ' дохио'));
+    const closed = countOf(stats.n_closed);
+    const rate = el('div', 'origin-card-line');
+    rate.append('Win rate ', el('strong', null, fmtPct(stats.win_rate)), ' (n = ' + closed + ' хаагдсан)');
+    const tone = toneOf(stats.avg_net_r);
+    const avg = el('div', 'origin-card-line');
+    avg.append('Дундаж цэвэр R ', el('strong', 'tone-' + (tone === 'zero' ? 'muted' : tone), fmtR(stats.avg_net_r)), ' (n = ' + closed + ')');
+    const share = el('div', 'origin-card-line');
+    share.append('Оролтгүй дууссан ', el('strong', null, fmtPct(stats.no_entry_share)));
+    const counts = el(
+      'div',
+      'origin-card-counts',
+      OUT_COUNTS.slice(1).map(function (item) { return item[1] + ' ' + countOf(stats[item[0]]); }).join(' · ')
+    );
+    card.append(head, rate, avg, share, counts);
+    return card;
+  }
+
+  /*
+   * The counts of «Дохионы түүх»: always the server's, over every row of the filter whatever page is drawn (stats,
+   * stats_by_origin), never worked out from the rows on screen. «Зарласан» and «Дахин тооцсон» (and «Хоцорсон»
+   * when there are any) each have their own card: one blended win rate is never shown.
+   */
+  function outStatsNodes(data, now) {
+    const stats = data.stats;
+    const by = data.stats_by_origin;
+    const announced = data.origin === 'announced';
+    const nodes = [];
+    const total = el('div', 'out-total');
+    total.append(el('strong', 'out-total-value', countOf(stats.total)), ' дохио энэ шүүлтүүрт · доорх тоо бүх хуудсыг хамарна');
+    nodes.push(total);
+    const cards = el('div', 'origin-cards');
+    if (announced) {
+      cards.appendChild(originCard('live', stats)); // the filter's own counts: the announced signals only
+    } else {
+      for (const origin of ['live', 'replay', 'late']) {
+        if (origin !== 'late' || by.late.total > 0) {
+          cards.appendChild(originCard(origin, by[origin]));
+        }
+      }
+    }
+    nodes.push(cards);
+    if (announced) {
+      nodes.push(
+        el(
+          'div',
+          'panel-note',
+          'Энд тоологдоогүй: дахин тооцсон ' + countOf(by.replay.total) + ', хоцорсон ' + countOf(by.late.total) +
+            ' дохио («Бүх гарал»-аар тус тусад нь харна).'
+        )
+      );
+    } else {
+      const sum = by.live.total + by.late.total + by.replay.total;
+      nodes.push(
+        el(
+          'div',
+          'panel-note',
+          'Гарал бүрийг тусад нь тоолсон: нэг нийлбэр win rate гаргахгүй.' + (by.late.total === 0 ? ' Хоцорсон дохио алга.' : '') +
+            (sum !== stats.total
+              ? ' Гарал нь тодорхойгүй ' + fmtCount(Math.max(0, stats.total - sum)) + ' мөр нийт тоонд орсон, гарлын тоонд ороогүй.'
+              : '')
+        )
+      );
+    }
+    const period = data.period && typeof data.period === 'object' ? data.period : {};
+    let span = pick(PERIOD_WORDS, period.name) || DASH;
+    if (isNum(period.start) && isNum(period.end)) {
+      // The end of today, 7 and 30 days is the moment of the answer: "now".
+      const end = isNum(now) && Math.abs(period.end - now) < 300 ? 'одоо' : fmtStamp(period.end, now);
+      span += ': ' + fmtStamp(period.start, now) + ' – ' + end + ' (' + zoneName() + ')';
+    }
+    const sideWords = data.side === 'BUY' ? 'зөвхөн BUY' : data.side === 'SELL' ? 'зөвхөн SELL' : 'BUY ба SELL';
+    nodes.push(
+      el(
+        'div',
+        'panel-note',
+        span + ' · ' + sideWords + ' · ' + originsText(data) +
+          ' · хаагдсан = ашигтай + алдагдалтай + тэнцсэн; win rate, дундаж R нь зөвхөн тэдгээр дээр; 95% интервал тооцоогүй: n цөөн бол хувь азаар их хэлбэлзэнэ'
+      )
+    );
+    return nodes;
+  }
+
+  /* One row of the table; its time is the button that opens the row's dialog (the whole row answers a click too). */
+  function outRowNode(row, i, now) {
+    const outcome = row.outcome && typeof row.outcome === 'object' ? row.outcome : {};
+    const tr = el('tr');
+    tr.setAttribute('data-i', String(i));
+    tr.setAttribute('data-id', row.id);
+    tr.title = 'Дохионы дэлгэрэнгүйг нээх';
+    const open = el('button', 'row-open', fmtStamp(row.signal_time, now));
+    open.type = 'button';
+    open.setAttribute(
+      'aria-label',
+      fmtDateTime(row.signal_time) + ' ' + (row.side === 'BUY' || row.side === 'SELL' ? row.side + ' ' : '') + 'дохионы дэлгэрэнгүйг нээх'
+    );
+    const tone = toneOf(outcome.net_r);
+    const net = el('span', 'tone-' + (tone === 'zero' ? 'muted' : tone), fmtR(outcome.net_r));
+    tr.append(
+      cell('time', open),
+      cell('', sideWord(row.side)),
+      cell('', outStateNode(outcome)),
+      cell('num', fmtPrice(row.zone_low) + EN_DASH + fmtPrice(row.zone_high)),
+      cell('num', fmtPrice(outcome.fill_price)),
+      cell('', exitText(outcome, now)),
+      cell('num', net),
+      cell('', referenceNode(row.reference, now)),
+      cell('', swingFlagsText(row.swing)),
+      cell('', originNode(row.origin)),
+      gradeCell(row)
+    );
+    return tr;
+  }
+
+  /* The line between page 1 (refreshed every minute) and the rows loaded with «Цааш» (as they came then). */
+  function outDividerNode(out, now) {
+    const tr = el('tr', 'out-divider');
+    const td = el(
+      'td',
+      null,
+      'Доорх мөрүүдийг «Цааш»-аар ' + (isNum(out.loadedAt) ? fmtStamp(out.loadedAt, now) + '-д ' : '') +
+        'ачаалсан, минут тутам шинэчлэгдэхгүй.'
+    );
+    td.colSpan = 11;
+    tr.appendChild(td);
+    return tr;
+  }
+
   function renderOutcomes() {
     const out = panels.out;
+    const more = panels.outMore;
     const data = out.data;
     const now = estimatedNow();
-    const key = JSON.stringify([data, state.offset, now === null ? '' : dayIndex(now), panels.open, out.error]);
+    const key = JSON.stringify([
+      data, out.rows, out.cursor, out.extra, out.loadedAt, out.note, out.error, out.okServer, more.busy, more.error,
+      state.offset, now === null ? '' : dayIndex(now),
+    ]);
     if (key === out.viewKey) {
       return;
     }
     out.viewKey = key;
-    const stats = data && data.stats && typeof data.stats === 'object' ? data.stats : null;
     show($('out-sim'), Boolean(data) && data.label === 'simulation');
     const cost = data && data.cost && typeof data.cost === 'object' ? data.cost : null;
     setText(
@@ -4670,91 +5997,612 @@
         : ''
     );
     const host = $('out-stats');
-    if (!stats) {
-      // The first answer for this choice: loading, or why it could not be had (not the same words).
+    const status = $('out-status');
+    const panel = $('outcomes');
+    if (panel) {
+      panel.classList.toggle('is-stale', Boolean(data && out.error));
+    }
+    if (!data) {
+      // The first answer for this choice: loading, or why it could not be had (not the same words, never «Хоосон»).
       host.replaceChildren(out.error ? panelErrorNode(out, 'Дохионы үр дүнг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
+      status.replaceChildren();
+      show(status, false);
+      $('out-rows').replaceChildren();
       show($('out-wrap'), false);
+      show($('out-pager'), false);
       show($('out-empty'), false);
-      renderShadow(null);
       return;
     }
-    const counts = el('div', 'out-counts');
-    for (const item of OUT_COUNTS) {
-      const box = el('div', 'out-count');
-      box.append(el('span', 'out-count-label', item[1]), el('span', 'out-count-value', countOf(stats[item[0]])));
-      counts.appendChild(box);
-    }
-    const closed = Number.isInteger(stats.n_closed) ? stats.n_closed : null;
-    const summary = el('div', 'out-summary');
-    const rate = el('span');
-    rate.append('Win rate ', el('strong', null, fmtPct(stats.win_rate)), ' (n = ' + (closed === null ? DASH : fmtCount(closed)) + ' хаагдсан)');
-    const avg = el('span');
-    avg.append('Дундаж цэвэр R ', el('strong', 'tone-' + (toneOf(stats.avg_net_r) === 'zero' ? 'muted' : toneOf(stats.avg_net_r)), fmtR(stats.avg_net_r)), ' (n = ' + (closed === null ? DASH : fmtCount(closed)) + ')');
-    const share = el('span');
-    share.append('Оролтгүй дууссан ', el('strong', null, fmtPct(stats.no_entry_share)));
-    summary.append(rate, avg, share);
-    const period = data.period && typeof data.period === 'object' ? data.period : {};
-    let span = pick(PERIOD_WORDS, period.name) || DASH;
-    if (isNum(period.start) && isNum(period.end)) {
-      // The end of today, 7 and 30 days is the moment of the answer: "now".
-      const end = isNum(now) && Math.abs(period.end - now) < 300 ? 'одоо' : fmtStamp(period.end, now);
-      span += ': ' + fmtStamp(period.start, now) + ' – ' + end + ' (' + zoneName() + ')';
-    }
-    const sideWords = data.side === 'BUY' ? 'зөвхөн BUY' : data.side === 'SELL' ? 'зөвхөн SELL' : 'BUY ба SELL';
-    const note = el(
-      'div',
-      'panel-note',
-      span + ' · ' + sideWords + ' · ' + originsText(data) +
-        ' · хаагдсан = ашигтай + алдагдалтай + тэнцсэн; win rate, дундаж R нь зөвхөн тэдгээр дээр'
-    );
-    const parts = [counts, summary, note];
+    // An answer is on screen: a failed refresh keeps it, marked «Хуучирсан» with the last success and a retry.
+    const notes = [];
     if (out.error) {
-      parts.unshift(panelErrorNode(out, 'Сүүлийн шинэчлэл амжилтгүй, доорх нь өмнөх хариу.'));
+      notes.push(staleNode(out, 'Дохионы үр дүнг шинэчилж чадсангүй; доорх тоо, мөр нь өмнөх хариу.'));
     }
-    host.replaceChildren.apply(host, parts);
+    if (out.note) {
+      notes.push(el('div', 'panel-note out-note', out.note));
+    }
+    status.replaceChildren.apply(status, notes);
+    show(status, notes.length > 0);
+    host.replaceChildren.apply(host, outStatsNodes(data, now));
 
-    const rows = Array.isArray(data.rows) ? data.rows.filter(function (row) { return row && typeof row === 'object'; }) : [];
-    const shown = rows.slice(0, OUT_ROWS_SHOWN);
+    const rows = out.rows || [];
     const body = $('out-rows');
-    body.replaceChildren.apply(
-      body,
-      shown.map(function (row, i) {
+    const active = document.activeElement;
+    const focusedTr = active && active.closest && body.contains && body.contains(active) ? active.closest('tr[data-id]') : null;
+    const focusedId = focusedTr ? focusedTr.getAttribute('data-id') : null;
+    const fromPage = data.rows.length; // the first rows are the newest page 1
+    const list = [];
+    rows.forEach(function (row, i) {
+      if (out.extra && i === fromPage && i > 0) {
+        list.push(outDividerNode(out, now));
+      }
+      list.push(outRowNode(row, i, now));
+    });
+    body.replaceChildren.apply(body, list);
+    if (focusedId !== null) {
+      // The keyboard stays on the same signal's row after a refresh drew the table again.
+      for (const tr of body.querySelectorAll('tr[data-id]')) {
+        const button = tr.getAttribute('data-id') === focusedId ? tr.querySelector('.row-open') : null;
+        if (button) {
+          try {
+            button.focus({ preventScroll: true });
+          } catch (error) {
+            button.focus();
+          }
+          break;
+        }
+      }
+    }
+    show($('out-wrap'), rows.length > 0);
+
+    // «1–50 / нийт N» and «Цааш» (the next 50 under these; the counts above never change with the page).
+    const canMore = rows.length > 0 && typeof out.cursor === 'string';
+    setText($('out-count'), rows.length ? '1' + EN_DASH + fmtCount(rows.length) + ' / нийт ' + fmtCount(data.rows_total) : '');
+    const moreButton = $('out-more');
+    if (moreButton) {
+      // Not disabled while loading (a disabled button drops the keyboard focus): aria-disabled, and loadMore waits.
+      moreButton.setAttribute('aria-disabled', more.busy ? 'true' : 'false');
+      setText(moreButton, more.busy ? 'Ачаалж байна…' : more.error ? 'Дахин оролдох' : 'Цааш');
+      moreButton.title = 'Дараагийн ' + OUT_PAGE + ' мөр';
+      show(moreButton, canMore);
+    }
+    const moreMessage = $('out-more-msg');
+    if (moreMessage) {
+      moreMessage.className = more.error && canMore ? 'result is-bad' : 'result';
+      setText(moreMessage, more.error && canMore ? 'Дараагийн ' + OUT_PAGE + ' мөрийг авч чадсангүй. ' + panelErrorText(more.error) : '');
+    }
+    show($('out-pager'), rows.length > 0);
+
+    // «Хоосон» only after a successful answer with no rows, with a way out of the filter.
+    const widest = data.period && data.period.name === 'all' && data.side === 'all' && data.origin === 'all';
+    setText(
+      $('out-empty-text'),
+      'Хоосон: ' +
+        (data.origin === 'announced'
+          ? 'энэ шүүлтүүрт зарласан дохио алга. «Бүх гарал»-ыг сонговол хоцорсон, дахин тооцсон дохио ч харагдана.'
+          : widest
+            ? 'журналд дохио хараахан алга.'
+            : 'энэ шүүлтүүрт дохио алга.')
+    );
+    show($('out-reset'), !widest);
+    show($('out-empty'), rows.length === 0);
+
+    if (outDialog.row && feedKey(outDialog.feed) === feedKey(data.feed)) {
+      // The dialog shows the newest answer's copy of its row (an open trade may have closed meanwhile); only from the
+      // same feed (another feed's row with the same id is another signal). renderOutDialog redraws only on a change.
+      const fresh = rows.find(function (row) { return row.id === outDialog.row.id; });
+      if (fresh && fresh !== outDialog.row) {
+        outDialog.row = fresh;
+        safe(renderOutDialog);
+      }
+    }
+    safe(markFocusedRows);
+  }
+
+  // ----- a row's dialog («Дохионы дэлгэрэнгүй») and «График дээр харах»
+
+  const outDialog = { row: null, feed: null, opener: null, noReturn: false, viewKey: null };
+
+  /* "+20.00" / "−15.30": a level's distance from the price it was measured from. */
+  function signedFrom(level, base) {
+    return isNum(level) && isNum(base) ? fmtSigned(level - base, 2) : DASH;
+  }
+
+  function costWords(costs, slDistance) {
+    if (!isNum(costs)) {
+      return DASH;
+    }
+    return costs.toFixed(2) + ' USD/oz' + (isNum(slDistance) && slDistance > 0 ? ' (≈ ' + (costs / slDistance).toFixed(2) + ' R)' : '');
+  }
+
+  function fillWords(outcome) {
+    if (isNum(outcome.fill_price)) {
+      return fmtPrice(outcome.fill_price) + (isNum(outcome.fill_time) ? ' · ' + fmtDateTime(outcome.fill_time) : '');
+    }
+    if (outcome.state === 'no_entry') {
+      return 'Ороогүй: хүчинтэй хугацаанд үнэ орох бүсэд хүрээгүй';
+    }
+    if (outcome.state === 'pending_entry') {
+      return 'Хараахан ороогүй: үнэ орох бүсэд хүрэхийг хүлээж байна';
+    }
+    return DASH;
+  }
+
+  function exitWords(outcome) {
+    const reason = pick(EXIT_WORDS, outcome.exit_reason);
+    if (reason && isNum(outcome.exit_price)) {
+      return reason + ' · ' + fmtPrice(outcome.exit_price) + (isNum(outcome.exit_time) ? ' · ' + fmtDateTime(outcome.exit_time) : '');
+    }
+    return outcome.state === 'open' ? 'Хараахан гараагүй (нээлттэй)' : DASH;
+  }
+
+  /* How the outcome was settled: on M15 candles, with M1 candles, or why it is uncertain. */
+  function settleWords(outcome) {
+    if (outcome.state === 'uncertain') {
+      return (
+        'Тодорхойгүй: ' + (pick(UNCERTAIN_WHY, outcome.uncertain_reason) || 'Лаагаар үр дүнг шийдэж чадаагүй.') +
+        (isNum(outcome.uncertain_time) ? ' (' + fmtDateTime(outcome.uncertain_time) + ')' : '')
+      );
+    }
+    if (outcome.resolved_by === 'M1') {
+      return 'M1 лаагаар: нэг M15 лаанд хоёр үйл явдал давхцсаныг 1 минутын лаагаар шийдсэн';
+    }
+    if (outcome.resolved_by === 'M15') {
+      return 'M15 лаагаар';
+    }
+    return outcome.state === 'open' || outcome.state === 'pending_entry' ? 'Хараахан шийдэгдээгүй' : DASH;
+  }
+
+  function feedWords(row, feed) {
+    const f = feed && typeof feed === 'object' ? feed : {};
+    const source = typeof row.source === 'string' && row.source !== '' ? row.source : typeof f.source === 'string' ? f.source : '';
+    const parts = [pick(SOURCE_NAMES, source) || source, f.symbol, f.timeframe].filter(function (part) {
+      return typeof part === 'string' && part !== '';
+    });
+    return parts.length ? parts.join(' · ') : DASH;
+  }
+
+  function detailItem(list, term, value) {
+    list.appendChild(el('dt', null, term));
+    const dd = el('dd');
+    for (const part of Array.isArray(value) ? value : [value]) {
+      dd.append(part);
+    }
+    list.appendChild(dd);
+  }
+
+  /*
+   * The dialog's content for one journal row, textContent only: the time in the display zone, the origin, the entry
+   * zone and the reference entry, the simulation's TP / SL (from the fill) and the reference TP / SL with their
+   * distances, the fill, the exit, net and gross R with the cost, how it was settled (M1, or why uncertain), the
+   * reference touch apart (never counted), the stored grade and the feed.
+   */
+  function outDetailNodes(row, feed, now) {
+    const outcome = row.outcome && typeof row.outcome === 'object' ? row.outcome : {};
+    const chips = el('div', 'dialog-chips');
+    chips.append(sideWord(row.side), outStateNode(outcome), originNode(row.origin), el('span', 'tag tag-warn', 'Симуляц · бодит арилжаа биш'));
+    const list = el('dl', 'detail-list');
+    detailItem(
+      list,
+      'Цаг',
+      fmtDateTime(row.signal_time) + ' (' + zoneName() + ')' +
+        (isNum(row.expires_at) ? ' · хүчинтэй ' + fmtStamp(row.expires_at, row.signal_time) + ' хүртэл' : '')
+    );
+    const badge = pick(ORIGIN_BADGES, row.origin);
+    detailItem(list, 'Гарал', [originNode(row.origin), ' ' + (badge ? badge[2] : 'Гарал тодорхойгүй.')]);
+    detailItem(list, 'Орох бүс', fmtPrice(row.zone_low) + EN_DASH + fmtPrice(row.zone_high) + ' · жишиг үнэ ' + fmtPrice(row.entry));
+    if (isNum(outcome.fill_price)) {
+      detailItem(
+        list,
+        'TP / SL (симуляц, орсон үнээс)',
+        'TP ' + fmtPrice(outcome.take_profit) + ' (' + signedFrom(outcome.take_profit, outcome.fill_price) + ') · SL ' +
+          fmtPrice(outcome.stop_loss) + ' (' + signedFrom(outcome.stop_loss, outcome.fill_price) + ')'
+      );
+    }
+    detailItem(
+      list,
+      'TP / SL (жишиг үнээс)',
+      'TP ' + fmtPrice(row.tp) + ' (' + signedFrom(row.tp, row.entry) + ') · SL ' + fmtPrice(row.sl) + ' (' + signedFrom(row.sl, row.entry) + ')'
+    );
+    detailItem(list, 'Орсон', fillWords(outcome));
+    detailItem(list, 'Гарсан', exitWords(outcome));
+    const tone = toneOf(outcome.net_r);
+    detailItem(list, 'Үр дүн', [
+      'цэвэр ',
+      el('strong', 'tone-' + (tone === 'zero' ? 'muted' : tone), fmtR(outcome.net_r)),
+      ' · бохир ' + fmtR(outcome.gross_r) + ' · зардал ' + costWords(outcome.costs, row.sl_distance),
+    ]);
+    detailItem(list, 'Шийдсэн', settleWords(outcome));
+    detailItem(list, 'Жишиг түвшний хүрэлт', [referenceNode(row.reference, now), ' · ашиг, алдагдлын тоонд орохгүй']);
+    detailItem(list, 'Зэрэглэл', gradeTitle(row) || DASH);
+    detailItem(list, 'Эх үүсвэр', feedWords(row, feed));
+    return [
+      chips,
+      list,
+      el('p', 'panel-note', 'Симуляц: эх үүсвэрийн M15 лаан дээрх тооцоо, брокер дээрх бодит арилжаа биш.'),
+    ];
+  }
+
+  /*
+   * Why a journal row cannot go on the chart: its feed is not the one the chart draws ('' when it is, or when the
+   * chart's feed is not known yet). The row's own source first, then the answer's feed (source, symbol, the signal
+   * timeframe).
+   */
+  function rowFeedProblem(row, feed) {
+    const f = feed && typeof feed === 'object' ? feed : {};
+    const own = typeof row.source === 'string' && row.source !== '' ? row.source : '';
+    const ownSymbol = typeof row.source_symbol === 'string' && row.source_symbol !== '' ? row.source_symbol : '';
+    const otherSource = own && typeof f.source === 'string' && f.source !== '' && own !== f.source;
+    const otherSymbol = ownSymbol && typeof f.symbol === 'string' && f.symbol !== '' && ownSymbol !== f.symbol;
+    if (otherSource || otherSymbol) {
+      // The row and the answer it came with disagree: never drawn, whatever the chart shows.
+      return 'Энэ дохио өөр эх үүсвэрийнх (' + (own || f.source) + (ownSymbol ? ' ' + ownSymbol : '') + '): график дээр зурахгүй.';
+    }
+    const words = feedMismatch({ source: own || f.source, symbol: ownSymbol || f.symbol });
+    if (words) {
+      return words;
+    }
+    if (typeof f.timeframe === 'string' && f.timeframe !== '' && state.timeframe && f.timeframe !== state.timeframe) {
+      return 'Энэ дохио ' + f.timeframe + ' дүрмийнх, одоогийн дохионы дүрэм ' + state.timeframe + ': график дээр зурахгүй.';
+    }
+    return '';
+  }
+
+  /*
+   * The dialog's body, rebuilt only when what it says changes (the row's data, its feed, the display zone or the
+   * day its times are written against): a minute refresh brings new row objects with the same data, and rebuilding
+   * the body each time would move a screen reader back to its start.
+   */
+  function renderOutDialog() {
+    const body = $('out-dialog-body');
+    if (!body || !outDialog.row) {
+      return;
+    }
+    const now = estimatedNow();
+    const key = JSON.stringify([outDialog.row, outDialog.feed, state.offset, now === null ? '' : dayIndex(now)]);
+    if (key === outDialog.viewKey) {
+      return;
+    }
+    outDialog.viewKey = key;
+    body.replaceChildren.apply(body, outDetailNodes(outDialog.row, outDialog.feed, now));
+  }
+
+  function focusNode(node) {
+    if (node && typeof node.focus === 'function') {
+      try {
+        node.focus({ preventScroll: true });
+      } catch (error) {
+        node.focus();
+      }
+    }
+  }
+
+  /*
+   * A button that goes away once it has done its work (drawn again with its panel, or hidden: «Дахин оролдох», the
+   * focus bar's buttons, «Шүүлтүүр цэвэрлэх») would drop the keyboard to the page's start. keepFocusAfter(button,
+   * target): once the clicked button is gone (removed, or under [hidden]) the focus goes to target(), a node near it
+   * that stays, unless the reader has moved the focus on meanwhile. It watches FOCUS_KEEP_MS at most.
+   */
+  const FOCUS_KEEP_MS = 60000;
+  const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
+
+  function goneNode(node) {
+    return !node.isConnected || Boolean(node.closest('[hidden]'));
+  }
+
+  function keepFocusAfter(button, target) {
+    if (!button || typeof window.MutationObserver !== 'function' || !document.body) {
+      return;
+    }
+    const until = Date.now() + FOCUS_KEEP_MS;
+    const observer = new window.MutationObserver(function () {
+      if (Date.now() > until) {
+        observer.disconnect();
+        return;
+      }
+      if (!goneNode(button)) {
+        return;
+      }
+      observer.disconnect();
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== button) {
+        return; // the reader went on elsewhere
+      }
+      const next = target();
+      if (next && !goneNode(next)) {
+        if (!next.matches(FOCUSABLE)) {
+          next.setAttribute('tabindex', '-1'); // a panel taking the focus in place of its button
+        }
+        focusNode(next);
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  }
+
+  /* «Дахин оролдох» (every one has .retry-btn): afterwards the panel's new «Дахин оролдох» when it failed again, else
+     the panel itself (the nearest shown node with an id around the button, whose content was drawn again). */
+  function keepRetryFocus(button) {
+    let host = button.parentElement;
+    while (host && !host.id) {
+      host = host.parentElement;
+    }
+    keepFocusAfter(button, function () {
+      let node = host;
+      while (node && (!node.id || goneNode(node))) {
+        node = node.parentElement;
+      }
+      if (!node) {
+        return null;
+      }
+      const again = node.querySelector('.retry-btn');
+      return again && again !== button && !goneNode(again) ? again : node;
+    });
+  }
+
+  /* Any click on a «Дахин оролдох» (seen first, in the capture phase, before its own handler draws anything). */
+  function onRetryClick(event) {
+    const button = event.target && event.target.closest ? event.target.closest('.retry-btn') : null;
+    if (button) {
+      keepRetryFocus(button);
+    }
+  }
+
+  /* A row picked (its time button, or anywhere on the row): its dialog opens; the focus goes to its title. */
+  function openOutDialog(row, opener) {
+    const dialog = $('out-dialog');
+    if (!dialog || !row) {
+      return;
+    }
+    outDialog.row = row;
+    outDialog.feed = panels.out.data ? panels.out.data.feed : null;
+    outDialog.opener = opener || null;
+    outDialog.noReturn = false;
+    outDialog.viewKey = null; // drawn afresh for the row picked
+    renderOutDialog();
+    const message = $('out-dialog-msg');
+    if (message) {
+      message.className = 'result';
+      setText(message, '');
+    }
+    if (!dialog.open) {
+      if (typeof dialog.showModal === 'function') {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute('open', '');
+      }
+    }
+    focusNode($('out-dialog-title'));
+  }
+
+  /* noReturn: the focus does not go back to the row (the chart was asked for, or another screen shows). */
+  function closeOutDialog(noReturn) {
+    const dialog = $('out-dialog');
+    if (!dialog || !dialog.open) {
+      return;
+    }
+    outDialog.noReturn = Boolean(noReturn);
+    if (typeof dialog.close === 'function') {
+      dialog.close(); // its 'close' event: onOutDialogClose
+    } else {
+      dialog.removeAttribute('open');
+      onOutDialogClose();
+    }
+  }
+
+  /* The dialog closed (Esc, «Хаах», a click beside it): the focus goes back to the row that opened it, or to the
+     same signal's row when the table was drawn again meanwhile. */
+  function onOutDialogClose() {
+    const back = !outDialog.noReturn && screenShown('history');
+    const opener = outDialog.opener;
+    const id = outDialog.row ? outDialog.row.id : null;
+    outDialog.row = null;
+    outDialog.feed = null;
+    outDialog.opener = null;
+    outDialog.noReturn = false;
+    outDialog.viewKey = null;
+    if (!back) {
+      return;
+    }
+    let target = opener && opener.isConnected ? opener : null;
+    if (!target && id !== null) {
+      for (const tr of $('out-rows').querySelectorAll('tr[data-id]')) {
+        if (tr.getAttribute('data-id') === id) {
+          target = tr.querySelector('.row-open');
+          break;
+        }
+      }
+    }
+    focusNode(target || $('out-wrap'));
+  }
+
+  /*
+   * «График дээр харах»: refused in words when the row's feed is not the chart's (rowFeedProblem); otherwise the
+   * dialog closes, «Шууд самбар» opens and the chart moves to the signal and draws its fill, TP, SL and exit
+   * (focusSignal), switching to M15 or the shortest interval that holds the time when the one on screen does not.
+   */
+  function onOutDialogChart() {
+    const row = outDialog.row;
+    if (!row) {
+      return;
+    }
+    const refused = rowFeedProblem(row, outDialog.feed) || (focusRowOf(row) ? '' : 'Энэ мөрөнд график дээр зурах түвшин дутуу байна.');
+    if (refused) {
+      const message = $('out-dialog-msg');
+      if (message) {
+        message.className = 'result is-bad';
+        setText(message, refused);
+      }
+      announce(refused);
+      return;
+    }
+    closeOutDialog(true);
+    showOnChart(row, { autoTf: true });
+  }
+
+  function onOutRowPick(event) {
+    const target = event.target && event.target.closest ? event.target.closest('tr[data-i]') : null;
+    if (!target) {
+      return;
+    }
+    const row = panels.out.rows ? panels.out.rows[Number(target.getAttribute('data-i'))] : null;
+    if (row) {
+      openOutDialog(row, target.querySelector('.row-open') || target);
+    }
+  }
+
+  // ----- «Шууд самбар»: «Сүүлийн дохио» and «Өнөөдрийн дохио» (the journal, announced signals only)
+
+  /*
+   * Why the signals of a journal answer cannot go on the chart: their feed ({source, symbol}) is not the one
+   * the chart draws (state.source). '' when it is the same, or when either side is not known yet (the
+   * journal serves the running feed only, so a difference is the exception, never assumed).
+   */
+  function feedMismatch(feed) {
+    if (!feed || typeof feed !== 'object' || !state.source.name) {
+      return '';
+    }
+    const source = typeof feed.source === 'string' ? feed.source : '';
+    const symbol = typeof feed.symbol === 'string' ? feed.symbol : '';
+    const otherSource = source !== '' && source !== state.source.name;
+    const otherSymbol = symbol !== '' && state.source.symbol !== '' && symbol !== state.source.symbol;
+    if (!otherSource && !otherSymbol) {
+      return '';
+    }
+    return (
+      'Энэ дохио өөр эх үүсвэрийнх (' + (source || DASH) + (symbol ? ' ' + symbol : '') + '), график ' + sourceFull() +
+      ' ханшийг харуулж байна: график дээр зурахгүй.'
+    );
+  }
+
+  /* «Сүүлийн дохио»: the three newest announced signals with their simulated state; a row moves the chart to it. */
+  function renderRecent() {
+    const job = panels.recent;
+    const host = $('recent-body');
+    if (!host) {
+      return;
+    }
+    const data = job.data;
+    const now = estimatedNow();
+    const key = JSON.stringify([
+      data ? [data.rows, data.feed] : null, job.error, job.okServer, state.offset, now === null ? '' : dayIndex(now),
+    ]);
+    if (key === job.viewKey) {
+      return;
+    }
+    job.viewKey = key;
+    if (!data) {
+      // Never answered yet: loading, or why it could not be had (not the same words, and never «empty»).
+      job.rows = null;
+      host.replaceChildren(job.error ? panelErrorNode(job, 'Сүүлийн дохиог авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
+      return;
+    }
+    const parts = [];
+    if (job.error) {
+      parts.push(staleNode(job, 'Сүүлийн дохиог шинэчилж чадсангүй.'));
+    }
+    const rows = data.rows.filter(function (row) { return row && typeof row === 'object'; }).slice(0, RECENT_ROWS);
+    job.rows = rows;
+    if (!rows.length) {
+      parts.push(el('div', 'empty', 'Хоосон: сервер зарласан дохио хараахан алга.'));
+    } else {
+      const table = el('table', 'table recent-table is-clickable');
+      const headRow = el('tr');
+      for (const item of [
+        ['Цаг', '', 'Дохио гарсан цаг (' + zoneName() + ')'],
+        ['Чиглэл', '', ''],
+        ['Симуляц', '', 'Энэ дохиогоор орсон бол юу болох байсан (бодит арилжаа биш)'],
+        ['Цэвэр R', 'num', 'Зардал хассан үр дүн, R-ээр: 1R = SL-д хүрвэл алдах хэмжээ'],
+      ]) {
+        const th = el('th', item[1], item[0]);
+        th.scope = 'col';
+        if (item[2]) {
+          th.title = item[2];
+        }
+        headRow.appendChild(th);
+      }
+      const head = el('thead');
+      head.appendChild(headRow);
+      const body = el('tbody');
+      rows.forEach(function (row, i) {
         const outcome = row.outcome && typeof row.outcome === 'object' ? row.outcome : {};
         const tr = el('tr');
         tr.setAttribute('data-i', String(i));
-        tr.setAttribute('tabindex', '0');
         tr.title = 'Графикт энэ дохиог харуулах';
         const net = el('span', 'tone-' + (toneOf(outcome.net_r) === 'zero' ? 'muted' : toneOf(outcome.net_r)), fmtR(outcome.net_r));
         tr.append(
-          cell('time', fmtStamp(row.signal_time, now)),
+          cell('time', rowChartButton(row.signal_time, row.side, now)),
           cell('', sideWord(row.side)),
           cell('', outStateNode(outcome)),
-          cell('num', fmtPrice(row.zone_low) + EN_DASH + fmtPrice(row.zone_high)),
-          cell('num', fmtPrice(outcome.fill_price)),
-          cell('', exitText(outcome, now)),
-          cell('num', net),
-          cell('', referenceNode(row.reference, now)),
-          cell('', swingFlagsText(row.swing)),
-          cell('', originNode(row.origin)),
-          gradeCell(row)
+          cell('num', net)
         );
-        return tr;
-      })
-    );
-    out.rows = shown;
-    show($('out-wrap'), shown.length > 0);
-    const empty = $('out-empty');
-    setText(
-      empty,
-      rows.length === 0
-        ? (data.origin === 'announced' ? 'Энэ хугацаанд зарласан дохио алга. «Бүгд»-ийг сонговол хоцорсон, дахин тооцсон дохио ч харагдана.' : 'Энэ хугацаанд илгээгдсэн дохио алга.')
-        : rows.length > shown.length
-          ? 'Сүүлийн ' + shown.length + ' мөрийг харуулж байна (нийт ' + rows.length + '). Тоонууд бүгдийг хамарна.'
-          : ''
-    );
-    show(empty, rows.length === 0 || rows.length > shown.length);
-    renderShadow(data);
+        body.appendChild(tr);
+      });
+      table.append(head, body);
+      const wrap = el('div', 'table-wrap');
+      wrap.appendChild(table);
+      parts.push(wrap);
+    }
+    host.replaceChildren.apply(host, parts);
     safe(markFocusedRows);
+  }
+
+  /* A row of «Сүүлийн дохио» picked: the chart moves to it, unless it belongs to another feed (said in words). */
+  function onRecentPick(event) {
+    const target = event.target && event.target.closest ? event.target.closest('tr[data-i]') : null;
+    if (!target) {
+      return;
+    }
+    const job = panels.recent;
+    const row = job.rows ? job.rows[Number(target.getAttribute('data-i'))] : null;
+    if (!row) {
+      return;
+    }
+    const message = $('recent-msg');
+    const refused = feedMismatch(job.data && job.data.feed);
+    if (refused) {
+      if (message) {
+        message.className = 'result is-bad';
+        setText(message, refused);
+      }
+      announce(refused);
+      return;
+    }
+    if (message) {
+      message.className = 'result';
+      setText(message, '');
+    }
+    showOnChart(row);
+  }
+
+  /* «Өнөөдрийн дохио»: today's announced signals from the journal (not the in-memory log with its replay). */
+  function renderToday() {
+    const job = panels.today;
+    const data = job.data;
+    const rows = data ? data.rows.filter(function (row) { return row && typeof row === 'object'; }) : [];
+    let total = DASH;
+    let split = job.error ? 'Өнөөдрийн тоог авч чадсангүй.' : 'Ачаалж байна';
+    if (data) {
+      let buy = 0;
+      let sell = 0;
+      for (const row of rows) {
+        if (row.side === 'BUY') {
+          buy += 1;
+        } else if (row.side === 'SELL') {
+          sell += 1;
+        }
+      }
+      total = countOf(data.stats.total);
+      const all = Number.isInteger(data.rows_total) ? data.rows_total : rows.length;
+      split = buy + ' BUY · ' + sell + ' SELL' + (all > rows.length ? ' (эхний ' + rows.length + ' мөрөөр)' : '');
+    }
+    setText($('today-total'), total);
+    setText($('today-split'), split);
+    const tile = $('today-tile');
+    if (tile) {
+      tile.classList.toggle('is-stale', Boolean(job.error && data));
+    }
+    setText($('today-stale-text'), job.error ? (data ? staleWords(job) + '. ' : '') + panelErrorText(job.error) : '');
+    show($('today-stale'), Boolean(job.error));
   }
 
   // ----- «Ажиглалт: E1» (GET /api/outcomes "shadow"; observed only, never announced)
@@ -4772,14 +6620,33 @@
     return line;
   }
 
-  function renderShadow(data) {
+  /*
+   * «Ажиглалт: E1» on «Судалгаа», from its own request (all time, announced signals only: the scope is said on the
+   * card). Loading, a failure without data (with «Дахин оролдох») and a stale answer are each said in words.
+   */
+  function renderShadow() {
+    const job = panels.e1;
     const box = $('out-shadow');
-    const shadow = data && data.shadow && typeof data.shadow === 'object' ? data.shadow : null;
-    const e1 = shadow && shadow.e1 && typeof shadow.e1 === 'object' ? shadow.e1 : null;
-    if (!e1 || e1.announced !== false) {
-      box.replaceChildren();
-      show(box, false);
+    if (!box) {
       return;
+    }
+    const e1 = job.data;
+    const key = JSON.stringify([e1, job.error, job.okServer, state.offset]);
+    if (key === job.viewKey) {
+      return;
+    }
+    job.viewKey = key;
+    if (!e1) {
+      box.replaceChildren(job.error ? panelErrorNode(job, 'E1 ажиглалтыг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
+      return;
+    }
+    if (e1.announced !== false) {
+      box.replaceChildren(el('div', 'empty', 'Серверийн хариу E1-ийг «зарлагдахгүй» гэж заагаагүй тул харуулахгүй.'));
+      return;
+    }
+    const nodes = [];
+    if (job.error) {
+      nodes.push(staleNode(job, 'E1 ажиглалтыг шинэчилж чадсангүй.'));
     }
     const tp = isNum(e1.tp_atr) ? e1.tp_atr.toFixed(1) : DASH;
     const head = el('div', 'shadow-head');
@@ -4787,7 +6654,7 @@
     const tag = el('span', 'tag tag-neutral', 'Зөвхөн хэмжилт');
     tag.title = 'Энэ хувилбар дохио үүсгэхгүй, өөрчлөхгүй; карт, мэдэгдэл, и-мэйл, графикийн тэмдэглэгээ байхгүй.';
     head.appendChild(tag);
-    const nodes = [head];
+    nodes.push(head);
     nodes.push(
       el(
         'div',
@@ -4806,7 +6673,9 @@
       rows.append(shadowLine('E1', stats), shadowLine('Одоогийн дүрэм (ижил дохио дээр)', main));
       nodes.push(rows);
       const closed = Number.isInteger(stats.n_closed) ? stats.n_closed : 0;
-      nodes.push(el('div', 'shadow-note', 'Одоогоор ' + fmtCount(closed) + ' / ' + SHADOW_ENOUGH + ' хаагдсан (энэ хугацааны шүүлтүүрээр).'));
+      nodes.push(
+        el('div', 'shadow-note', 'Одоогоор ' + fmtCount(closed) + ' / ' + SHADOW_ENOUGH + ' хаагдсан (бүх хугацаа, зөвхөн зарласан дохио; интервал тооцоогүй · n = ' + fmtCount(closed) + ').')
+      );
     }
     nodes.push(
       el('div', null, 'Энэ нь баталгаа биш: шинэ өгөгдөл цуглуулж байна. Хангалттай (100-аас дээш хаагдсан) болохоос өмнө дүгнэлт хийхгүй.')
@@ -4819,14 +6688,27 @@
       )
     );
     box.replaceChildren.apply(box, nodes);
-    show(box, true);
   }
 
   // ----- «Зэрэглэлээр» (GET /api/stats "by_grade"; /api/outcomes has no grade filter, so the split is the server's)
 
+  /*
+   * GET /api/stats answers 200 with by_grade {available: false, reason: "journal_unavailable"} when the journal cannot
+   * be read. That is a failure of this request, not an answer: thrown as one (the code says why), so the last good
+   * table stays, marked «Хуучирсан» with «Дахин оролдох», and without one the error line shows (never «no grades»).
+   */
   function takeGrades(body) {
     const block = body && typeof body === 'object' ? body.by_grade : null;
     if (!block || typeof block !== 'object' || typeof block.available !== 'boolean') {
+      throw new Error('stats: not the expected answer');
+    }
+    if (block.available !== true) {
+      const failure = new Error('stats: by_grade not available');
+      failure.status = 503;
+      failure.code = typeof block.reason === 'string' && block.reason.length <= 40 ? block.reason : 'journal_unavailable';
+      throw failure;
+    }
+    if (block.grades !== undefined && (block.grades === null || typeof block.grades !== 'object')) {
       throw new Error('stats: not the expected answer');
     }
     panels.grades.data = block;
@@ -4858,7 +6740,7 @@
     const job = panels.grades;
     const box = $('out-grades');
     const data = job.data;
-    const key = JSON.stringify([data, job.error, state.offset]);
+    const key = JSON.stringify([data, job.error, job.okServer, state.offset]);
     if (key === job.viewKey) {
       return;
     }
@@ -4867,16 +6749,15 @@
     const head = el('div', 'shadow-head');
     head.appendChild(el('span', null, 'Зэрэглэлээр: зарласан дохионы симуляц'));
     const tag = el('span', 'tag tag-neutral', 'Бүх хугацаа');
-    tag.title = 'Дээрх хугацаа, BUY / SELL, гарлын сонголт энэ хэсэгт хамаарахгүй: зөвхөн танд зарласан дохио, бүх хугацаа.';
+    tag.title = '«Дохионы түүх» дэлгэцийн хугацаа, BUY / SELL, гарлын шүүлтүүр энд хамаарахгүй: зөвхөн танд зарласан дохио, бүх хугацаа.';
     head.appendChild(tag);
     nodes.push(head);
+    box.classList.toggle('is-stale', Boolean(data && job.error));
     if (!data) {
       nodes.push(job.error ? panelErrorNode(job, 'Зэрэглэлийн статистикийг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
-    } else if (data.available !== true) {
-      nodes.push(el('div', 'empty', 'Дохионы журналыг уншиж чадсангүй: зэрэглэлийн статистик одоогоор алга.'));
     } else {
       if (job.error) {
-        nodes.push(panelErrorNode(job, 'Сүүлийн шинэчлэл амжилтгүй, доорх нь өмнөх хариу.'));
+        nodes.push(staleNode(job, 'Зэрэглэлийн статистикийг шинэчилж чадсангүй, доорх нь өмнөх хариу.'));
       }
       const started = isNum(data.grades_started_at) ? fmtDateTime(data.grades_started_at) + ' (' + zoneName() + ')' : null;
       const legacy = Number.isInteger(data.legacy_signals) ? data.legacy_signals : 0;
@@ -4885,7 +6766,7 @@
           'div',
           'shadow-note',
           'Зэрэглэлийг зөвхөн одооноос хэмжинэ' + (started ? ': ' + started + '-аас хойш шийдэгдсэн дохио.' : '.') +
-            (legacy > 0 ? ' Түүнээс өмнөх ' + fmtCount(legacy) + ' дохио (Phase 8-аас өмнөх, B) тоологдохгүй.' : '')
+            (legacy > 0 ? ' Түүнээс өмнөх ' + fmtCount(legacy) + ' дохио (зэрэглэл эхлэхээс өмнөх, B) тоологдохгүй.' : '')
         )
       );
       const graded = Number.isInteger(data.graded_signals) ? data.graded_signals : 0;
@@ -4897,7 +6778,7 @@
         const thead = el('thead');
         const hr = el('tr');
         hr.append(
-          gradeHeadCell('Зэрэглэл', 'Сигнал шийдэгдэх үед тогтоосон зэрэглэл'),
+          gradeHeadCell('Зэрэглэл', 'Дохио шийдэгдэх үед тогтоосон зэрэглэл'),
           gradeHeadCell('Дохио', 'Энэ зэрэглэлтэй зарласан дохионы тоо'),
           gradeHeadCell('Хаагдсан', 'Ашигтай + алдагдалтай + тэнцсэн'),
           gradeHeadCell('Win rate', 'Хаагдсан дохионы ашигтайн хувь'),
@@ -4927,6 +6808,13 @@
         const wrap = el('div', 'table-wrap');
         wrap.appendChild(table);
         nodes.push(wrap);
+        // The server gives counts, rates and averages per grade, no interval: n is said, nothing is made up.
+        const closed = GRADE_LETTERS.map(function (letter) {
+          const item = pick(grades, letter);
+          const stats = item && item.stats && typeof item.stats === 'object' ? item.stats : {};
+          return letter + ' n = ' + countOf(stats.n_closed);
+        });
+        nodes.push(el('div', 'shadow-note', 'Интервал тооцоогүй · хаагдсан ' + closed.join(', ') + '.'));
       }
       nodes.push(
         el('div', 'shadow-note', 'Зэрэглэл нь амжилтын магадлал биш: зэрэглэл үр дүнтэй холбоотой эсэхийг хангалттай хаагдсан дохио цугласны дараа л мэднэ.')
@@ -4934,17 +6822,6 @@
     }
     box.replaceChildren.apply(box, nodes);
     show(box, true);
-  }
-
-  function setOutOpen(open) {
-    panels.open = open;
-    writeStore(STORE.outOpen, open ? '1' : '0');
-    const toggle = $('out-toggle');
-    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    show($('out-body'), open);
-    if (open) {
-      safe(panelTick);
-    }
   }
 
   function renderOutFilters() {
@@ -4973,10 +6850,21 @@
     writeStore(STORE.outSide, side);
     writeStore(STORE.outOrigin, origin);
     renderOutFilters();
-    panels.out.data = null; // the old filter's numbers must not stand under the new buttons
-    panels.out.error = null; // nor the old filter's error: "loading" until this choice is answered
-    panels.out.retryAt = 0;
-    panels.out.viewKey = '';
+    const out = panels.out;
+    out.data = null; // the old filter's numbers must not stand under the new buttons
+    out.error = null; // nor the old filter's error: "loading" until this choice is answered
+    out.retryAt = 0;
+    out.viewKey = '';
+    out.rows = null; // nor its rows: the new filter starts from its own page 1
+    out.cursor = null;
+    out.extra = false;
+    out.listTotal = null;
+    out.loadedAt = null;
+    out.note = '';
+    const more = panels.outMore;
+    more.seq += 1; // a «Цааш» of the old filter still on its way is dropped
+    more.busy = false;
+    more.error = null;
     safe(renderOutcomes);
     safe(panelTick);
   }
@@ -5042,21 +6930,25 @@
   function renderBacktest() {
     const bt = panels.bt;
     const data = bt.data;
-    const key = JSON.stringify([data, bt.error]);
+    const key = JSON.stringify([data, bt.error, bt.okServer, state.offset]);
     if (key === bt.viewKey) {
       return;
     }
     bt.viewKey = key;
     const host = $('bt-body');
+    host.classList.toggle('is-stale', Boolean(data && bt.error));
     if (!data) {
       host.replaceChildren(bt.error ? panelErrorNode(bt, 'Backtest-ийн дүнг серверээс авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
       return;
     }
+    // A failed refresh: the earlier answer stays, marked «Хуучирсан» with its time and «Дахин оролдох».
+    const stale = bt.error ? staleNode(bt, 'Backtest-ийн дүнг шинэчилж чадсангүй, доорх нь өмнөх хариу.') : null;
     if (data.available !== true) {
-      host.replaceChildren(el('div', 'empty', 'Backtest-ийн хураангуй алга (data/backtest_summary.json уншигдсангүй).'));
+      // The server answered: its summary file cannot be read now (it never means "not done").
+      host.replaceChildren.apply(host, [stale, el('div', 'empty', 'Backtest-ийн хураангуй алга (data/backtest_summary.json уншигдсангүй).')].filter(Boolean));
       return;
     }
-    const nodes = [];
+    const nodes = stale ? [stale] : [];
     const status = data.status && typeof data.status === 'object' ? data.status : {};
     const allExperimental = VARIANTS.every(function (v) { return status[v[0]] === 'experimental'; });
     nodes.push(el('div', null, 'Төлөв: ' + (allExperimental ? 'туршилтын (одоогийн дүрэм, F1, F2 бүгд)' : 'тодорхойгүй')));
@@ -5100,7 +6992,7 @@
     nodes.push(help);
     if (typeof data.gate_rule === 'string' && data.gate_rule.indexOf('PLAN 6') === 0) {
       nodes.push(
-        el('div', null, 'Шалгуур (бичигдсэнээр, PLAN 6): өгөгдлийн сүүлийн 30%-д дор хаяж 100 хаагдсан арилжаа, зардал хассаны дараа дундаж цэвэр R 0-ээс их.')
+        el('div', null, 'Шалгуур (төлөвлөгөөнд бичигдсэнээр): өгөгдлийн сүүлийн 30%-д дор хаяж 100 хаагдсан арилжаа, зардал хассаны дараа дундаж цэвэр R 0-ээс их.')
       );
     }
 
@@ -5173,9 +7065,9 @@
         el(
           'div',
           null,
-          'Backtest-ийн арга (PLAN 6): дохионы дараагийн M15 лааны нээлтээр орно, SL / TP орсон үнээс, нэг удаад нэг позиц, ' +
+          'Backtest-ийн арга: дохионы дараагийн M15 лааны нээлтээр орно, SL / TP орсон үнээс, нэг удаад нэг позиц, ' +
             'нэг лаанд SL ба TP хоёулаа хүрвэл SL түрүүлсэн гэж (хатуу талаас нь) тооцно, хугацааны гаралтгүй. ' +
-            'Дээрх «Симуляц»-аас өөр арга.'
+            '«Дохионы түүх»-ийн симуляцаас өөр арга.'
         )
       );
     }
@@ -5309,7 +7201,7 @@
     const data = swing.data;
     const now = estimatedNow();
     const stale = data && data.available === true ? swingStaleReason(data, now) : null;
-    const key = JSON.stringify([data, state.offset, now === null ? '' : dayIndex(now), swing.error, stale]);
+    const key = JSON.stringify([data, state.offset, now === null ? '' : dayIndex(now), swing.error, swing.okServer, stale]);
     if (key === swing.viewKey) {
       return;
     }
@@ -5322,7 +7214,7 @@
     }
     const nodes = [];
     if (swing.error) {
-      nodes.push(panelErrorNode(swing, 'Сүүлийн шинэчлэл амжилтгүй, доорх нь өмнөх хариу.'));
+      nodes.push(staleNode(swing, 'Swing-ийн харагдацыг шинэчилж чадсангүй, доорх нь өмнөх хариу.'));
     }
     if (data.available !== true) {
       nodes.push(el('div', 'empty', pick(SWING_MISSING, data.reason) || 'Swing-ийн харагдац одоогоор алга.'));
@@ -5485,12 +7377,12 @@
       const yes = function (value) {
         return value === true ? 'тийм' : value === false ? 'үгүй' : DASH;
       };
-      agree.appendChild(el('div', null, a.side + ' сигнал' + (isNum(a.signal_time) ? ' · ' + fmtStamp(a.signal_time, now) : '')));
-      agree.appendChild(el('div', null, 'F1 (swing-ийн чиглэл сигналтай таарсан): ' + yes(a.f1)));
+      agree.appendChild(el('div', null, a.side + ' дохио' + (isNum(a.signal_time) ? ' · ' + fmtStamp(a.signal_time, now) : '')));
+      agree.appendChild(el('div', null, 'F1 (swing-ийн чиглэл дохиотой таарсан): ' + yes(a.f1)));
       agree.appendChild(el('div', null, 'F2 (F1 ба тэр чиглэлд сүүлийн эвдрэл, retest): ' + yes(a.f2)));
-      agree.appendChild(el('div', 'swing-sub', 'Туршилтын шүүлтүүр: сигналыг хаахгүй, өөрчлөхгүй.'));
+      agree.appendChild(el('div', 'swing-sub', 'Туршилтын шүүлтүүр: дохиог хаахгүй, өөрчлөхгүй.'));
     } else {
-      agree.appendChild(el('div', 'swing-sub', 'Одоо хүчинтэй сигнал алга.'));
+      agree.appendChild(el('div', 'swing-sub', 'Одоо хүчинтэй дохио алга.'));
     }
     nodes.push(agree);
     host.replaceChildren.apply(host, nodes);
@@ -5592,37 +7484,118 @@
 
   // ----- an old signal on the chart: a history or outcomes row clicked
 
-  const focus = { row: null, lines: [], levels: null, pendingMove: false, suggest: null };
+  // autoTf: the interval may change by itself to one that holds the signal's time (a journal row's «График дээр
+  // харах»); switchedFrom: the interval it changed from, said on the focus bar.
+  const focus = {
+    row: null, lines: [], levels: null, pendingMove: false, suggest: null, autoTf: false, switchedFrom: null, autoTarget: null,
+    autoFirst: null, // the first loaded candle before the last automatic switch
+  };
 
-  /* The fields of a log row or an outcomes row that are drawn; null when one is missing. */
+  /*
+   * The fields of a log row or a journal row that are drawn; null when one is missing. A journal row (signal_time)
+   * that was filled also brings its simulation (sim): the fill, the TP / SL measured from the fill (the levels that
+   * decided the result) and the exit. The reference TP / SL (from the reference entry) are drawn only without it.
+   */
   function focusRowOf(row) {
     if (!row || typeof row !== 'object') {
       return null;
     }
     const time = isNum(row.signal_time) ? row.signal_time : row.time;
-    const out = { side: row.side, time: time, zone_low: row.zone_low, zone_high: row.zone_high, sl: row.sl, tp: row.tp, entry: row.entry };
+    const out = {
+      side: row.side, time: time, zone_low: row.zone_low, zone_high: row.zone_high, sl: row.sl, tp: row.tp, entry: row.entry,
+      sim: null, state: null, netR: null,
+    };
     if ((out.side !== 'BUY' && out.side !== 'SELL') || ![out.time, out.zone_low, out.zone_high, out.sl, out.tp].every(isNum)) {
       return null;
+    }
+    const o = isNum(row.signal_time) && row.outcome && typeof row.outcome === 'object' ? row.outcome : null;
+    if (o) {
+      out.state = typeof o.state === 'string' ? o.state : null;
+      out.netR = isNum(o.net_r) ? o.net_r : null;
+      if ([o.fill_price, o.fill_time, o.take_profit, o.stop_loss].every(isNum)) {
+        const exited = isNum(o.exit_price) && isNum(o.exit_time) && Boolean(pick(EXIT_WORDS, o.exit_reason));
+        out.sim = {
+          fill: o.fill_price, fillTime: o.fill_time, tp: o.take_profit, sl: o.stop_loss,
+          exit: exited ? o.exit_price : null, exitTime: exited ? o.exit_time : null, reason: exited ? o.exit_reason : null,
+        };
+      }
     }
     return out;
   }
 
-  function focusSignal(row) {
+  function focusSignal(row, autoTf) {
     const picked = focusRowOf(row);
     if (!picked || !chart.series) {
       return;
     }
     focus.row = picked;
+    focus.autoTf = Boolean(autoTf);
+    focus.switchedFrom = null;
+    focus.autoTarget = null;
+    focus.autoFirst = null;
     focus.lines = removeLines(focus.lines);
     const style = window.LightweightCharts.LineStyle;
-    addLine(focus.lines, picked.tp, COLOR.historyTp, style.LargeDashed, true, 'TP (түүх)');
-    addLine(focus.lines, picked.sl, COLOR.historySl, style.LargeDashed, true, 'SL (түүх)');
+    const prices = [picked.zone_low, picked.zone_high];
+    const sim = picked.sim;
+    if (sim) {
+      addLine(focus.lines, sim.tp, COLOR.historyTp, style.LargeDashed, true, 'TP (симуляц)');
+      addLine(focus.lines, sim.sl, COLOR.historySl, style.LargeDashed, true, 'SL (симуляц)');
+      addLine(focus.lines, sim.fill, COLOR.history, style.Solid, true, 'Орсон');
+      prices.push(sim.tp, sim.sl, sim.fill);
+      if (sim.exit !== null) {
+        prices.push(sim.exit);
+      }
+    } else {
+      addLine(focus.lines, picked.tp, COLOR.historyTp, style.LargeDashed, true, 'TP (жишиг)');
+      addLine(focus.lines, picked.sl, COLOR.historySl, style.LargeDashed, true, 'SL (жишиг)');
+      prices.push(picked.tp, picked.sl);
+    }
     addLine(focus.lines, picked.zone_high, COLOR.history, style.Dotted, false, '');
     addLine(focus.lines, picked.zone_low, COLOR.history, style.Dotted, false, '');
-    focus.levels = { min: Math.min(picked.tp, picked.sl), max: Math.max(picked.tp, picked.sl) };
+    focus.levels = { min: Math.min.apply(null, prices), max: Math.max.apply(null, prices) };
     focus.pendingMove = true;
+    safe(updateMarkers); // the fill and the exit as points on their candles
     focusAfterLoad();
     safe(markFocusedRows);
+  }
+
+  /*
+   * The old signal's points on the chart (focusSignal), on the candles of the interval on screen: its arrow when the
+   * log draws none for it, the fill (a circle at the fill price) and the exit (a square at the exit price).
+   */
+  function focusMarkers(log) {
+    const row = focus.row;
+    const tf = chart.loadedTf;
+    const list = [];
+    if (!row || !tf) {
+      return list;
+    }
+    const inLog = log.some(function (item) { return item && item.side === row.side && item.time === row.time; });
+    const at = candleOpen(row.time, tf);
+    if (!inLog && chart.index.has(at)) {
+      list.push(markerOf(at, row.side, row.side, 'focus:signal', 1));
+    }
+    const sim = row.sim;
+    if (sim) {
+      const fillAt = candleOpen(sim.fillTime, tf);
+      if (chart.index.has(fillAt)) {
+        list.push({
+          time: toChartTime(fillAt), position: 'atPriceMiddle', price: sim.fill, shape: 'circle', color: COLOR.history,
+          text: 'Орсон', id: 'focus:fill', size: 1,
+        });
+      }
+      if (sim.exit !== null) {
+        const exitAt = candleOpen(sim.exitTime, tf);
+        if (chart.index.has(exitAt)) {
+          list.push({
+            time: toChartTime(exitAt), position: 'atPriceMiddle', price: sim.exit, shape: 'square',
+            color: sim.reason === 'tp' ? COLOR.up : sim.reason === 'sl' ? COLOR.down : COLOR.muted,
+            text: 'Гарсан · ' + EXIT_WORDS[sim.reason], id: 'focus:exit', size: 1,
+          });
+        }
+      }
+    }
+    return list;
   }
 
   function clearFocus() {
@@ -5633,6 +7606,11 @@
     focus.levels = null;
     focus.pendingMove = false;
     focus.suggest = null;
+    focus.autoTf = false;
+    focus.switchedFrom = null;
+    focus.autoTarget = null;
+    focus.autoFirst = null;
+    safe(updateMarkers);
     renderFocusBar();
     safe(markFocusedRows);
   }
@@ -5671,12 +7649,36 @@
       return;
     }
     const reach = focusReach();
+    if (focus.autoTf && focus.autoTarget !== null && chart.tf !== focus.autoTarget) {
+      focus.autoTf = false; // the reader picked another interval meanwhile: theirs stays
+    }
+    if (focus.autoTf && focus.autoFirst !== null && !reach.loading && chart.bars.length && chart.bars[0].time >= focus.autoFirst) {
+      focus.autoTf = false; // the longer interval brought no earlier candles (built from the same history): stop here
+    }
+    if (!reach.ok && !reach.loading && focus.autoTf && reach.suggest) {
+      // A journal row's «График дээр харах»: the interval on screen does not hold its time, so the chart moves to
+      // M15 or the shortest longer interval whose candles reach back to it. Its load comes back here; when that one's
+      // loaded candles still stop short, the next longer one is tried (each step is longer: M15, H1, H4, D1 at most).
+      if (focus.switchedFrom === null) {
+        focus.switchedFrom = chart.tf;
+      }
+      focus.autoTarget = reach.suggest;
+      focus.autoFirst = chart.bars.length ? chart.bars[0].time : null;
+      focus.pendingMove = true;
+      pickTimeframe(reach.suggest);
+      renderFocusBar({ ok: false, loading: true });
+      return;
+    }
     if (reach.ok && focus.pendingMove && chart.api) {
       focus.pendingMove = false;
+      focus.autoTf = false;
       const scale = chart.api.timeScale();
       const index = scale.timeToIndex(toChartTime(reach.at), true);
       const range = scale.getVisibleLogicalRange();
-      const width = range && isNum(range.from) && isNum(range.to) && range.to > range.from ? range.to - range.from : 80;
+      // The width of the chosen «Харах хүрээ» (the chart may not have applied it yet), else the width in view.
+      const width = isNum(viewRange.width) && viewRange.width > 0 && !viewRange.manual
+        ? viewRange.width
+        : range && isNum(range.from) && isNum(range.to) && range.to > range.from ? range.to - range.from : 80;
       if (isNum(index)) {
         const from = index - width * 0.6; // the signal a little right of the middle, the same zoom
         scale.setVisibleLogicalRange({ from: from, to: from + width });
@@ -5694,9 +7696,21 @@
       return;
     }
     const now = estimatedNow();
-    let text =
-      'Түүхийн дохио: ' + row.side + ' · ' + fmtStamp(row.time, now) + ' · орох бүс ' + fmtPrice(row.zone_low) + EN_DASH +
-      fmtPrice(row.zone_high) + ' · TP ' + fmtPrice(row.tp) + ' · SL ' + fmtPrice(row.sl);
+    let text = 'Түүхийн дохио: ' + row.side + ' · ' + fmtStamp(row.time, now) + ' · орох бүс ' + fmtPrice(row.zone_low) + EN_DASH +
+      fmtPrice(row.zone_high);
+    const sim = row.sim;
+    if (sim) {
+      text +=
+        ' · орсон ' + fmtPrice(sim.fill) + ' (' + fmtStamp(sim.fillTime, now) + ') · TP ' + fmtPrice(sim.tp) + ' · SL ' +
+        fmtPrice(sim.sl) + ' (орсон үнээс)' +
+        (sim.exit !== null ? ' · гарсан ' + EXIT_WORDS[sim.reason] + ' ' + fmtPrice(sim.exit) + ' (' + fmtStamp(sim.exitTime, now) + ')' : '') +
+        (row.netR !== null ? ' · цэвэр ' + fmtR(row.netR) : '') + ' · симуляц, бодит арилжаа биш';
+    } else {
+      text += ' · TP ' + fmtPrice(row.tp) + ' · SL ' + fmtPrice(row.sl) + ' (жишиг)' + (row.state ? ' · ' + ((pick(OUT_STATE, row.state) || [DASH])[0]) : '');
+    }
+    if (focus.switchedFrom && focus.switchedFrom !== chart.tf) {
+      text += '. Дохионы цаг ' + focus.switchedFrom + ' дээр багтаагүй тул график ' + chart.tf + ' руу шилжсэн';
+    }
     const r = reach || focusReach();
     if (!r.ok && !r.loading) {
       text +=
@@ -5726,6 +7740,7 @@
     const log = state.snap && Array.isArray(state.snap.log) ? state.snap.log.filter(function (r) { return r && typeof r === 'object'; }) : null;
     mark($('log-body'), log, function (item) { return item.time; });
     mark($('out-rows'), panels.out.rows || null, function (item) { return item.signal_time; });
+    mark($('recent-body'), panels.recent.rows || null, function (item) { return item.signal_time; });
   }
 
   function onRowPick(event, rowsOf) {
@@ -5733,16 +7748,10 @@
     if (!target) {
       return;
     }
-    if (event.type === 'keydown') {
-      if (event.key !== 'Enter' && event.key !== ' ') {
-        return;
-      }
-      event.preventDefault();
-    }
     const rows = rowsOf();
     const row = rows ? rows[Number(target.getAttribute('data-i'))] : null;
     if (row) {
-      focusSignal(row);
+      showOnChart(row); // the tables are on «Дохионы түүх», the chart on «Шууд самбар»
     }
   }
 
@@ -5820,6 +7829,30 @@
     removed: ['Жагсаалтаас хасагдсан', 'tag-neutral'],
   };
   const NEWS_PRECISION = { estimated: 'Цаг ойролцоо', date: 'Зөвхөн өдөр' };
+  // The event dialog's words for every status and precision the server sends (docs/WEB.md "News").
+  const NEWS_STATUS_WORDS = {
+    scheduled: 'Товлогдсон',
+    confirmed: 'Баталгаажсан',
+    released: 'Гарсан',
+    tentative: 'Цаг тодорхойгүй',
+    postponed: 'Хойшилсон',
+    cancelled: 'Цуцлагдсан',
+    removed: 'Жагсаалтаас хасагдсан',
+  };
+  const NEWS_PRECISION_WORDS = { exact: 'цаг тодорхой', estimated: 'цаг ойролцоо', date: 'зөвхөн өдөр нь тодорхой' };
+  // The news filter's mode as one badge (calendar.filter_mode), apart from the release time and the watch window.
+  const NEWS_MODE_BADGES = {
+    shadow: ['Ажиглалтын горим · дохиог хаахгүй', 'tag-warn'],
+    enforce: ['Хэрэгжүүлэх горим · цонхонд шинэ дохио гарахгүй', 'tag-down'],
+    off: ['Мэдээний шүүлтүүр унтраалттай', 'tag-neutral'],
+  };
+  // The calendar table's columns: the release time and the watch window each in a column of their own.
+  const NEWS_HEADS = [
+    ['Мэдээний цаг', 'Үйл явдал гарах цаг, хуудасны цагийн бүсээр'],
+    ['Үйл явдал', 'Нэр дээр дарж дэлгэрэнгүйг нээнэ'],
+    ['Нөлөө', 'Нөлөө ба валют'],
+    ['Ажиглах цонх', 'Мэдээний цонх: 30 минутын өмнөөс 15 минутын дараа хүртэл; зөвхөн өндөр нөлөөтэй, цаг нь тодорхой USD мэдээнд'],
+  ];
   // The calendar's last failure (calendar.error.kind), in words; the server's English message is not shown.
   const NEWS_ERRORS = {
     no_key: 'API түлхүүр тохируулаагүй байна',
@@ -5842,13 +7875,13 @@
     skipped: 'Forex Factory-г цагт нэг л удаа асууна',
   };
   const NEWS_MODES = {
-    shadow: ['Ажиглалтын горим (shadow)', 'Ажиглалтын горим: сигналыг хаахгүй, зөвхөн тэмдэглэнэ.'],
-    enforce: ['Хэрэгжүүлэх горим (enforce)', 'Мэдээний цонхны үед шинэ сигнал гарахгүй.'],
-    off: ['Шүүлтүүр унтраалттай (off)', 'Мэдээний цонхыг тооцохгүй: сигналыг хаахгүй, тэмдэглэхгүй.'],
+    shadow: ['Ажиглалтын горим (shadow)', 'Ажиглалтын горим: дохиог хаахгүй, зөвхөн тэмдэглэнэ.'],
+    enforce: ['Хэрэгжүүлэх горим (enforce)', 'Мэдээний цонхны үед шинэ дохио гарахгүй.'],
+    off: ['Шүүлтүүр унтраалттай (off)', 'Мэдээний цонхыг тооцохгүй: дохиог хаахгүй, тэмдэглэхгүй.'],
   };
   const NEWS_POLICIES = {
-    allow: 'Календарь бэлэн биш үед сигнал анхааруулгатай гарна (allow).',
-    hold: 'Календарь бэлэн биш үед шинэ сигнал түр саатуулагдана (hold).',
+    allow: 'Календарь бэлэн биш үед дохио анхааруулгатай гарна (allow).',
+    hold: 'Календарь бэлэн биш үед шинэ дохио түр саатуулагдана (hold).',
   };
   const NEWS_ACTIONS = {
     would_block: ['Ажиглалт: хаах байсан, илгээсэн', 'tag-warn'],
@@ -6075,6 +8108,17 @@
     return { text: parts.join(' · '), title: title };
   }
 
+  /* «Ажиглах цонх 21:00–21:45 · дохиог хаахгүй»: the event's watch window apart from its release time, and what the mode does in it. */
+  function newsSpanText(e, cal) {
+    if (!e || !e.window || !isNum(e.window.start) || !isNum(e.window.end)) {
+      return '';
+    }
+    const mode = cal && cal.filter_mode;
+    const does =
+      mode === 'enforce' ? 'цонхны үед шинэ дохио гарахгүй' : mode === 'off' ? 'шүүлтүүр унтраалттай' : mode === 'shadow' ? 'дохиог хаахгүй (ажиглалт)' : '';
+    return 'Ажиглах цонх ' + fmtClock(e.window.start) + EN_DASH + fmtClock(e.window.end) + (does ? ' · ' + does : '');
+  }
+
   /* The "Дараагийн мэдээ" tile: drawn every second (the countdowns). */
   function renderNewsTile(now) {
     const news = panels.news;
@@ -6082,11 +8126,13 @@
     let value = DASH;
     let name = '';
     let when = '';
+    let span = '';
     let flag = '';
     let flagKind = '';
     let stale = false;
+    let shownEvent = null;
     if (!cal) {
-      name = news.error ? 'Мэдээний календарийг авч чадсангүй: дахин оролдоно.' : 'Ачаалж байна';
+      name = news.error ? 'Мэдээний календарийг авч чадсангүй.' : 'Ачаалж байна';
     } else if (cal.status === 'disabled') {
       name = 'Календарь унтраалттай';
     } else if (cal.status === 'loading') {
@@ -6096,17 +8142,19 @@
     } else {
       stale = cal.status === 'stale';
       const next = nextNewsEvent(cal, now);
-      const span = activeSpan(cal, now);
+      const active = activeSpan(cal, now); // a window open now (not the next event's watch window: `span`)
       if (next) {
+        shownEvent = next;
         value = fmtCountdown(next.scheduled_at - now);
         const impact = pick(NEWS_IMPACT, next.impact);
         name = String(next.name || next.id) + ' · ' + (next.currency || DASH) + (impact ? ' · ' + impact[0] : '');
-        when = fmtStamp(next.scheduled_at, now) + ' (' + tzText() + ')';
+        when = 'Мэдээ гарах цаг ' + fmtStamp(next.scheduled_at, now) + ' (' + tzText() + ')';
+        span = newsSpanText(next, cal);
       } else {
         name = isNum(now) ? 'Ойрын хугацаанд цонх нээх мэдээ алга' : 'Серверийн цаг тодорхойгүй';
       }
-      if (span) {
-        flag = 'Мэдээний цонх идэвхтэй (' + fmtStamp(span.end, now) + ' хүртэл)';
+      if (active) {
+        flag = 'Мэдээний цонх идэвхтэй (' + fmtStamp(active.end, now) + ' хүртэл)';
         flagKind = 'down';
       } else if (next) {
         flag = 'Мэдээний цонх эхэлтэл ' + fmtCountdown(next.window.start - now);
@@ -6116,13 +8164,22 @@
         name = 'Хуучирсан календарь · ' + name;
       }
     }
-    $('news-tile').classList.toggle('is-stale', stale);
+    // The latest /api/news request failed: the earlier answer stays, marked «Хуучирсан» with its time.
+    const failed = Boolean(news.error);
+    $('news-tile').classList.toggle('is-stale', stale || (failed && Boolean(cal)));
     const valueNode = $('news-next-value');
     setText(valueNode, value);
     valueNode.title = value === DASH ? '' : 'Мэдээ гарах хүртэл';
     setText($('news-next-name'), name);
     setText($('news-next-time'), when);
     show($('news-next-time'), when !== '');
+    setText($('news-next-span'), span);
+    show($('news-next-span'), span !== '');
+    // «Дэлгэрэнгүй»: the event's dialog (the same as on «Календарь») over this screen.
+    news.tileEvent = shownEvent;
+    show($('news-tile-more'), shownEvent !== null);
+    setText($('news-tile-stale-text'), failed ? (cal ? staleWords(news) + '. ' : '') + panelErrorText(news.error) : '');
+    show($('news-tile-stale'), failed);
     const flagNode = $('news-next-window');
     setText(flagNode, flag);
     const flagClass = 'flag' + (flagKind ? ' flag-' + flagKind : '');
@@ -6241,17 +8298,17 @@
     let title;
     let line;
     if (!span) {
-      title = cal.unavailable_policy === 'hold' ? 'Календарь бэлэн биш: шинэ сигнал түр саатуулагдана' : 'Календарь бэлэн биш: сигнал анхааруулгатай гарна';
+      title = cal.unavailable_policy === 'hold' ? 'Календарь бэлэн биш: шинэ дохио түр саатуулагдана' : 'Календарь бэлэн биш: дохио анхааруулгатай гарна';
       line = 'Хэрэгжүүлэх горим (enforce). ' + (pick(NEWS_POLICIES, cal.unavailable_policy) || '');
     } else if (kind === 'enforce') {
-      title = 'Шинэ сигнал түр хаагдсан';
-      line = 'Мэдээний цонх идэвхтэй: ' + fmtStamp(span.end, now) + ' хүртэл (' + tzText() + '). Сигналын карт дээр өмнө гарсан хүчинтэй сигнал харагдаж болно.';
+      title = 'Шинэ дохио түр хаагдсан';
+      line = 'Мэдээний цонх идэвхтэй: ' + fmtStamp(span.end, now) + ' хүртэл (' + tzText() + '). Дохионы карт дээр өмнө гарсан хүчинтэй дохио харагдаж болно.';
     } else if (kind === 'off') {
       title = 'Мэдээний цонх идэвхтэй: ' + fmtStamp(span.end, now) + ' хүртэл (' + tzText() + ')';
-      line = 'Мэдээний шүүлтүүр унтраалттай (off): сигналыг хаахгүй, тэмдэглэхгүй.';
+      line = 'Мэдээний шүүлтүүр унтраалттай (off): дохиог хаахгүй, тэмдэглэхгүй.';
     } else {
       title = 'Мэдээний цонх идэвхтэй: ' + fmtStamp(span.end, now) + ' хүртэл (' + tzText() + ')';
-      line = 'Ажиглалтын горим: сигналыг хаахгүй, зөвхөн тэмдэглэнэ.';
+      line = 'Ажиглалтын горим: дохиог хаахгүй, зөвхөн тэмдэглэнэ.';
     }
     texts.append(el('strong', 'news-banner-title', title), el('span', 'news-banner-line', line));
     head.appendChild(texts);
@@ -6342,31 +8399,48 @@
     return nodes;
   }
 
-  function newsRowNode(e, now) {
-    const row = el('div', 'news-row');
+  /* Why an event opens no watch window, by the documented rule (the server decides; this only names the reason). */
+  function noWindowWhy(e) {
+    const why = [];
+    if (e.impact !== 'high') {
+      why.push('нөлөө өндөр биш');
+    }
+    if (e.currency !== 'USD') {
+      why.push('USD биш');
+    }
+    if (e.time_precision !== 'exact') {
+      why.push('цаг нь тодорхой биш');
+    }
+    if (['tentative', 'postponed', 'cancelled', 'removed'].indexOf(e.status) !== -1) {
+      why.push(NEWS_STATUS_WORDS[e.status].toLowerCase());
+    }
+    return why;
+  }
+
+  /* One event as a table row: the release time, the event (a button that opens its dialog), the impact and currency,
+     and the watch window in a column of its own. `i`: its place in panels.news.rows (data-i). */
+  function newsRowNode(e, i, now) {
+    const tr = el('tr', 'news-row');
     const past = isNum(now) && e.scheduled_at < now && !(opensWindow(e) && now < e.window.end);
     const inWindow = isNum(now) && opensWindow(e) && e.window.start <= now && now < e.window.end;
-    row.classList.toggle('is-past', past);
-    row.classList.toggle('is-window', inWindow);
-    row.classList.toggle('is-off', e.status === 'cancelled' || e.status === 'removed');
-    row.appendChild(el('span', 'news-time', e.time_precision === 'date' ? 'Өдөржин' : fmtClock(e.scheduled_at)));
-    row.appendChild(impactDot(e.impact));
-    row.appendChild(el('span', 'news-cur', typeof e.currency === 'string' && e.currency ? e.currency : DASH));
-    const main = el('div', 'news-main');
+    tr.classList.toggle('is-past', past);
+    tr.classList.toggle('is-window', inWindow);
+    tr.classList.toggle('is-off', e.status === 'cancelled' || e.status === 'removed');
+    tr.setAttribute('data-i', String(i));
+    const time = cell('time news-time', e.time_precision === 'date' ? 'Өдөржин' : fmtClock(e.scheduled_at));
+    const precision = pick(NEWS_PRECISION, e.time_precision);
+    if (precision) {
+      time.appendChild(el('span', 'news-sub', precision));
+    }
+    const main = cell('news-event', null);
     const head = el('div', 'news-head');
-    head.appendChild(el('span', 'news-name', String(e.name || e.id)));
+    const open = el('button', 'row-open news-name', String(e.name || e.id));
+    open.type = 'button';
+    open.title = 'Дэлгэрэнгүйг нээх';
+    head.appendChild(open);
     const status = pick(NEWS_STATUS_TAGS, e.status);
     if (status) {
       head.appendChild(el('span', 'tag ' + status[1], status[0]));
-    }
-    const precision = pick(NEWS_PRECISION, e.time_precision);
-    if (precision) {
-      head.appendChild(el('span', 'tag tag-neutral', precision));
-    }
-    if (opensWindow(e)) {
-      const tag = el('span', 'tag ' + (inWindow ? 'tag-down' : 'tag-warn'), (inWindow ? 'Цонх идэвхтэй ' : 'Цонх ') + fmtClock(e.window.start) + EN_DASH + fmtClock(e.window.end));
-      tag.title = 'Мэдээний цонх: 30 минутын өмнөөс 15 минутын дараа хүртэл';
-      head.appendChild(tag);
     }
     main.appendChild(head);
     const values = [['Бодит', e.actual], ['Таамаг', e.forecast], ['Өмнөх', e.previous]]
@@ -6383,19 +8457,244 @@
     } else if (Number.isInteger(e.revision) && e.revision > 1) {
       meta.appendChild(el('span', 'news-moved', 'Засвар ' + e.revision + ': төлөв эсвэл ангилал өөрчлөгдсөн'));
     }
+    if (meta.childNodes ? meta.childNodes.length : meta.children.length) {
+      main.appendChild(meta);
+    }
+    const impact = cell('news-impact-cell', null);
+    const impactLine = el('span', 'news-impact');
+    impactLine.append(impactDot(e.impact), el('span', 'news-cur', typeof e.currency === 'string' && e.currency ? e.currency : DASH));
+    impact.appendChild(impactLine);
+    const span = cell('time news-window', null);
+    if (opensWindow(e)) {
+      span.appendChild(el('span', null, fmtClock(e.window.start) + EN_DASH + fmtClock(e.window.end)));
+      if (inWindow) {
+        span.appendChild(el('span', 'tag tag-down', 'идэвхтэй'));
+      }
+    } else {
+      span.appendChild(el('span', 'dim', 'Цонх нээхгүй'));
+    }
+    tr.append(time, main, impact, span);
+    return tr;
+  }
+
+  /* The calendar's events as one table, a row group per day of the display zone. */
+  function newsTableNode(list, now) {
+    const table = el('table', 'table news-table');
+    const thead = el('thead');
+    const hr = el('tr');
+    for (const head of NEWS_HEADS) {
+      const th = el('th', null, head[0]);
+      th.scope = 'col';
+      th.title = head[1];
+      hr.appendChild(th);
+    }
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    let body = null;
+    let day = null;
+    list.forEach(function (e, i) {
+      const index = dayIndex(e.scheduled_at);
+      if (index !== day || body === null) {
+        day = index;
+        body = el('tbody');
+        const tr = el('tr', 'news-day-row');
+        const th = el('th', 'news-day', dayTitle(e.scheduled_at, now));
+        th.colSpan = NEWS_HEADS.length;
+        th.scope = 'rowgroup';
+        tr.appendChild(th);
+        body.appendChild(tr);
+        table.appendChild(body);
+      }
+      body.appendChild(newsRowNode(e, i, now));
+    });
+    return table;
+  }
+
+  /*
+   * The event dialog's content, textContent only: the release time with its precision, the watch window (or why there
+   * is none) and the mode, each apart; impact, currency, status, the revision and the moved time, the numbers the
+   * server gives (actual / forecast / previous), the sources that agree on the time (official provider) and the
+   * source link (https on the allow-list only).
+   */
+  function newsDetailNodes(e, cal, now) {
+    const chips = el('div', 'dialog-chips');
+    const impact = pick(NEWS_IMPACT, e.impact);
+    chips.appendChild(el('span', 'tag ' + (e.impact === 'high' ? 'tag-down' : e.impact === 'medium' ? 'tag-warn' : 'tag-neutral'), impact ? impact[0] : 'Нөлөө тодорхойгүй'));
+    const currency = typeof e.currency === 'string' && e.currency ? e.currency : null;
+    chips.appendChild(el('span', 'tag tag-neutral', currency || 'Валют тодорхойгүй'));
+    const badge = cal ? pick(NEWS_MODE_BADGES, cal.filter_mode) : null;
+    if (badge) {
+      chips.appendChild(el('span', 'tag ' + badge[1], badge[0]));
+    }
+    const list = el('dl', 'detail-list');
+    const precision = pick(NEWS_PRECISION_WORDS, e.time_precision);
+    detailItem(
+      list,
+      'Мэдээ гарах цаг',
+      (e.time_precision === 'date' ? fmtDay(e.scheduled_at) + ' (өдөржин)' : fmtDateTime(e.scheduled_at)) + ' (' + tzText() + ')' +
+        (precision ? ' · ' + precision : '')
+    );
+    if (opensWindow(e)) {
+      const active = isNum(now) && e.window.start <= now && now < e.window.end;
+      detailItem(
+        list,
+        'Ажиглах цонх',
+        fmtDateTime(e.window.start) + ' ' + EN_DASH + ' ' + fmtClock(e.window.end) + ' (' + tzText() + ')' + (active ? ' · одоо идэвхтэй' : '')
+      );
+    } else {
+      const why = noWindowWhy(e);
+      detailItem(list, 'Ажиглах цонх', 'Цонх нээхгүй' + (why.length ? ' (' + why.join(', ') + ')' : ''));
+    }
+    const mode = cal ? pick(NEWS_MODES, cal.filter_mode) : null;
+    detailItem(list, 'Шүүлтүүрийн горим', mode ? mode[1] : 'Тодорхойгүй');
+    detailItem(list, 'Нөлөө', impact ? impact[0] : DASH);
+    detailItem(list, 'Валют', currency || DASH);
+    detailItem(list, 'Төлөв', pick(NEWS_STATUS_WORDS, e.status) || 'Тодорхойгүй');
+    const revision = [];
+    if (Number.isInteger(e.revision)) {
+      revision.push('засвар ' + e.revision);
+    }
+    if (isNum(e.previous_scheduled_at) && e.previous_scheduled_at !== e.scheduled_at) {
+      revision.push('цаг өөрчлөгдсөн: ' + fmtStamp(e.previous_scheduled_at, now) + ' → ' + fmtStamp(e.scheduled_at, now));
+    }
+    if (isNum(e.observed_at)) {
+      revision.push('энэ засварыг ' + fmtStamp(e.observed_at, now) + '-д анх харсан');
+    }
+    detailItem(list, 'Засвар', revision.length ? revision.join(' · ') : DASH);
+    const values = [['Бодит', e.actual], ['Таамаг', e.forecast], ['Өмнөх', e.previous]]
+      .map(function (pair) { const text = fmtNewsValue(pair[1]); return text === null ? null : pair[0] + ': ' + text; })
+      .filter(Boolean);
+    detailItem(list, 'Тоо', values.length ? values.join(' · ') : 'Сервер өгөөгүй');
+    if (cal && cal.provider === 'official' && typeof e.provider_revision === 'string' && e.provider_revision) {
+      detailItem(list, 'Цагийг өгсөн эх сурвалж', e.provider_revision.slice(0, 120));
+    }
     const link = newsLink(e.source_url);
     if (link) {
-      const a = el('a', 'news-link', 'Эх сурвалж: ' + link.hostname.replace(/^www\./, ''));
+      const a = el('a', 'news-link', link.hostname.replace(/^www\./, ''));
       a.href = link.href;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
-      meta.appendChild(a);
+      detailItem(list, 'Эх сурвалж', a);
+    } else {
+      detailItem(list, 'Эх сурвалж', 'Холбоос алга');
     }
-    if (meta.childNodes.length) {
-      main.appendChild(meta);
+    return [
+      chips,
+      list,
+      el('p', 'panel-note', 'Мэдээний цонх дохиог зөвхөн хэрэгжүүлэх горимд (enforce) хаана; ажиглалтын горимд (shadow) зөвхөн тэмдэглэнэ. Календарь бол зөвлөгөө биш.'),
+    ];
+  }
+
+  // The event dialog: the event shown, the node that opened it (the focus goes back there), whether it should not, the
+  // screen it was opened on (the calendar's table, or the «Дараагийн мэдээ» tile on «Шууд самбар») and what it shows.
+  const newsDialog = { event: null, opener: null, noReturn: false, screen: null, viewKey: null };
+
+  /*
+   * The dialog's title and body, rebuilt only when what they say changes: the event (a new revision), the calendar's
+   * mode and provider, the display zone, the day its times are written against and whether its window is open now.
+   * renderNews runs every second and passes once a minute; rebuilding the body then would move a screen reader back to
+   * its start and drop the keyboard from the source link.
+   */
+  function renderNewsDialog() {
+    const event = newsDialog.event;
+    if (!event) {
+      return;
     }
-    row.appendChild(main);
-    return row;
+    const cal = panels.news.data && panels.news.data.calendar;
+    const now = newsNow();
+    const w = event.window;
+    const active = isNum(now) && w && isNum(w.start) && isNum(w.end) && w.start <= now && now < w.end;
+    const key = JSON.stringify([
+      event, cal ? [cal.filter_mode, cal.provider] : null, state.offset, isNum(now) ? dayIndex(now) : '', active,
+    ]);
+    if (key === newsDialog.viewKey) {
+      return;
+    }
+    newsDialog.viewKey = key;
+    setText($('news-dialog-title'), String(event.name || event.id));
+    const body = $('news-dialog-body');
+    if (body) {
+      body.replaceChildren.apply(body, newsDetailNodes(event, cal, now));
+    }
+  }
+
+  function openNewsDialog(event, opener) {
+    const dialog = $('news-dialog');
+    if (!dialog || !event) {
+      return;
+    }
+    newsDialog.event = event;
+    newsDialog.opener = opener || null;
+    newsDialog.noReturn = false;
+    newsDialog.screen = screens.current;
+    newsDialog.viewKey = null; // drawn afresh for the event picked
+    renderNewsDialog();
+    if (!dialog.open) {
+      if (typeof dialog.showModal === 'function') {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute('open', '');
+      }
+    }
+    focusNode($('news-dialog-title'));
+  }
+
+  function closeNewsDialog(noReturn) {
+    const dialog = $('news-dialog');
+    if (!dialog || !dialog.open) {
+      return;
+    }
+    newsDialog.noReturn = Boolean(noReturn);
+    if (typeof dialog.close === 'function') {
+      dialog.close(); // its 'close' event: onNewsDialogClose
+    } else {
+      dialog.removeAttribute('open');
+      onNewsDialogClose();
+    }
+  }
+
+  /* Closed (Esc, «Хаах», a click beside it): the focus goes back to the button that opened it (the event's name, or
+     the tile's «Дэлгэрэнгүй»), or the same event's row when the table was drawn again meanwhile. */
+  function onNewsDialogClose() {
+    const screen = newsDialog.screen;
+    const back = !newsDialog.noReturn && screen !== null && screenShown(screen);
+    const opener = newsDialog.opener;
+    const id = newsDialog.event ? newsDialog.event.id : null;
+    newsDialog.event = null;
+    newsDialog.opener = null;
+    newsDialog.noReturn = false;
+    newsDialog.screen = null;
+    newsDialog.viewKey = null;
+    if (!back) {
+      return;
+    }
+    let target = opener && opener.isConnected && !opener.hidden ? opener : null;
+    if (!target && screen === 'live') {
+      const more = $('news-tile-more');
+      target = more && !more.hidden ? more : document.querySelector('#news-tile .card-link');
+    }
+    if (!target && id !== null) {
+      const rows = panels.news.rows || [];
+      for (const tr of $('news-list').querySelectorAll('tr[data-i]')) {
+        const e = rows[Number(tr.getAttribute('data-i'))];
+        if (e && e.id === id) {
+          target = tr.querySelector('.row-open');
+          break;
+        }
+      }
+    }
+    focusNode(target || $('news-list'));
+  }
+
+  function onNewsRowPick(event) {
+    const target = event.target && event.target.closest ? event.target.closest('tr[data-i]') : null;
+    if (!target) {
+      return;
+    }
+    const e = panels.news.rows ? panels.news.rows[Number(target.getAttribute('data-i'))] : null;
+    if (e) {
+      openNewsDialog(e, target.querySelector('.row-open') || target);
+    }
   }
 
   /* The calendar card: drawn when the answer, the error, the filter, the zone or the minute changes. */
@@ -6422,6 +8721,14 @@
     }
     show(sourcesNode, Boolean(sources));
     show($('news-test'), Boolean(cal && cal.provider === 'csv'));
+    // The mode on its own badge (from the API), apart from each event's release time and watch window.
+    const badge = cal ? pick(NEWS_MODE_BADGES, cal.filter_mode) : null;
+    const badgeNode = $('news-mode-badge');
+    if (badgeNode) {
+      setText(badgeNode, badge ? badge[0] : '');
+      badgeNode.className = 'tag ' + (badge ? badge[1] : 'tag-neutral');
+      show(badgeNode, Boolean(badge));
+    }
     const modeHost = $('news-mode');
     if (cal && pick(NEWS_MODES, cal.filter_mode)) {
       const mode = NEWS_MODES[cal.filter_mode];
@@ -6439,8 +8746,10 @@
     const listHost = $('news-list');
     const logHost = $('news-log');
     const top = [];
+    // A failed request is never «no news»: with an earlier answer «Хуучирсан · сүүлд амжилттай HH:MM» over it,
+    // without one the error line; both with «Дахин оролдох».
     if (news.error) {
-      top.push(panelErrorNode(news, cal ? 'Сүүлийн шинэчлэл амжилтгүй, доорх нь өмнөх хариу.' : 'Мэдээний календарийг авч чадсангүй.'));
+      top.push(cal ? staleNode(news, 'Мэдээний календарийг шинэчилж чадсангүй, доорх нь өмнөх хариу.') : panelErrorNode(news, 'Мэдээний календарийг авч чадсангүй.'));
     }
     if (!cal) {
       if (!news.error) {
@@ -6448,6 +8757,7 @@
       }
       statusHost.replaceChildren.apply(statusHost, top);
       listHost.replaceChildren();
+      news.rows = null;
       show(listHost, false);
       show($('news-filters'), false);
       setText($('news-hidden'), '');
@@ -6461,25 +8771,31 @@
     const shown = news.all ? all : all.filter(function (e) { return e.currency === 'USD'; });
     const hidden = all.length - shown.length;
     setText($('news-hidden'), hidden > 0 ? 'USD бус ' + hidden + ' үйл явдал нуугдсан.' : '');
+    const drawn = shown.slice(0, NEWS_ROWS_SHOWN);
+    news.rows = drawn; // a row's data-i points here (onNewsRowPick)
     const rows = [];
-    let day = null;
-    for (const e of shown.slice(0, NEWS_ROWS_SHOWN)) {
-      const index = dayIndex(e.scheduled_at);
-      if (index !== day) {
-        day = index;
-        rows.push(el('div', 'news-day', dayTitle(e.scheduled_at, now)));
-      }
-      rows.push(newsRowNode(e, now));
+    if (drawn.length) {
+      rows.push(newsTableNode(drawn, now));
     }
     if (shown.length > NEWS_ROWS_SHOWN) {
       rows.push(el('div', 'panel-note', 'Эхний ' + NEWS_ROWS_SHOWN + ' үйл явдлыг харууллаа (нийт ' + shown.length + ').'));
     }
     if (!rows.length && (cal.status === 'ready' || cal.status === 'stale') && cal.empty !== true) {
-      rows.push(el('div', 'empty', news.all ? 'Өнөөдрөөс хойш үйл явдал алга.' : 'Өнөөдрөөс хойш USD үйл явдал алга.'));
+      // A successful answer without events from today on: «Хоосон» is said only here.
+      rows.push(el('div', 'empty', news.all ? 'Хоосон: өнөөдрөөс хойш үйл явдал алга.' : 'Хоосон: өнөөдрөөс хойш USD үйл явдал алга.'));
     }
     listHost.replaceChildren.apply(listHost, rows);
-    listHost.classList.toggle('is-stale', cal.status === 'stale');
+    listHost.classList.toggle('is-stale', cal.status === 'stale' || Boolean(news.error));
     show(listHost, rows.length > 0);
+    if (newsDialog.event) {
+      // The dialog shows the newest revision of its event (the id stays across revisions).
+      const id = newsDialog.event.id;
+      const fresh = newsEvents(cal).filter(function (e) { return e.id === id; })[0];
+      if (fresh) {
+        newsDialog.event = fresh;
+      }
+      safe(renderNewsDialog);
+    }
     show($('news-filters'), rows.length > 0 || hidden > 0); // nothing to filter while the calendar is off or failed
     // The news filter's recent decisions (its audit log).
     if (data.decisions === null) {
@@ -6487,7 +8803,7 @@
     } else {
       const decisions = newsDecisions(data).slice(0, NEWS_LOG_SHOWN);
       if (!decisions.length) {
-        logHost.replaceChildren(el('div', 'empty', 'Мэдээний цонхонд таарсан сигнал одоогоор бүртгэгдээгүй.'));
+        logHost.replaceChildren(el('div', 'empty', 'Мэдээний цонхонд таарсан дохио одоогоор бүртгэгдээгүй.'));
       } else {
         const list = el('ul', 'news-log-list');
         for (const row of decisions) {
@@ -6508,9 +8824,9 @@
   };
   // The digest's view of gold: [words, tag class, what it means for a signal's grade].
   const DIGEST_BIAS = {
-    bullish: ['Алтанд эерэг', 'tag-up', 'Мэдээ алтны үнэ өсөх тал руу: BUY сигнал A, SELL сигнал C зэрэглэл авна.'],
-    bearish: ['Алтанд сөрөг', 'tag-down', 'Мэдээ алтны үнэ буурах тал руу: SELL сигнал A, BUY сигнал C зэрэглэл авна.'],
-    neutral: ['Алтанд саармаг', 'tag-neutral', 'Мэдээ нэг тал руу хазайгаагүй: бүх сигнал B зэрэглэл авна.'],
+    bullish: ['Алтанд эерэг', 'tag-up', 'Мэдээ алтны үнэ өсөх тал руу: BUY дохио A, SELL дохио C зэрэглэл авна.'],
+    bearish: ['Алтанд сөрөг', 'tag-down', 'Мэдээ алтны үнэ буурах тал руу: SELL дохио A, BUY дохио C зэрэглэл авна.'],
+    neutral: ['Алтанд саармаг', 'tag-neutral', 'Мэдээ нэг тал руу хазайгаагүй: бүх дохио B зэрэглэл авна.'],
   };
   // The status line of the digest card, in plain words (the reason comes after it where there is one).
   const DIGEST_HEADLINES = {
@@ -6537,7 +8853,7 @@
     no_evidence: 'уншиж дүгнэх мэдээ байгаагүй',
     error: 'AI нэгтгэл алдаатай байсан',
     bad_sources: 'AI оролтод байгаагүй эх сурвалж нэрлэсэн тул нэгтгэлийг хүлээж аваагүй',
-    before_phase8: 'Phase 8-аас өмнөх',
+    before_phase8: 'зэрэглэл эхлэхээс өмнөх',
   };
   const GRADE_LEGACY = 'before_phase8';
   // The AI service the server uses (digest.provider), by name; anything else is «AI загвар».
@@ -6648,7 +8964,7 @@
   function gradeChip(card) {
     const letter = gradeLetter(card);
     const title = gradeTitle(card);
-    const chip = chipNode((letter || DASH) + ' зэрэглэл', '', null, title ? title + ' (сигнал шийдэгдэх үед тогтоосон, өөрчлөгдөхгүй)' : '');
+    const chip = chipNode((letter || DASH) + ' зэрэглэл', '', null, title ? title + ' (дохио шийдэгдэх үед тогтоосон, өөрчлөгдөхгүй)' : '');
     chip.classList.add('grade-chip');
     if (letter) {
       chip.setAttribute('data-grade', letter);
@@ -6666,7 +8982,7 @@
     }
     node.appendChild(mark);
     if (isLegacyGrade(row)) {
-      node.appendChild(el('span', 'grade-legacy', 'Phase 8-аас өмнөх'));
+      node.appendChild(el('span', 'grade-legacy', 'зэрэглэл эхлэхээс өмнөх'));
     }
     const title = gradeTitle(row);
     if (title) {
@@ -6746,7 +9062,7 @@
     box.appendChild(head);
     if (d.status === 'disabled') {
       box.appendChild(el('div', 'empty', digestErrorWords(d.error_reason, d.error_provider) || 'AI нэгтгэл унтраалттай.'));
-      box.appendChild(el('div', 'small tone-muted', 'Шинэ сигнал бүр B зэрэглэлтэй гарна (B: AI нэгтгэл унтраалттай). Сигнал өөрөө өөрчлөгдөхгүй.'));
+      box.appendChild(el('div', 'small tone-muted', 'Шинэ дохио бүр B зэрэглэлтэй гарна (B: AI нэгтгэл унтраалттай). Дохио өөрөө өөрчлөгдөхгүй.'));
     } else if (content) {
       if (typeof d.summary_mn === 'string' && d.summary_mn) {
         box.appendChild(el('p', 'digest-summary', d.summary_mn));
@@ -6765,7 +9081,7 @@
     } else {
       const why = d.status === 'error' ? 'Шалтгаан: ' + (digestErrorWords(d.error_reason, d.error_provider) || 'тодорхойгүй.') : digestErrorWords(d.error_reason, d.error_provider) || 'Энэ цагийн AI нэгтгэл алга.';
       box.appendChild(el('div', 'empty', why));
-      box.appendChild(el('div', 'small tone-muted', 'Одоо гарах сигнал B зэрэглэл авна; сигнал өөрөө өөрчлөгдөхгүй.'));
+      box.appendChild(el('div', 'small tone-muted', 'Одоо гарах дохио B зэрэглэл авна; дохио өөрөө өөрчлөгдөхгүй.'));
     }
     const meta = [];
     if (content) {
@@ -6823,13 +9139,28 @@
     }
     const nodes = [node];
     if (news.data && news.error) {
-      nodes.unshift(panelErrorNode(news, 'Сүүлийн шинэчлэл амжилтгүй, доорх нь өмнөх хариу.'));
+      nodes.unshift(staleNode(news, 'AI нэгтгэлийн төлөвийг шинэчилж чадсангүй, доорх нь өмнөх хариу.'));
     }
-    const key = JSON.stringify([digest || null, Boolean(news.data), news.error, state.offset]);
+    const key = JSON.stringify([digest || null, Boolean(news.data), news.error, news.okServer, state.offset]);
     if (key !== news.digestKey) {
       news.digestKey = key;
       host.replaceChildren.apply(host, nodes);
+      setText($('digest-state'), digestStateWords(digest, news));
     }
+  }
+
+  /* The digest fold's summary: its state in a few words, read without opening it. */
+  function digestStateWords(digest, news) {
+    if (!news.data) {
+      return news.error ? 'авч чадсангүй' : 'ачаалж байна';
+    }
+    if (!digest || typeof digest.status !== 'string' || !pick(DIGEST_STATUS_WORDS, digest.status)) {
+      return 'төлөв тодорхойгүй';
+    }
+    const bias = pick(DIGEST_BIAS, digest.gold_bias);
+    const content = Boolean((digest.status === 'ready' || digest.status === 'stale') && bias);
+    const words = digestHeadline(digest, content)[0] + (content ? ' · ' + bias[0] : '');
+    return news.error ? 'Хуучирсан · ' + words : words;
   }
 
   /* Every second (the watchdog): the countdowns, the banner by the clock, the card each minute. */
@@ -6906,6 +9237,30 @@
     chart.api.timeScale().setVisibleLogicalRange({ from: fs.held.from, to: fs.held.to });
   }
 
+  /*
+   * In full screen (either mode) only the chart block can be used: everything around it is made inert, so Tab does
+   * not walk into the rail and the cards hidden behind the window-fill block (nor a screen reader read them). Each
+   * ancestor's other children up to <body> are marked, except the polite live region (announce) and a node that was
+   * inert already; exactly those are freed again when full screen ends.
+   */
+  const fsInert = [];
+
+  function setPageInert(on) {
+    while (fsInert.length) {
+      fsInert.pop().removeAttribute('inert');
+    }
+    let node = on ? $('chart') : null;
+    while (node && node.parentElement && node !== document.body) {
+      for (const other of Array.from(node.parentElement.children)) {
+        if (other !== node && other.id !== 'sr-live' && other.tagName !== 'SCRIPT' && !other.hasAttribute('inert')) {
+          other.setAttribute('inert', '');
+          fsInert.push(other);
+        }
+      }
+      node = node.parentElement;
+    }
+  }
+
   function setFullMode(mode) {
     const card = $('chart');
     if (!card || fs.mode === mode) {
@@ -6917,6 +9272,9 @@
     fs.mode = mode;
     card.classList.toggle('is-full', mode !== null);
     card.classList.toggle('is-window', mode === 'window');
+    safe(function () {
+      setPageInert(mode !== null);
+    });
     const root = document.documentElement;
     if (root && root.classList) {
       root.classList.toggle('chart-max', mode === 'window');
@@ -7049,7 +9407,12 @@
 
   // ----- «MT5 ханш тулгах»: prices typed by hand, compared with the source's at that moment
 
-  const mt5 = { open: false, busy: false, typed: null, data: null, listBusy: false, listAt: 0, listKey: '', until: 0 };
+  // The readings list (GET /api/mt5-checks) is a job of its own: every request is numbered (list.seq) and only the
+  // newest one's answer is drawn, so a refresh after a saved check is never dropped behind an older request.
+  const mt5 = {
+    busy: false, typed: null, data: null, listAt: 0, listKey: '', until: 0,
+    list: { data: null, busy: false, seq: 0, error: null, okServer: null },
+  };
   const MT5_REASONS = {
     implausible:
       'Оруулсан ханш эх үүсвэрийнхээс хэт зөрүүтэй, эсвэл spread хэт өргөн байна (spread үнийн 0.1%-иас их, эсвэл дунд ханш 0.5%-иас их зөрсөн). Тоогоо шалгана уу.',
@@ -7075,19 +9438,6 @@
     setText(node, text);
   }
 
-  function setMt5Open(open) {
-    mt5.open = open;
-    show($('mt5-pop'), open);
-    $('mt5-btn').setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) {
-      const bid = $('mt5-bid');
-      if (bid && bid.focus) {
-        bid.focus();
-      }
-      loadMt5List();
-    }
-  }
-
   async function postJSON(path, body) {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     let timer = null;
@@ -7100,11 +9450,11 @@
       }, REQUEST_TIMEOUT_MS);
     });
     const answer = (async function () {
-      const options = {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      };
+      const options = { method: 'POST', headers: { Accept: 'application/json' } };
+      if (body !== undefined) {
+        options.headers['Content-Type'] = 'application/json';
+        options.body = JSON.stringify(body);
+      }
       if (controller) {
         options.signal = controller.signal;
       }
@@ -7151,8 +9501,11 @@
         $('mt5-ask').value = '';
         mt5.typed = null;
         renderMt5Result();
-        mt5.listAt = 0;
-        loadMt5List();
+        loadMt5List(true); // a new request even while an older one is on its way: the saved check must appear
+      } else if (answer.status === 200) {
+        // The server ran the check, but its answer cannot be read: whether it was saved shows in the list.
+        mt5Message('Хариуг уншиж чадсангүй: хадгалагдсан эсэхийг доорх жагсаалтаас шалгана уу.', 'bad');
+        loadMt5List(true);
       } else if (answer.status === 409 && data && data.detail && data.detail.code === 'confirm_needed') {
         const reasons = Array.isArray(data.detail.reasons) ? data.detail.reasons : [];
         const host = $('mt5-reasons');
@@ -7206,9 +9559,13 @@
       }
     } catch (error) {
       if (!(error instanceof AuthError)) {
-        mt5Message('Сервертэй холбогдож чадсангүй. Юу ч хадгалагдаагүй байж магадгүй: доорх жагсаалтыг шалгана уу.', 'bad');
-        mt5.listAt = 0;
-        loadMt5List();
+        mt5Message(
+          error && error.message === 'timeout'
+            ? 'Сервер ' + Math.round(REQUEST_TIMEOUT_MS / 1000) + ' секундэд хариу өгсөнгүй. Хадгалагдсан эсэхийг доорх жагсаалтаас шалгана уу.'
+            : 'Сервертэй холбогдож чадсангүй. Юу ч хадгалагдаагүй байж магадгүй: доорх жагсаалтыг шалгана уу.',
+          'bad'
+        );
+        loadMt5List(true);
       }
     } finally {
       mt5.busy = false;
@@ -7293,47 +9650,96 @@
     if (pick(MT5_FLAGS, data.flag)) {
       nodes.push(el('div', 'tone-warn', 'Тэмдэглэгээ: ' + pick(MT5_FLAGS, data.flag)));
     }
-    nodes.push(el('div', 'swing-sub', 'Энэ тоог график, сигнал, таамаг ашиглахгүй. Зөвхөн эх үүсвэр сонгоход зориулсан харьцуулалт.'));
+    nodes.push(el('div', 'swing-sub', 'Энэ тоог график, дохио, таамаг ашиглахгүй. Зөвхөн эх үүсвэр сонгоход зориулсан харьцуулалт.'));
     host.replaceChildren.apply(host, nodes);
     show(host, true);
   }
 
-  async function loadMt5List() {
-    if (mt5.listBusy || state.leaving || (mt5.listAt && Date.now() - mt5.listAt < 10000)) {
-      return;
-    }
-    mt5.listBusy = true;
-    mt5.listAt = Date.now();
-    try {
-      const body = await getJSON('/api/mt5-checks');
-      renderMt5List(body);
-    } catch (error) {
-      if (!(error instanceof AuthError)) {
-        mt5.listKey = ''; // the next answer is drawn even when it is the same as the last one
-        const job = { error: panelFailure(error) };
-        const box = panelErrorNode(job, 'Сүүлийн уншилтуудыг авч чадсангүй.', 'Энэ цонхыг дахин нээхэд дахин асууна.');
-        const button = box.querySelector('button');
-        const fresh = button.cloneNode(true); // its own action: ask the list again now
-        fresh.addEventListener('click', function () {
-          mt5.listAt = 0;
-          loadMt5List();
-        });
-        box.replaceChild(fresh, button);
-        $('mt5-progress').replaceChildren(box);
-      }
-    } finally {
-      mt5.listBusy = false;
-    }
+  /* A /api/mt5-checks answer the page can draw from: the readings (a list, maybe empty) and the progress (or null). */
+  function mt5ListShape(body) {
+    return (
+      Boolean(body) && typeof body === 'object' && Array.isArray(body.readings) &&
+      (body.progress === null || body.progress === undefined || typeof body.progress === 'object')
+    );
   }
 
-  function renderMt5List(body) {
+  /*
+   * GET /api/mt5-checks. On «Тохиргоо» opening (at most every 10 s) and, forced, after a check (saved, or perhaps
+   * saved): a forced request is sent even while an older one is on its way, and every request is numbered, so only
+   * the newest answer is drawn (an older list without the saved reading never overwrites it). A failure keeps the
+   * list on screen, marked «Хуучирсан · сүүлд амжилттай HH:MM», with «Дахин оролдох»; without a list the error line.
+   */
+  async function loadMt5List(force) {
+    const job = mt5.list;
+    if (state.leaving) {
+      return;
+    }
+    if (force !== true && (job.busy || (mt5.listAt && Date.now() - mt5.listAt < 10000))) {
+      return;
+    }
+    const seq = job.seq + 1;
+    job.seq = seq;
+    job.busy = true;
+    mt5.listAt = Date.now();
+    if (!job.data && !job.error) {
+      safe(renderMt5List); // the first list is on its way: «Ачаалж байна»
+    }
+    try {
+      const body = await getJSON('/api/mt5-checks');
+      if (seq !== job.seq) {
+        return; // a newer request was sent meanwhile (a saved check): only its answer is drawn
+      }
+      if (!mt5ListShape(body)) {
+        throw new Error('mt5-checks: not the expected answer');
+      }
+      job.data = body;
+      job.error = null;
+      job.okServer = nowSeconds();
+    } catch (error) {
+      if (seq !== job.seq || error instanceof AuthError) {
+        return;
+      }
+      job.error = panelFailure(error);
+    } finally {
+      if (seq === job.seq) {
+        job.busy = false;
+      }
+    }
+    safe(renderMt5List);
+  }
+
+  function retryMt5List() {
+    loadMt5List(true);
+  }
+
+  function renderMt5List() {
+    const job = mt5.list;
+    const body = job.data;
     const progress = body && body.progress && typeof body.progress === 'object' ? body.progress : null;
     const readings = body && Array.isArray(body.readings) ? body.readings.filter(function (r) { return r && typeof r === 'object'; }) : [];
-    const key = JSON.stringify([progress, readings, state.offset]);
+    const key = JSON.stringify([Boolean(body), progress, readings, job.error, job.okServer, state.offset]);
     if (key === mt5.listKey) {
       return;
     }
     mt5.listKey = key;
+    const host = $('mt5-list');
+    const progressHost = $('mt5-progress');
+    host.classList.toggle('is-stale', Boolean(body && job.error));
+    if (!body) {
+      // No list yet: «Ачаалж байна» while the first is on its way, else the error line (never an empty list).
+      progressHost.replaceChildren(
+        job.error
+          ? panelErrorNode(job, 'Сүүлийн уншилтуудыг авч чадсангүй.', '«Тохиргоо»-г дахин нээхэд дахин асууна.', retryMt5List)
+          : el('div', 'empty', 'Ачаалж байна')
+      );
+      host.replaceChildren();
+      show(host, false);
+      return;
+    }
+    const parts = [];
+    if (job.error) {
+      parts.push(staleNode(job, 'Сүүлийн уншилтуудыг шинэчилж чадсангүй, доорх нь өмнөх жагсаалт.', retryMt5List, '«Тохиргоо»-г дахин нээхэд дахин асууна.'));
+    }
     if (progress) {
       const target = Number.isInteger(progress.target) ? progress.target : 20;
       const hours = Number.isInteger(progress.min_hours) ? progress.min_hours : 6;
@@ -7341,11 +9747,13 @@
         'Явц: ' + countOf(progress.readings) + ' / ' + target + ' уншилт, ' + countOf(progress.hours) + ' / ' + hours + ' өөр цагт' +
         (progress.left_out > 0 ? ' (хаалттай үеийн ' + countOf(progress.left_out) + ' уншилтыг тооцоогүй)' : '');
       text += progress.done === true ? '. Хангалттай: эх үүсвэрийг сонгох дүгнэлт гаргаж болно.' : '.';
-      setText($('mt5-progress'), text);
-    } else {
-      setText($('mt5-progress'), '');
+      parts.push(el('span', null, text));
     }
-    const host = $('mt5-list');
+    if (!readings.length) {
+      // A successful answer with no reading of this feed: «Хоосон» only here.
+      parts.push(el('div', 'empty', 'Хоосон: энэ эх үүсвэрийн уншилт хараахан алга.'));
+    }
+    progressHost.replaceChildren.apply(progressHost, parts);
     if (!readings.length) {
       host.replaceChildren();
       show(host, false);
@@ -7385,147 +9793,278 @@
   // ----- wiring of the panels
 
   function wirePanels() {
-    // Esc: first the timeframe menu (its own handler), then this dialog, then the window full screen.
-    // Registered before wireTimeframes, so it still sees an open menu.
-    document.addEventListener('keydown', function (event) {
-      if (event.key !== 'Escape' || chart.menuOpen) {
-        return;
-      }
-      if (mt5.open) {
-        setMt5Open(false);
-        $('mt5-btn').focus();
-        return;
-      }
-      if (fs.mode === 'window') {
-        leaveFull();
-      }
-    });
-    $('fs-btn').addEventListener('click', onFullClick);
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
-
-    $('mt5-btn').addEventListener('click', function () {
-      setMt5Open(!mt5.open);
-    });
-    $('mt5-close').addEventListener('click', function () {
-      setMt5Open(false);
-      $('mt5-btn').focus();
-    });
-    $('mt5-form').addEventListener('submit', onMt5Submit);
-    $('mt5-yes').addEventListener('click', function () {
-      sendMt5(true);
-    });
-    $('mt5-no').addEventListener('click', function () {
-      show($('mt5-confirm'), false);
-      mt5Message('Хадгалаагүй.', '');
-    });
-
-    $('focus-clear').addEventListener('click', clearFocus);
-    $('focus-switch').addEventListener('click', function () {
-      if (focus.suggest) {
-        focus.pendingMove = true;
-        pickTimeframe(focus.suggest);
-      }
-    });
-
-    $('swing-lines').addEventListener('click', toggleSwingLines);
-
-    $('news-currency').addEventListener('click', function (event) {
-      const button = event.target.closest('[data-currency]');
-      if (!button) {
-        return;
-      }
-      panels.news.all = button.getAttribute('data-currency') === 'all';
-      writeStore(STORE.newsAll, panels.news.all ? '1' : '0');
-      renderNewsFilter();
-      safe(renderNews);
-    });
-
-    const tabs = $('side').querySelector('.tabs');
-    tabs.addEventListener('click', function (event) {
-      const tab = event.target.closest('[data-tab]');
-      if (tab) {
-        selectTab(tab.getAttribute('data-tab'), false);
-      }
-    });
-    tabs.addEventListener('keydown', function (event) {
-      // ARIA tabs: Left / Right move to the previous / next tab (wrapping), Home to the first, End to the last.
-      const names = Array.prototype.map.call(tabs.querySelectorAll('[role="tab"]'), function (tab) {
-        return tab.getAttribute('data-tab');
+    // Each part on its own (safe): a node the page lacks costs that part only, never the boot.
+    safe(function () {
+      // Esc: first the timeframe menu (its own handler), then the window full screen.
+      // Registered before wireTimeframes, so it still sees an open menu.
+      document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape' || chart.menuOpen) {
+          return;
+        }
+        if (fs.mode === 'window') {
+          leaveFull();
+        }
       });
-      const count = names.length;
-      const at = names.indexOf(panels.tab);
-      let next = null;
-      if (event.key === 'ArrowRight') {
-        next = (at + 1) % count;
-      } else if (event.key === 'ArrowLeft') {
-        next = (at - 1 + count) % count;
-      } else if (event.key === 'Home') {
-        next = 0;
-      } else if (event.key === 'End') {
-        next = count - 1;
-      }
-      if (next !== null && count > 0) {
-        event.preventDefault();
-        selectTab(names[next], true);
-      }
+      on('fs-btn', 'click', onFullClick);
+      document.addEventListener('fullscreenchange', onFullscreenChange);
+      document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     });
-    for (const link of document.querySelectorAll('[data-spy]')) {
-      if (link.getAttribute('data-tab')) {
-        link.addEventListener('click', function () {
-          selectTab(link.getAttribute('data-tab'), false);
+
+    safe(function () {
+      // «MT5 ханш тулгах» sits on «Тохиргоо» (#mt5-btn on the chart is a link there); its list loads
+      // when that screen opens (showScreen).
+      on('mt5-form', 'submit', onMt5Submit);
+      on('mt5-yes', 'click', function () {
+        sendMt5(true);
+      });
+      on('mt5-no', 'click', function () {
+        show($('mt5-confirm'), false);
+        mt5Message('Хадгалаагүй.', '');
+      });
+    });
+
+    safe(function () {
+      // The focus bar hides once its lines are gone (or the interval switched): the keyboard goes to the chart's title.
+      const toChartTitle = function () {
+        return $('chart-title');
+      };
+      const clear = on('focus-clear', 'click', function () {
+        keepFocusAfter(clear, toChartTitle);
+        clearFocus();
+      });
+      const switcher = on('focus-switch', 'click', function () {
+        if (focus.suggest) {
+          keepFocusAfter(switcher, toChartTitle);
+          focus.pendingMove = true;
+          pickTimeframe(focus.suggest);
+        }
+      });
+    });
+
+    safe(function () {
+      on('swing-lines', 'click', toggleSwingLines);
+    });
+
+    safe(function () {
+      // «Харах хүрээ»: the visible range only (pickViewRange never loads candles or changes the interval).
+      on('range-pick', 'click', function (event) {
+        const button = event.target.closest('[data-range]');
+        if (button) {
+          pickViewRange(button.getAttribute('data-range'), button);
+        }
+      });
+      on('forecast-toggle', 'click', toggleForecast);
+    });
+
+    safe(function () {
+      // «Үндэслэл» under the signal card: closed by default, open or closed as the reader left it.
+      const fold = on('reasons-fold', 'toggle', function () {
+        writeStore(STORE.reasons, fold && fold.open ? '1' : '0');
+      });
+    });
+
+    safe(function () {
+      // «Сүүлийн дохио» (a row, or its time button, moves the chart to that signal), the tile's «Дэлгэрэнгүй» (the next
+      // event's dialog) and the tiles' «Дахин оролдох».
+      on('recent-body', 'click', onRecentPick);
+      on('news-tile-more', 'click', function (event) {
+        openNewsDialog(panels.news.tileEvent, event.currentTarget);
+      });
+      on('news-tile-retry', 'click', function () {
+        retryPanel(panels.news);
+      });
+      on('today-retry', 'click', function () {
+        retryPanel(panels.today);
+      });
+    });
+
+    safe(function () {
+      // «Календарь»: an event's name opens its dialog; the AI digest is a fold (closed by default, remembered).
+      on('news-list', 'click', onNewsRowPick);
+      const dialog = on('news-dialog', 'close', onNewsDialogClose);
+      on('news-dialog', 'click', function (event) {
+        // A click on the backdrop beside the dialog closes it.
+        if (event.target !== dialog || !dialog.getBoundingClientRect) {
+          return;
+        }
+        const box = dialog.getBoundingClientRect();
+        if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) {
+          closeNewsDialog(false);
+        }
+      });
+      on('news-dialog-close', 'click', function () {
+        closeNewsDialog(false);
+      });
+      const fold = on('digest-fold', 'toggle', function () {
+        writeStore(STORE.digest, fold && fold.open ? '1' : '0');
+      });
+    });
+
+    safe(function () {
+      // The parts drawn from /api/state: «Дахин оролдох» asks for it again now.
+      for (const id of ['alerts-retry', 'reasons-retry', 'rules-retry', 'data-status-retry']) {
+        on(id, 'click', function () {
+          refreshSnapshot();
         });
       }
-    }
+    });
 
-    $('out-toggle').addEventListener('click', function () {
-      setOutOpen(!panels.open);
+    safe(function () {
+      on('news-currency', 'click', function (event) {
+        const button = event.target.closest('[data-currency]');
+        if (!button) {
+          return;
+        }
+        panels.news.all = button.getAttribute('data-currency') === 'all';
+        writeStore(STORE.newsAll, panels.news.all ? '1' : '0');
+        renderNewsFilter();
+        safe(renderNews);
+      });
     });
-    $('out-period').addEventListener('click', function (event) {
-      const button = event.target.closest('[data-period]');
-      if (button) {
-        chooseOutFilter(button.getAttribute('data-period'), panels.side, panels.origin);
-      }
+
+    safe(function () {
+      const tabs = $('side').querySelector('.tabs');
+      tabs.addEventListener('click', function (event) {
+        const tab = event.target.closest('[data-tab]');
+        if (tab) {
+          selectTab(tab.getAttribute('data-tab'), false);
+        }
+      });
+      tabs.addEventListener('keydown', function (event) {
+        // ARIA tabs: Left / Right move to the previous / next tab (wrapping), Home to the first, End to the last.
+        const names = Array.prototype.map.call(tabs.querySelectorAll('[role="tab"]'), function (tab) {
+          return tab.getAttribute('data-tab');
+        });
+        const count = names.length;
+        const at = names.indexOf(panels.tab);
+        let next = null;
+        if (event.key === 'ArrowRight') {
+          next = (at + 1) % count;
+        } else if (event.key === 'ArrowLeft') {
+          next = (at - 1 + count) % count;
+        } else if (event.key === 'Home') {
+          next = 0;
+        } else if (event.key === 'End') {
+          next = count - 1;
+        }
+        if (next !== null && count > 0) {
+          event.preventDefault();
+          selectTab(names[next], true);
+        }
+      });
     });
-    $('out-side').addEventListener('click', function (event) {
-      const button = event.target.closest('[data-side]');
-      if (button) {
-        chooseOutFilter(panels.period, button.getAttribute('data-side'), panels.origin);
-      }
+
+    safe(function () {
+      on('out-period', 'click', function (event) {
+        const button = event.target.closest('[data-period]');
+        if (button) {
+          chooseOutFilter(button.getAttribute('data-period'), panels.side, panels.origin);
+        }
+      });
+      on('out-side', 'click', function (event) {
+        const button = event.target.closest('[data-side]');
+        if (button) {
+          chooseOutFilter(panels.period, button.getAttribute('data-side'), panels.origin);
+        }
+      });
+      on('out-origin', 'click', function (event) {
+        const button = event.target.closest('[data-origin]');
+        if (button) {
+          chooseOutFilter(panels.period, panels.side, button.getAttribute('data-origin'));
+        }
+      });
     });
-    $('out-origin').addEventListener('click', function (event) {
-      const button = event.target.closest('[data-origin]');
-      if (button) {
-        chooseOutFilter(panels.period, panels.side, button.getAttribute('data-origin'));
-      }
-    });
-    const logRows = function () {
-      return state.snap && Array.isArray(state.snap.log) ? state.snap.log.filter(function (r) { return r && typeof r === 'object'; }) : null;
-    };
-    const outRows = function () {
-      return panels.out.rows || null;
-    };
-    for (const type of ['click', 'keydown']) {
-      $('log-body').addEventListener(type, function (event) {
+
+    safe(function () {
+      // A row of the reference log: «Шууд самбар» opens and the chart moves to that signal (showOnChart).
+      const logRows = function () {
+        return state.snap && Array.isArray(state.snap.log) ? state.snap.log.filter(function (r) { return r && typeof r === 'object'; }) : null;
+      };
+      on('log-body', 'click', function (event) {
         onRowPick(event, logRows);
       });
-      $('out-rows').addEventListener(type, function (event) {
-        onRowPick(event, outRows);
+      on('log-retry', 'click', function () {
+        refreshSnapshot();
       });
-    }
+    });
+
+    safe(function () {
+      // «Дохионы түүх»: a row opens its dialog (its time is a button); «Цааш»; «Шүүлтүүр цэвэрлэх» lifts every filter.
+      on('out-rows', 'click', onOutRowPick);
+      on('out-more', 'click', loadMore);
+      const reset = on('out-reset', 'click', function () {
+        // The button goes with the empty state: the keyboard goes to the period filter, now «Бүх хугацаа».
+        keepFocusAfter(reset, function () {
+          return document.querySelector('#out-period [aria-pressed="true"]');
+        });
+        chooseOutFilter('all', 'all', 'all');
+      });
+      const dialog = on('out-dialog', 'close', onOutDialogClose);
+      on('out-dialog', 'click', function (event) {
+        // A click on the backdrop beside the dialog closes it (the dialog's own padding is the dialog too).
+        if (event.target !== dialog || !dialog.getBoundingClientRect) {
+          return;
+        }
+        const box = dialog.getBoundingClientRect();
+        if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) {
+          closeOutDialog(false);
+        }
+      });
+      on('out-dialog-close', 'click', function () {
+        closeOutDialog(false);
+      });
+      on('out-dialog-chart', 'click', onOutDialogChart);
+    });
+  }
+
+  /* The display zone changed (a new snapshot): every panel with times is drawn again now, not with its next answer. */
+  function renderZoneParts() {
+    safe(renderRecent);
+    safe(renderToday);
+    safe(renderOutcomes);
+    safe(renderOutDialog);
+    safe(renderShadow);
+    safe(renderGrades);
+    safe(renderBacktest);
+    safe(renderSwing);
+    safe(renderMt5List);
+    safe(renderNewsAll);
+    safe(renderNewsDialog);
+    safe(renderForecastEval);
+    safe(renderDataStatus);
   }
 
   function initPanels() {
-    selectTab(panels.tab, false);
-    renderOutFilters();
-    setOutOpen(panels.open);
+    safe(function () {
+      selectTab(panels.tab, false);
+    });
+    safe(function () {
+      const fold = $('reasons-fold');
+      if (fold) {
+        fold.open = readStore(STORE.reasons) === '1';
+      }
+    });
+    safe(function () {
+      const fold = $('digest-fold');
+      if (fold) {
+        fold.open = readStore(STORE.digest) === '1';
+      }
+    });
+    safe(renderRecent);
+    safe(renderToday);
+    safe(syncForecast); // the toggle as this browser left it (off by default)
+    safe(renderOutFilters);
     safe(renderOutcomes);
+    safe(renderShadow);
+    safe(renderLogStatus);
     safe(renderGrades);
     safe(renderSwing);
     safe(renderBacktest);
     safe(syncSwingLines);
-    renderNewsFilter();
-    renderNewsAll();
+    safe(renderNewsFilter);
+    safe(renderNewsAll);
+    safe(renderForecastEval);
+    safe(renderSnapStatus);
   }
 
   // ------------------------------------------------------------ notifications
@@ -7546,7 +10085,7 @@
     const state_ = notif.broken && permission() === 'granted' ? 'broken' : permission();
     const on = state_ === 'granted' && notif.enabled;
     let words = 'Мэдэгдэл асаах';
-    let hint = 'Шинэ сигнал гарахад хөтчийн мэдэгдэл харуулна.';
+    let hint = 'Шинэ дохио гарахад хөтчийн мэдэгдэл харуулна.';
     if (state_ === 'broken') {
       words = 'Энэ хөтөч мэдэгдэл харуулж чадахгүй';
       hint = 'Хөтөч зөвшөөрсөн ч мэдэгдлийг харуулсангүй (утасны хөтчид ийм байдаг). Компьютерын хөтөч ашиглана уу.';
@@ -7581,6 +10120,7 @@
     button.setAttribute('aria-pressed', notif.sound ? 'true' : 'false');
     button.setAttribute('aria-label', words);
     button.title = words;
+    setText($('sound-text'), words);
     const name = notif.sound ? 'sound' : 'mute';
     if (glyph.getAttribute('data-icon') !== name) {
       glyph.setAttribute('data-icon', name);
@@ -7617,7 +10157,7 @@
     writeStore(STORE.notify, notif.enabled ? '1' : '0');
     renderNotifyButton();
     if (permission() === 'granted' && notif.enabled) {
-      pushNotice('TradePilot AI', 'Мэдэгдэл асаалттай. Шинэ сигнал гарахад энд мэдэгдэнэ.', 'tradepilot-hello');
+      pushNotice('TradePilot AI', 'Мэдэгдэл асаалттай. Шинэ дохио гарахад энд мэдэгдэнэ.', 'tradepilot-hello');
     }
   }
 
@@ -7889,31 +10429,57 @@
 
   // ---------------------------------------------------------------- UI wiring
 
+  /*
+   * What the test e-mail's answer means, in words: [text, kind]. `answer` is postJSON's {status, data} or null,
+   * `error` what it threw. A 200 whose body cannot be read, a time-out or a lost connection leave it unknown whether
+   * the e-mail went out: said so, never "not sent".
+   */
+  function emailTestWords(answer, error) {
+    if (error) {
+      if (error.message === 'timeout') {
+        return ['Сервер ' + Math.round(REQUEST_TIMEOUT_MS / 1000) + ' секундэд хариу өгсөнгүй: и-мэйл илгээгдсэн эсэх тодорхойгүй.', 'bad'];
+      }
+      return ['Сервертэй холбогдож чадсангүй: и-мэйл илгээгдсэн эсэх тодорхойгүй.', 'bad'];
+    }
+    if (!answer || !isNum(answer.status)) {
+      return ['Хариуг уншиж чадсангүй: и-мэйл илгээгдсэн эсэх тодорхойгүй.', 'bad'];
+    }
+    if (answer.status === 409) {
+      return ['И-мэйл тохируулаагүй байна.', 'bad'];
+    }
+    if (answer.status !== 200) {
+      return ['Илгээж чадсангүй (алдааны код ' + answer.status + ').', 'bad'];
+    }
+    const data = answer.data;
+    if (!data || typeof data !== 'object' || typeof data.ok !== 'boolean') {
+      return ['Хариуг уншиж чадсангүй: и-мэйл илгээгдсэн эсэх тодорхойгүй.', 'bad'];
+    }
+    return data.ok ? ['Туршилтын бодит и-мэйл илгээгдлээ.', 'ok'] : ['И-мэйл илгээж чадсангүй. SMTP тохиргоог шалгана уу.', 'bad'];
+  }
+
+  /* «Бодит туршилтын и-мэйл илгээх»: sends a REAL e-mail to the configured address (POST /api/notify/test), through
+     the shared POST helper with its time limit. Only the reader's own click sends it; no test or check presses it. */
   async function onEmailTest() {
     const button = $('email-test');
+    if (button.disabled) {
+      return;
+    }
     button.disabled = true;
     setResult('Илгээж байна', '');
+    let answer = null;
+    let failure = null;
     try {
-      const response = await request('/api/notify/test', { method: 'POST' });
-      if (response.status === 409) {
-        setResult('И-мэйл тохируулаагүй байна.', 'bad');
-      } else if (!response.ok) {
-        setResult('Илгээж чадсангүй (алдааны код ' + response.status + ').', 'bad');
-      } else {
-        const data = await response.json();
-        if (data && data.ok === true) {
-          setResult('Туршилтын и-мэйл илгээгдлээ.', 'ok');
-        } else {
-          setResult('И-мэйл илгээж чадсангүй. SMTP тохиргоог шалгана уу.', 'bad');
-        }
-      }
+      answer = await postJSON('/api/notify/test');
     } catch (error) {
-      if (!(error instanceof AuthError)) {
-        setResult('Сервертэй холбогдож чадсангүй.', 'bad');
+      if (error instanceof AuthError) {
+        button.disabled = false;
+        return;
       }
-    } finally {
-      button.disabled = false;
+      failure = error || new Error('network');
     }
+    const words = emailTestWords(answer, failure);
+    setResult(words[0], words[1]);
+    button.disabled = false;
   }
 
   async function onLogout() {
@@ -7944,115 +10510,388 @@
     window.location.assign('/login');
   }
 
-  function initRail() {
-    const links = Array.prototype.slice.call(document.querySelectorAll('[data-spy]'));
-    const targets = links
-      .map(function (link) {
-        return { link: link, section: $(link.getAttribute('data-spy')) };
-      })
-      .filter(function (item) {
-        return item.section;
-      });
-    if (!targets.length) {
+  // ----- screens: five hash-routed screens and the rail (the owner's UI map, 2026-12-04)
+
+  /*
+   * One page, five screens: #live «Шууд самбар» (the default), #history «Дохионы түүх», #research
+   * «Судалгаа», #calendar «Календарь» and #settings «Тохиргоо». A section is found by its data-screen;
+   * its id never equals the hash (the browser would jump to it). Changing screens only hides the
+   * others: the streams, the snapshot and the panel polling keep running (which panels are asked for
+   * follows the screen: wantsOutcomes, wantsGrades). The one chart lives on «Шууд самбар»; hidden, its
+   * container is 0 px wide (autoSize) and the chart forgets its zoom, so the view is captured when the
+   * screen is left and put back once the chart has its size again.
+   */
+  const ROUTES = ['live', 'history', 'research', 'calendar', 'settings'];
+  const screens = {
+    current: null, // the route on show; null before boot shows the first one
+    view: null, // the chart's view captured when «Шууд самбар» was left (captureScreenView)
+    shown: 0, // counts every show and leave of «Шууд самбар»: a restore still waiting for its frames is dropped
+    restoring: false, // «Шууд самбар» shows and its view waits for the chart's size
+    pendingView: null, // that view
+    after: null, // what waits for the chart to show with its size (whenChartShown): the newest request only
+  };
+
+  /* The route a location hash asks for: a route name; null for the skip link's #main (the screen stays);
+     'live' for anything else (an empty hash, an old address such as #chart or #outcomes, a typo). */
+  function routeOf(hash) {
+    const name = typeof hash === 'string' ? hash.replace(/^#/, '') : '';
+    if (ROUTES.indexOf(name) !== -1) {
+      return name;
+    }
+    return name === 'main' ? null : 'live';
+  }
+
+  function screenShown(name) {
+    return screens.current === name;
+  }
+
+  /* What the chart shows, kept while its screen is hidden: captureView plus the zoom (span: candles in
+     view), the right edge's distance from the newest candle (gap) and the timeframe. The gap is measured
+     from the newest candle, not from the end of the time axis, which reaches past it (the forecast's slots). */
+  function captureScreenView() {
+    const view = captureView();
+    if (!view) {
+      return null;
+    }
+    const scale = chart.api.timeScale();
+    const range = scale.getVisibleLogicalRange();
+    const last = scale.timeToIndex(toChartTime(chart.bars[chart.bars.length - 1].time), false);
+    const known = range && isNum(range.from) && isNum(range.to);
+    view.span = known ? range.to - range.from : null;
+    view.gap = known && isNum(last) ? range.to - last : null;
+    view.tf = chart.loadedTf;
+    return view;
+  }
+
+  /* Back on «Шууд самбар» with its size: the same candles at the same zoom; when nothing was kept (the chart
+     was never shown, or shows another timeframe now) the view a fresh load starts with (startView: the chosen
+     «Харах хүрээ», else the newest candles at the default zoom). */
+  function restoreScreenView(view) {
+    if (!chart.api || !chart.bars.length) {
       return;
     }
-    let queued = false;
-    const paint = function () {
-      queued = false;
-      let active = targets[0];
-      if (window.scrollY > 40) {
-        const line = window.innerHeight * 0.3;
-        let best = -Infinity;
-        for (const item of targets) {
-          const top = item.section.getBoundingClientRect().top;
-          if (top <= line && top > best) {
-            best = top;
-            active = item;
+    const scale = chart.api.timeScale();
+    if (!view || view.tf !== chart.loadedTf) {
+      startView();
+      return;
+    }
+    if (view.following) {
+      // Following the newest candle: the same distance from it and as many candles in view as before
+      // (new candles may have come meanwhile, and the 0 px wide chart did not keep the zoom).
+      const last = scale.timeToIndex(toChartTime(chart.bars[chart.bars.length - 1].time), false);
+      if (isNum(last) && isNum(view.span) && view.span > 0 && isNum(view.gap)) {
+        scale.setVisibleLogicalRange({ from: last + view.gap - view.span, to: last + view.gap });
+      } else {
+        toRealTime(scale);
+      }
+      return;
+    }
+    restoreView(view);
+  }
+
+  function leaveLive() {
+    screens.shown += 1; // a restore still waiting for its frames is dropped
+    if (chart.menuOpen) {
+      setTfMenu(false);
+    }
+    // Shown so briefly that its view was not put back yet: the view to keep is still the one waiting.
+    screens.view = screens.restoring ? screens.pendingView : captureScreenView();
+    screens.restoring = false;
+    screens.pendingView = null;
+    if (fs.mode) {
+      leaveFull(); // after the capture: the view kept is the one the user looked at
+    }
+  }
+
+  function enterLive() {
+    const token = ++screens.shown;
+    screens.restoring = true;
+    screens.pendingView = screens.view;
+    screens.view = null;
+    // The browser lays the screen out and the chart takes its size (autoSize) in the next frame; the
+    // view goes back in the one after, as after a change of full screen (setFullMode).
+    window.requestAnimationFrame(function () {
+      window.requestAnimationFrame(function () {
+        if (token !== screens.shown || !screenShown('live')) {
+          return;
+        }
+        const view = screens.pendingView;
+        screens.restoring = false;
+        screens.pendingView = null;
+        viewRange.pending = false; // the view is put back now (startView marks it again if there is still no size)
+        safe(function () {
+          restoreScreenView(view);
+        });
+        const waiting = screens.after;
+        screens.after = null;
+        if (waiting) {
+          safe(waiting);
+        }
+        safe(updatePriceLabel);
+        safe(updateFollowButton);
+        safe(placeForecastWord);
+      });
+    });
+  }
+
+  /* Run fn once the chart shows with its size: at once on «Шууд самбар», else when it is shown next.
+     Only the newest request waits (an older one would move the chart somewhere the user left). */
+  function whenChartShown(fn) {
+    if (screenShown('live') && !screens.restoring) {
+      screens.after = null;
+      safe(fn);
+      return;
+    }
+    screens.after = fn;
+  }
+
+  function focusScreenTitle(name) {
+    const title = document.querySelector('[data-screen="' + name + '"] .screen-title');
+    if (title && typeof title.focus === 'function') {
+      try {
+        title.focus({ preventScroll: true });
+      } catch (error) {
+        title.focus();
+      }
+    }
+    try {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    } catch (error) {
+      window.scrollTo(0, 0);
+    }
+  }
+
+  /* Show one screen and hide the others. moveFocus: the screen's h1 takes the focus and the page goes
+     to its top (a change by the reader); false at boot, where the focus stays where the browser put it. */
+  function showScreen(name, moveFocus) {
+    const target = ROUTES.indexOf(name) !== -1 ? name : 'live';
+    const before = screens.current;
+    if (target === before) {
+      if (moveFocus) {
+        focusScreenTitle(target);
+      }
+      return;
+    }
+    if (before === 'live') {
+      safe(leaveLive);
+    }
+    if (before === 'history') {
+      safe(function () {
+        closeOutDialog(true);
+      });
+    }
+    // The event dialog opens on «Календарь» and from the «Дараагийн мэдээ» tile: it closes with any change of screen.
+    safe(function () {
+      closeNewsDialog(true);
+    });
+    screens.current = target;
+    for (const section of document.querySelectorAll('[data-screen]')) {
+      const on = section.getAttribute('data-screen') === target;
+      if (section.hidden === on) {
+        section.hidden = !on;
+      }
+    }
+    for (const link of document.querySelectorAll('[data-route]')) {
+      if (link.getAttribute('data-route') === target) {
+        link.setAttribute('aria-current', 'page');
+      } else {
+        link.removeAttribute('aria-current');
+      }
+    }
+    if (moveFocus) {
+      focusScreenTitle(target);
+    }
+    if (target === 'live' && before !== null) {
+      safe(enterLive); // at boot the chart is made on a screen already on show: nothing to put back
+    }
+    if (target === 'settings') {
+      safe(loadMt5List); // the MT5 readings list loads when «Тохиргоо» opens
+      safe(renderDataStatus);
+    }
+    safe(panelTick); // a panel this screen shows is asked for now, not at the next second
+  }
+
+  /* Go to a screen as a link does: through the address, so Back returns to the screen before. */
+  function goToScreen(name) {
+    if (routeOf(window.location.hash) === name) {
+      showScreen(name, true);
+      return;
+    }
+    window.location.hash = name;
+  }
+
+  function replaceHash(name) {
+    try {
+      window.history.replaceState(window.history.state, '', '#' + name);
+    } catch (error) {
+      /* the address stays as it was; the screen on show is still the right one */
+    }
+  }
+
+  function onHashChange() {
+    const hash = window.location.hash;
+    const name = routeOf(hash);
+    if (name === null) {
+      return; // the skip link's #main: the screen on show stays
+    }
+    if (hash !== '' && hash !== '#' + name) {
+      replaceHash(name); // an old or unknown address: «Шууд самбар»
+    }
+    showScreen(name, true);
+  }
+
+  /* A history row picked: «Шууд самбар» opens and the chart moves to that signal and draws its levels.
+     options.autoTf: the interval may change to one that holds the signal's time (focusAfterLoad). */
+  function showOnChart(row, options) {
+    if (!focusRowOf(row)) {
+      return;
+    }
+    const autoTf = Boolean(options && options.autoTf);
+    whenChartShown(function () {
+      focusSignal(row, autoTf);
+    });
+    if (!screenShown('live')) {
+      goToScreen('live');
+    }
+  }
+
+  function initScreens() {
+    const asked = routeOf(window.location.hash);
+    const name = asked === null ? 'live' : asked;
+    if (window.location.hash !== '' && window.location.hash !== '#' + name) {
+      replaceHash(name);
+    }
+    showScreen(name, false);
+    window.addEventListener('hashchange', onHashChange);
+    safe(function () {
+      // The skip link: the focus moves to the main column; the address and the screen stay.
+      const skip = document.querySelector('.skip-link');
+      if (skip) {
+        skip.addEventListener('click', function (event) {
+          const main = $('main');
+          if (main) {
+            event.preventDefault();
+            main.focus();
           }
-        }
+        });
       }
-      for (const item of targets) {
-        if (item === active) {
-          item.link.setAttribute('aria-current', 'true');
-        } else {
-          item.link.removeAttribute('aria-current');
-        }
+    });
+    safe(function () {
+      // The rail link of the screen on show changes no address (no hashchange): back to its top and title.
+      for (const link of document.querySelectorAll('[data-route]')) {
+        link.addEventListener('click', function (event) {
+          const route = link.getAttribute('data-route');
+          if (route === screens.current && routeOf(window.location.hash) === route) {
+            event.preventDefault();
+            focusScreenTitle(route);
+          }
+        });
       }
-    };
-    const ask = function () {
-      if (!queued) {
-        queued = true;
-        window.requestAnimationFrame(paint);
-      }
-    };
-    window.addEventListener('scroll', ask, { passive: true });
-    window.addEventListener('resize', ask, { passive: true });
-    paint();
+    });
+  }
+
+  // ----- one build for the page, its script and its stylesheet
+
+  /*
+   * The server reads the page files once at start-up and stamps their build id into the page
+   * (<meta name="tp-build">) and into /api/state "build". A tab opened before a restart with new files
+   * keeps the old script: when the two differ, the page says so with a reload button. It never reloads
+   * by itself (the reader may be in the middle of something).
+   */
+  function pageBuild() {
+    const meta = document.querySelector('meta[name="tp-build"]');
+    const value = meta ? meta.getAttribute('content') : null;
+    return typeof value === 'string' ? value.trim() : '';
+  }
+
+  /* Both builds must be known: a page or a server without a build id is never called out of date. */
+  function buildDiffers(page, server) {
+    return typeof page === 'string' && page !== '' && typeof server === 'string' && server !== '' && page !== server;
+  }
+
+  const PAGE_BUILD = pageBuild();
+
+  function renderBuild() {
+    const snap = state.snap;
+    show($('build-banner'), Boolean(snap) && buildDiffers(PAGE_BUILD, snap.build));
   }
 
   function wire() {
-    wirePanels(); // before wireTimeframes: its Esc handler must still see an open menu
-    wireTimeframes();
-    $('notify-btn').addEventListener('click', onNotifyClick);
-    $('sound-btn').addEventListener('click', onSoundClick);
-    $('logout-btn').addEventListener('click', onLogout);
-    $('email-test').addEventListener('click', onEmailTest);
-    $('chart-follow').addEventListener('click', onFollowClick);
+    safe(wirePanels); // before wireTimeframes: its Esc handler must still see an open menu
+    safe(wireTimeframes);
+    safe(function () {
+      // Every «Дахин оролдох»: the keyboard stays near it when its panel is drawn again (keepRetryFocus).
+      document.addEventListener('click', onRetryClick, true);
+    });
+    safe(function () {
+      on('notify-btn', 'click', onNotifyClick);
+      on('sound-btn', 'click', onSoundClick);
+      on('logout-btn', 'click', onLogout);
+      on('email-test', 'click', onEmailTest); // sends a real e-mail: only the reader's own click
+      on('chart-follow', 'click', onFollowClick);
+      on('build-reload', 'click', function () {
+        window.location.reload();
+      });
+    });
 
-    const touched = function () {
-      notif.interacted = true;
-      window.removeEventListener('pointerdown', touched, true);
-      window.removeEventListener('keydown', touched, true);
-    };
-    window.addEventListener('pointerdown', touched, true);
-    window.addEventListener('keydown', touched, true);
+    safe(function () {
+      const touched = function () {
+        notif.interacted = true;
+        window.removeEventListener('pointerdown', touched, true);
+        window.removeEventListener('keydown', touched, true);
+      };
+      window.addEventListener('pointerdown', touched, true);
+      window.addEventListener('keydown', touched, true);
+    });
 
-    window.addEventListener('focus', clearTitle);
-    document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState !== 'visible') {
-        if (live.hiddenSince === null) {
-          live.hiddenSince = Date.now(); // the chart stream is given back if it stays hidden (awayLong)
+    safe(function () {
+      window.addEventListener('focus', clearTitle);
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState !== 'visible') {
+          if (live.hiddenSince === null) {
+            live.hiddenSince = Date.now(); // the chart stream is given back if it stays hidden (awayLong)
+          }
+          return;
         }
-        return;
-      }
-      live.hiddenSince = null;
-      if (document.hasFocus()) {
-        clearTitle();
-      }
-      requestCandles(); // the page was away: load the candles again
-      if (state.tick && state.tick.v !== state.snapV) {
-        refreshSnapshot();
-      }
-      checkStream();
-      safe(checkChartStream);
-      safe(renderNotifyButton);
-    });
-    window.addEventListener('online', function () {
-      checkStream();
-      safe(checkChartStream);
-    });
-    window.addEventListener('pagehide', function (event) {
-      if (!event.persisted) {
-        closeStream();
-        closeChartStream();
-      }
-    });
-    window.addEventListener('pageshow', function (event) {
-      if (event.persisted && !state.leaving) {
-        stream.broken = true;
+        live.hiddenSince = null;
+        if (document.hasFocus()) {
+          clearTitle();
+        }
+        requestCandles(); // the page was away: load the candles again
+        if (state.tick && state.tick.v !== state.snapV) {
+          refreshSnapshot();
+        }
         checkStream();
         safe(checkChartStream);
-      }
+        safe(renderNotifyButton);
+      });
+      window.addEventListener('online', function () {
+        checkStream();
+        safe(checkChartStream);
+      });
+      window.addEventListener('pagehide', function (event) {
+        if (!event.persisted) {
+          closeStream();
+          closeChartStream();
+        }
+      });
+      window.addEventListener('pageshow', function (event) {
+        if (event.persisted && !state.leaving) {
+          stream.broken = true;
+          checkStream();
+          safe(checkChartStream);
+        }
+      });
     });
   }
 
   // --------------------------------------------------------------------- boot
 
   async function boot() {
-    wire();
+    safe(wire); // each part on its own: a node the page lacks costs that part, never the boot
     safe(renderNotifyButton);
     safe(renderSoundButton);
-    safe(initRail);
+    safe(initScreens); // the screen of the address (#live by default), before the chart is made
     safe(initChart);
     safe(initTimeframes);
     safe(initPanels);

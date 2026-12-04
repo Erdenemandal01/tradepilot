@@ -1,35 +1,52 @@
 /*
  * TradePilot AI: one stylesheet for the dashboard and the login page.
- * Look and proportions follow the mock-up the owner approved (docs/PLAN.md, section 11).
+ * Layout: five screens with a left rail (the owner's UI map, 2026-12-04); proportions follow the
+ * mock-up approved on 2026-11-11 (docs/PLAN.md, section 11). Palette: dark green and lime (2026-12-04).
  * System fonts only: the pages load nothing from another host.
+ * The chart's canvas cannot read these variables: app.js COLOR / FORECAST_COLOR repeat them.
  */
 
 :root {
-  --page: #0B1220;
-  --card: #111A2E;
-  --inset: #16213A;
-  --raised: #1C2945;
-  --border: #24314F;
-  --border-strong: #2B3A5E;
-  --grid: #1A2540;
+  /* The palette of 2026-12-04, by its own names. */
+  --bg: #071818;
+  --panel: #0c2220;
+  --muted: #a3b5af;
+  --line: #31504a;
+  --lime: #baf91a; /* the accent and the active state */
+  --lime-ink: #132200; /* text on lime */
+  --purple: #a68aff; /* the experimental forecast only */
+  --red: #ff9b9d;
+  --white: #f3fbf6;
 
-  --text: #E6EDF7;
-  --muted: #A9B6CC;
-  --dim: #8494B0;
+  /* The roles the rules below use. */
+  --page: var(--bg);
+  --card: var(--panel);
+  --inset: #112b28;
+  --raised: #17352f;
+  --border: var(--line);
+  --border-strong: #446b60;
+  --grid: #163430;
 
-  --accent: #38BDF8;
-  --up: #2DD4BF;
-  --down: #FB7185;
+  --text: var(--white);
+  --dim: #8fa59e;
+
+  --accent: var(--lime);
+  --up: #32c8ac;
+  --down: var(--red);
   --warn: #FBBF24;
-  --forecast: #F472B6;
+  --forecast: var(--purple);
+  --zone: var(--white); /* the current signal's entry zone on the chart (app.js COLOR.zone) */
+  --history: var(--lime); /* an old signal's focus lines (app.js COLOR.history): never purple */
 
-  --accent-fill: rgba(56, 189, 248, 0.14);
-  --up-fill: rgba(45, 212, 191, 0.12);
-  --down-fill: rgba(251, 113, 133, 0.12);
+  --accent-fill: rgba(186, 249, 26, 0.12);
+  --up-fill: rgba(50, 200, 172, 0.12);
+  --down-fill: rgba(255, 155, 157, 0.12);
   --warn-fill: rgba(251, 191, 36, 0.10);
-  --up-line: rgba(45, 212, 191, 0.45);
-  --down-line: rgba(251, 113, 133, 0.45);
+  --up-line: rgba(50, 200, 172, 0.45);
+  --down-line: rgba(255, 155, 157, 0.45);
   --warn-line: rgba(251, 191, 36, 0.45);
+  --history-fill: rgba(186, 249, 26, 0.10);
+  --history-line: rgba(186, 249, 26, 0.55);
 
   --font-text: "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
@@ -104,7 +121,7 @@ button {
   padding: 10px 14px;
   border-radius: 10px;
   background: var(--accent);
-  color: var(--page);
+  color: var(--lime-ink);
   font-weight: 700;
   text-decoration: none;
 }
@@ -297,7 +314,7 @@ button {
 
 .status-pill.is-ok {
   color: var(--up);
-  background: rgba(45, 212, 191, 0.10);
+  background: var(--up-fill);
   border-color: var(--up-line);
 }
 
@@ -355,12 +372,14 @@ button {
   border-color: var(--border-strong);
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   color: var(--dim);
   cursor: not-allowed;
 }
 
-.btn:disabled:hover {
+.btn:disabled:hover,
+.btn[aria-disabled="true"]:hover {
   background: var(--inset);
   border-color: var(--border);
 }
@@ -393,13 +412,13 @@ button {
   width: 100%;
   border-color: var(--accent);
   background: var(--accent);
-  color: var(--page);
+  color: var(--lime-ink);
   font-weight: 700;
 }
 
 .btn-primary:hover {
-  border-color: #7DD3FC;
-  background: #7DD3FC;
+  border-color: #d3fb6a;
+  background: #d3fb6a;
 }
 
 .btn-primary:disabled,
@@ -413,7 +432,7 @@ button {
 
 .shell {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr);
+  grid-template-columns: 208px minmax(0, 1fr);
   grid-template-areas:
     "rail main"
     "rail foot";
@@ -422,30 +441,40 @@ button {
   align-content: start;
 }
 
+/* The rail: five screens, an icon and a word each; the screen on show carries aria-current="page". */
 .rail {
   grid-area: rail;
-  padding: 6px;
+  align-self: start;
+  position: sticky;
+  top: 12px;
+  padding: 8px;
 }
 
 .rail-list {
-  position: sticky;
-  top: 12px;
   display: flex;
   flex-direction: column;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .rail-link {
-  width: 44px;
-  height: 44px;
-  flex: none;
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
   border-radius: 10px;
   color: var(--muted);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
   transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.rail-link svg {
+  flex: none;
 }
 
 .rail-link:hover {
@@ -453,10 +482,14 @@ button {
   color: var(--text);
 }
 
-.rail-link[aria-current="true"] {
-  background: rgba(56, 189, 248, 0.16);
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.45);
+.rail-link[aria-current="page"] {
+  background: var(--accent);
+  color: var(--lime-ink);
+  font-weight: 700;
+}
+
+.rail-link:focus-visible {
+  outline-offset: 2px;
 }
 
 .main {
@@ -470,6 +503,98 @@ button {
 /* The skip link moves focus here; the whole column needs no ring. */
 .main:focus {
   outline: none;
+}
+
+/* One screen at a time (the router in app.js sets hidden on the others). */
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.screen-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+
+.screen-title {
+  font-size: clamp(21px, 2.4vw, 28px);
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+/* The router moves the focus to the title; a ring only for the keyboard. */
+.screen-title:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.screen-lead {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* The server runs another build than this page's: reload by hand. */
+.build-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--accent-fill);
+  font-weight: 700;
+}
+
+/* «Тохиргоо»: the cards side by side while they fit. */
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* «Дохионы түүх»: the in-memory reference log, folded under the journal's outcomes. */
+.log-fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-height: 36px;
+  padding: 6px 0;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.log-fold > summary .fold-word,
+.fold-summary .fold-word {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.log-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 8px;
+}
+
+/* «Судалгаа»: the backtest in a card of its own. */
+.research-bt .bt {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .footer {
@@ -1005,6 +1130,11 @@ button {
   font-weight: 700;
 }
 
+/* It takes the focus when the focus bar's button it came from goes away (keepFocusAfter): no ring after a mouse click. */
+.chart-title:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .ohlc-forming {
   padding: 0 6px;
   border: 1px dashed var(--border-strong);
@@ -1294,7 +1424,7 @@ button {
 
 .segmented button[aria-pressed="true"] {
   background: var(--accent);
-  color: var(--page);
+  color: var(--lime-ink);
 }
 
 .chart-box {
@@ -1409,8 +1539,8 @@ button {
 .swatch-zone {
   width: 14px;
   height: 9px;
-  border-top: 2px dotted var(--accent);
-  border-bottom: 2px dotted var(--accent);
+  border-top: 2px dotted var(--zone);
+  border-bottom: 2px dotted var(--zone);
 }
 
 .swatch-tp {
@@ -1434,8 +1564,8 @@ button {
 .swatch-volume {
   width: 10px;
   height: 10px;
-  border-left: 4px solid rgba(45, 212, 191, 0.45);
-  border-right: 4px solid rgba(251, 113, 133, 0.45);
+  border-left: 4px solid rgba(50, 200, 172, 0.45);
+  border-right: 4px solid rgba(244, 119, 135, 0.45);
 }
 
 /* The newest candle's label on the price axis: its close, coloured like the candle. */
@@ -1519,19 +1649,39 @@ button {
   border-top: 2px dashed var(--down);
 }
 
-/* ---------- reasons strip ---------- */
+/* ---------- «Үндэслэл»: the signal card's reasons, folded (closed by default) ---------- */
 
-.reasons {
+.reasons-fold {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.reasons-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-height: 36px;
+  padding: 6px 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.reasons-summary .label {
+  display: inline;
+}
+
+.reasons-hint {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.reasons-body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-.reasons-body {
-  display: contents;
+  padding-top: 8px;
 }
 
 .reason-score {
@@ -1569,12 +1719,12 @@ button {
 }
 
 .val-up {
-  background: rgba(45, 212, 191, 0.14);
+  background: rgba(50, 200, 172, 0.14);
   color: var(--up);
 }
 
 .val-down {
-  background: rgba(251, 113, 133, 0.14);
+  background: rgba(244, 119, 135, 0.14);
   color: var(--down);
 }
 
@@ -1587,6 +1737,220 @@ button {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* ---------- «Шууд самбар»: the chart's tools, the card's first lines, the lower cards ---------- */
+
+.chart-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Interval, viewing range and the experimental layer, each with a visible name. */
+.chart-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 18px;
+}
+
+.tool-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tool-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.range-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.range-row .segmented {
+  flex-wrap: wrap; /* five options on a phone: a second row rather than a page wider than the screen */
+}
+
+.segmented button[aria-disabled="true"] {
+  color: var(--dim);
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.segmented button[aria-disabled="true"][aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* «Гараар»: zoomed by hand, no option pressed. */
+.range-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px dashed var(--accent);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tool-note {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.forecast-toggle .swatch-forecast {
+  width: 18px;
+}
+
+/* «График H1 · дохио M15 дүрмээр»: the interval is a view, the rule stays on M15. */
+.tf-note {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-fill);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.note-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.note {
+  flex-wrap: wrap;
+}
+
+.note-action {
+  flex: none;
+  margin-left: auto;
+}
+
+/* The card's first lines: why in one line, then when it is checked again. */
+.card-why {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.card-next {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.card-next svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+/* Under the chart: the next news and the newest signals, side by side while they fit. */
+.live-lower {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  align-items: stretch;
+  gap: 16px;
+}
+
+.news-card,
+.recent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.recent-card .panel-head {
+  margin-bottom: 0;
+}
+
+.recent-body {
+  min-width: 0;
+}
+
+.recent-table th,
+.recent-table td {
+  white-space: nowrap;
+}
+
+.card-link {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: 6px 0;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.card-link:hover,
+.card-link:focus-visible {
+  text-decoration: underline;
+}
+
+/* «Дэлгэрэнгүй» on the «Дараагийн мэдээ» tile: at the foot of the card, just above its link. */
+.tile-more {
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+.tile-more:not([hidden]) + .card-link {
+  margin-top: 0;
+}
+
+/* A panel that takes the focus in place of its «Дахин оролдох» (keepRetryFocus): no ring after a mouse click. */
+[tabindex="-1"]:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.tile-source {
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+/* A tile whose latest request failed: «Хуучирсан · сүүлд амжилттай HH:MM» (or the error) and «Дахин оролдох». */
+.tile-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--warn-line);
+  border-radius: 10px;
+  background: var(--warn-fill);
+  font-size: 12px;
+}
+
+.tile-stale-text {
+  flex: 1 1 160px;
+  color: var(--text);
+}
+
+.panel-error .stale-word {
+  color: var(--warn);
 }
 
 /* ---------- lower cards ---------- */
@@ -1973,9 +2337,7 @@ button {
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
-  grid-template-areas:
-    "chart side"
-    "out side";
+  grid-template-areas: "chart side";
   align-items: start;
   gap: 16px;
 }
@@ -1986,10 +2348,6 @@ button {
 
 .workspace > .side-card {
   grid-area: side;
-}
-
-.workspace > .outcomes {
-  grid-area: out;
 }
 
 /* The chart takes most of the window height on a desktop. */
@@ -2078,6 +2436,7 @@ button {
   font: inherit;
   font-size: 13px;
   font-weight: 700;
+  text-decoration: none; /* #mt5-btn is a link to «Тохиргоо» */
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
@@ -2241,9 +2600,9 @@ button {
   gap: 6px 12px;
 }
 
+/* «Календарь»: one table; the release time and the watch window each in a column of their own. */
 .news-list {
-  display: flex;
-  flex-direction: column;
+  position: relative; /* holds the impact dots' screen-reader words inside the scrolling table */
   max-height: 460px;
   overflow: auto;
   border: 1px solid var(--border);
@@ -2254,12 +2613,13 @@ button {
   opacity: 0.75;
 }
 
-.news-day {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+.news-table {
+  min-width: 520px;
+}
+
+.news-table tbody th.news-day {
   padding: 6px 12px;
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid var(--border);
   background: var(--raised);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -2269,18 +2629,47 @@ button {
   color: var(--muted);
 }
 
+.news-table td {
+  vertical-align: top;
+}
+
+.news-table td.news-event {
+  width: 100%;
+  min-width: 200px;
+  white-space: normal;
+}
+
 .news-row {
-  display: grid;
-  grid-template-columns: 52px 14px 36px minmax(0, 1fr);
-  align-items: start;
-  gap: 4px 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--grid);
   font-size: 13px;
 }
 
-.news-row:last-child {
-  border-bottom: 0;
+.news-sub {
+  display: block;
+  font-family: var(--font-text);
+  font-size: 11px;
+  color: var(--warn);
+}
+
+.news-impact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.news-window {
+  color: var(--text);
+}
+
+.news-window .tag {
+  margin-left: 6px;
+}
+
+.news-name.row-open {
+  min-height: 28px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  text-align: left;
+  white-space: normal;
 }
 
 .news-row.is-past {
@@ -2406,14 +2795,6 @@ button {
 }
 
 @media (max-width: 560px) {
-  .news-row {
-    grid-template-columns: 44px 12px minmax(0, 1fr);
-  }
-
-  .news-row .news-cur {
-    display: none;
-  }
-
   .news-banner {
     padding: 10px 12px;
   }
@@ -2479,9 +2860,9 @@ html.chart-max body {
   align-items: center;
   gap: 6px 10px;
   padding: 6px 10px;
-  border: 1px solid rgba(167, 139, 250, 0.55);
+  border: 1px solid var(--history-line);
   border-radius: 10px;
-  background: rgba(167, 139, 250, 0.10);
+  background: var(--history-fill);
   font-size: 12.5px;
 }
 
@@ -2650,9 +3031,8 @@ html.chart-max body {
 }
 
 .tab[aria-selected="true"] {
-  background: var(--raised);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
+  background: var(--accent);
+  color: var(--lime-ink);
 }
 
 .tab-dot {
@@ -2672,7 +3052,8 @@ html.chart-max body {
   min-width: 0;
 }
 
-.side-pane:focus {
+/* A mouse click on the pane shows no ring; Tab onto it does (the global :focus-visible). */
+.side-pane:focus:not(:focus-visible) {
   outline: none;
 }
 
@@ -2998,7 +3379,258 @@ html.chart-max body {
 }
 
 .is-clickable tbody tr.is-focused td {
-  background: rgba(167, 139, 250, 0.12);
+  background: var(--history-fill);
+}
+
+/* ---------- «Дохионы түүх»: labelled filters, the counts per origin, pages, the row dialog ---------- */
+
+.filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.filter-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.filter-group .segmented {
+  flex-wrap: wrap;
+}
+
+.filter-group .segmented button {
+  white-space: nowrap;
+}
+
+.out-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.out-status .panel-error {
+  margin-bottom: 0;
+}
+
+.out-note {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+}
+
+.outcomes.is-stale .out-stats,
+.outcomes.is-stale .table-wrap {
+  opacity: 0.7;
+}
+
+.out-total {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.out-total-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  color: var(--text);
+}
+
+.origin-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.origin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--inset);
+  font-size: 13.5px;
+}
+
+.origin-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.origin-card-total {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.origin-card-line strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.origin-card-counts {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.row-open {
+  min-height: 32px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.row-open:hover {
+  border-color: var(--border);
+}
+
+.row-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.out-divider td {
+  padding: 8px 10px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: normal;
+  cursor: default;
+}
+
+.is-clickable tbody tr.out-divider:hover td {
+  background: var(--raised);
+}
+
+.out-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.out-count-text {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.out-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.out-empty-text {
+  margin: 0;
+}
+
+.log-status {
+  margin: 8px 0;
+}
+
+.row-dialog {
+  width: min(640px, calc(100vw - 24px));
+  max-height: calc(100vh - 32px);
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--text);
+  overflow: auto;
+}
+
+.row-dialog::backdrop {
+  background: rgba(3, 10, 10, 0.72);
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: 17px;
+}
+
+.dialog-title:focus {
+  outline: none;
+}
+
+.dialog-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dialog-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.detail-list {
+  display: grid;
+  grid-template-columns: minmax(120px, 34%) minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.detail-list dt {
+  color: var(--muted);
+}
+
+.detail-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 14px;
+}
+
+.dialog-actions .result {
+  margin: 0;
+}
+
+@media (max-width: 560px) {
+  .detail-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .detail-list dd {
+    margin-bottom: 6px;
+  }
 }
 
 .bt {
@@ -3048,30 +3680,43 @@ html.chart-max body {
   color: var(--text);
 }
 
-/* ---------- narrow screens: one column, the rail becomes a row under the content ---------- */
+/* ---------- narrow screens: one column, the rail becomes a scrolling row above the content ---------- */
 
 @media (max-width: 1100px) {
+  .shell {
+    grid-template-columns: 184px minmax(0, 1fr);
+  }
+
   .workspace {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "chart"
-      "side"
-      "out";
+      "side";
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 860px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
-      "main"
       "rail"
+      "main"
       "foot";
   }
 
-  .rail-list {
+  .rail {
     position: static;
+    padding: 6px;
+  }
+
+  .rail-list {
     flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .rail-link {
+    flex: none;
   }
 }
 
@@ -3270,4 +3915,68 @@ html.chart-max body {
 .grade-table td:last-child {
   min-width: 12em;
   white-space: normal;
+}
+
+/* ---------- stage 4 of the UI map (2026-12-04): «Судалгаа», «Календарь», «Тохиргоо», shared failure states ---------- */
+
+/* «Судалгаа»: the backtest across the top, the three measured records beside it while they fit. */
+.research-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+/* A part drawn from /api/state while it fails (the alerts, the reasons, the data status). */
+.snap-status {
+  margin: 0;
+}
+
+/* A part whose latest request failed keeps its earlier answer, dimmed under «Хуучирсан». */
+.bt-body.is-stale .table-wrap,
+.bt-body.is-stale .bt-meta,
+.grade-box.is-stale .table-wrap,
+.mt5-table.is-stale,
+.shadow-box.is-stale .detail-list,
+.data-status-list.is-stale,
+.reasons-body.is-stale {
+  opacity: 0.7;
+}
+
+#alerts.is-stale .alerts,
+#rules-tile.is-stale .tile-value {
+  opacity: 0.7;
+}
+
+/* «AI мэдээний нэгтгэл»: a fold whose summary says its state. */
+.fold-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-height: 36px;
+  padding: 6px 0;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.fold-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.fold-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 8px;
+}
+
+/* «Өгөгдлийн төлөв»: label and value in two columns (one under 560 px, .detail-list). */
+.data-status-list dd {
+  color: var(--text);
+}
+
+.mt5-progress .empty {
+  margin-top: 6px;
 }

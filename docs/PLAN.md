@@ -450,6 +450,18 @@ tracking beyond what the candles in memory show, backtest, AI digest. Signals
 are untested and labelled experimental. Phase 3's acceptance checks are still
 open (the collector stopped after 5.25 hours on 2026-11-11; no MT5 readings).
 
+Web, five-screen rebuild (2026-12-04, the owner's request: check the data, then rebuild the
+page on his five-screen UI map with the real API and data). Server side, additive, no schema
+change, the real database untouched: `GET /api/outcomes` pages its rows (`limit`, keyset cursor
+`before`, `rows_total`, `next_before`) and counts the origins apart (`stats_by_origin`: live,
+late, replay; never one blended win rate), its `stats` still over every filtered row; one build
+for the pages and their files (read once at start-up, `?v=<build>` links, `<meta
+name="tp-build">`, `build` in `/api/state`, a file of another build is a 404); the signal
+timeframe is refused unless M15 (the simulator's candle); MT5 readings count per source AND
+symbol; feed-separation tests for every part of the feed key (docs/WEB.md). The page itself
+(five hash-routed screens, dark green and lime, failure states on every panel) is built in
+frontend/ in the same rebuild; see section 11.
+
 Phase 3 findings so far (2026-11-11):
 - Binance XAUUSDT answers keyless from the owner's network (Mongolia):
   klines and bookTicker both work. Binance spread was 0.01.
@@ -556,7 +568,56 @@ account, no trading API keys.
 
 ## 11. Web UI direction (Phase 7)
 
-The owner's requests of 2026-11-11. Not yet in the Mongolian original of this plan.
+The owner's requests of 2026-11-11, and his UI map of 2026-12-04 (below, "Five screens"), which
+replaces the 2026-11-11 layout and look. Not yet in the Mongolian original of this plan.
+
+### Five screens, dark green and lime (2026-12-04, current)
+
+The owner's request of 2026-12-04: check the data, then rebuild the page on his five-screen UI
+map (a clickable demo), wired to the real API and data; never copy the demo's fake data,
+scenario selector or fake SVG chart. Built 2026-12-04 (docs/WEB.md "The page's layout and
+panels").
+
+- Five hash-routed screens with a left rail (icons and words; a horizontal scrolling row under
+  860 px): #live «Шууд самбар» (default), #history «Дохионы түүх», #research «Судалгаа»,
+  #calendar «Календарь», #settings «Тохиргоо». One h1 per screen, focused on a change of screen;
+  the streams and the polling keep running on every screen; one chart, whose view is kept
+  while its screen is hidden; full screen with Esc and the window fallback.
+- Palette: dark green with a lime accent: --bg #071818, --panel #0c2220, --muted #a3b5af,
+  --line #31504a, --lime #baf91a (the accent and the active state), --purple #a68aff (the
+  experimental forecast only), --red #ff9b9d, --white #f3fbf6. On the chart canvas: up candles
+  #32c8ac, down #f47787, the forecast purple dashed, an old signal's focus lines lime (never
+  purple), the current entry zone white.
+- «Шууд самбар»: the big chart and the signal card first; the interval («Интервал (лааны
+  хэмжээ)») and the viewing range («Харах хүрээ») as two controls; a note when the chart's
+  interval is not the M15 signal rule's; «Туршилтын таамаг» off by default, with «давуу тал
+  батлагдаагүй» while the measured record shows no edge; the signal card says what, why and
+  when, with the details in one closed «Үндэслэл»; «Дараагийн мэдээ» and «Сүүлийн дохио»
+  (announced, «Симуляц») under it.
+- «Дохионы түүх»: named filters; counts from the server over every filtered row, «Зарласан»
+  and «Дахин тооцсон» apart, never one blended win rate; 50 rows a page with «Цааш»; a row
+  dialog with «График дээр харах», which refuses another feed in words.
+- «Судалгаа»: «Давуу тал батлагдаагүй · симуляц, бодит арилжаа биш»; backtest, E1, grades
+  and the forecast's record, with n and 95% intervals only where the API gives them, else
+  «интервал тооцоогүй · n = X».
+- «Календарь»: the release time, the watch window and the filter's mode apart; an event
+  dialog with the real fields; the sources line; the AI digest as a fold.
+- «Тохиргоо»: notifications and sound, the manual MT5 Bid/Ask check and its readings, a data
+  status card (source, feed, chart stream, e-mail, calendar, digest, build), the alerts and
+  the test e-mail button, labelled as sending a real e-mail.
+- Failure states everywhere: a failed request is never shown as empty or 0; with earlier data
+  «Хуучирсан · сүүлд амжилттай HH:MM» and «Дахин оролдох», without it an error line with
+  «Дахин оролдох»; «Хоосон» only after a successful answer with 0 rows. One build for the
+  page, its script and its stylesheet, with a «Шинэ хувилбар гарсан» banner and a reload
+  button (never an automatic reload).
+- Not built, on purpose: an automatic MT5 connection, deposits, NFT, an account balance, an
+  invented profile or social links.
+
+The constraints below still hold (signals only, our own feed's prices, Lightweight Charts with
+its attribution, Mongolian Cyrillic fonts, UTC seconds in storage, colour never the only carrier
+of meaning, every page behind login).
+
+### The first direction (2026-11-11, replaced by the five screens)
 
 1. Language: the whole site is in Mongolian (Cyrillic). Market terms that
    traders already use stay as they are: XAUUSD, BUY, SELL, SL, TP, M15, H1,
@@ -565,7 +626,7 @@ The owner's requests of 2026-11-11. Not yet in the Mongolian original of this pl
    in a few seconds, without scrolling or clicking, on a laptop and on a phone.
 3. Look: a dark "control room" dashboard built from cards, like the reference
    image the owner shared (a stock "space habitat operations dashboard"
-   vector): deep navy background, rounded cards with thin borders, a slim top
+   vector): deep navy background (dark green and lime since 2026-12-04), rounded cards with thin borders, a slim top
    bar with a status pill, a row of small KPI tiles, chart cards, list cards
    with coloured status pills and thin progress bars, an alerts card, small
    uppercase card labels. The owner prefers this to a pure TradingView look.
@@ -576,9 +637,10 @@ The owner's requests of 2026-11-11. Not yet in the Mongolian original of this pl
 Inspiration, not copies: no logos, artwork, icons or page assets from either
 source, and our own name on the site.
 
-Layout. The owner approved this direction on 2026-11-11 from a mock-up (the
-design canvas "TradePilot самбарын загвар" in the owner's Claude account: the
-desktop page, the phone layout and the other states of the signal card):
+Layout (2026-11-11, replaced on 2026-12-04 by the five screens above). The owner approved
+this direction on 2026-11-11 from a mock-up (the design canvas "TradePilot самбарын загвар" in
+the owner's Claude account: the desktop page, the phone layout and the other states of the
+signal card):
 
 - Top bar: site name, a status pill for feed and worker with the price age,
   the date and time, log out.

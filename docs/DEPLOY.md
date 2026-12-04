@@ -100,6 +100,16 @@ Remove it again with `-Uninstall`. The task runs as your user, only while you ar
 To keep the site up after a reboot without logging on you would need a task that runs whether
 the user is logged on or not (it asks for your Windows password); not set up here.
 
+### Page changes need a restart (one build, 2026-12-04)
+
+The server reads `frontend/` (index.html, login.html and everything under `static/`) once at
+start-up and serves that copy from memory (docs/WEB.md "One build"). An edit to a page file, or a
+checkout that changes one, is served only after the app is restarted. Use the order stop, then
+check out, then start: a server started in the middle of a checkout would keep a half-written page.
+Browsers that still show the old page get «Шинэ хувилбар гарсан · хуудсыг дахин ачаална уу» with a
+reload button. (The release launcher outside the repository, `../run_release.py`, still describes
+checking out while the server runs; its docstring is the owner's to change.)
+
 ## Turn Funnel on, check it, turn it off
 
     tailscale funnel --bg 8000        # public HTTPS -> 127.0.0.1:8000; --bg keeps it after a reboot

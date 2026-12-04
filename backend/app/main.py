@@ -3,29 +3,36 @@
 Everything except ``/api/health``, the login page and what that page needs
 to render requires a valid session cookie. The interactive API docs stay
 switched off. There is no route that sends, changes or closes an order.
+
+The pages and their static files are read once, when the app is made, and
+served from memory as one build (``read_frontend``, docs/WEB.md "One build").
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import ipaddress
 import json
 import logging
 import math
+import os
 import queue
+import re
 import signal
 import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, StrictBool, StrictFloat, StrictInt, StrictStr
 
 from backend.app import __version__, auth
@@ -74,6 +81,19 @@ MT5_CHECK_SPACING = 2.0  # seconds: at most one MT5 check (one bookTicker reques
 MT5_REFUSED = (418, 429)  # the source asks us to slow down (418: an IP ban for not doing so)
 MT5_REFUSED_WAIT = 900.0  # seconds without a check after a refusal that named no wait
 MT5_REFUSED_MAX = 3600.0
+# One build for the pages and their files (docs/WEB.md "One build"): the served frontend is read
+# into memory once, when the app is made, and hashed into a build id.
+PAGES = ("index.html", "login.html")
+BUILD_META = "tp-build"  # <meta name="tp-build" content="<build>"> in both pages; /api/state "build"
+BUILD_LENGTH = 12  # hex characters of the build id
+# A /static link in a page: src="/static/<path>" or href='/static/<path>' (no query, no fragment yet).
+_STATIC_LINK = re.compile(r"""(\b(?:src|href)=)(["'])(/static/[^"'?#\s]+)\2""", re.IGNORECASE)
+_BUILD_META_TAG = re.compile(r"""<meta\b[^>]*\bname\s*=\s*["']tp-build["'][^>]*>""", re.IGNORECASE)
+_PAGE_ANCHORS = (  # where the build meta goes when a page has none: after the first of these
+    re.compile(r"<meta\s+charset\s*=[^>]*>", re.IGNORECASE),
+    re.compile(r"<head(?:\s[^>]*)?>", re.IGNORECASE),
+    re.compile(r"<!doctype[^>]*>", re.IGNORECASE),
+)
 JOURNAL_RETRY_SECONDS = 10  # Retry-After of a 503 when the journal file is held by another program
 READINGS_RETRY_SECONDS = 10  # the same when the readings CSV is (Excel on Windows)
 _monotonic = time.monotonic  # kept apart from ``time``, which the tests replace with a clock they move
@@ -297,6 +317,77 @@ def plain_static_name(path: str) -> bool:
     return all(part not in ("", ".", "..") for part in path.split("/"))
 
 
+@dataclass(frozen=True)
+class FrontendBuild:
+    """The served frontend as read once at start-up: the build id, the stamped pages, the static files.
+
+    Nothing is read from the disk after this: a checkout or an edit under a running server changes
+    neither what it serves nor its build id (only a restart does), so a page and its files always
+    come from one build.
+    """
+
+    build: str
+    pages: dict[str, bytes]  # "index.html" / "login.html" -> the page with ?v=<build> links and the build meta
+    files: dict[str, tuple[bytes, str]]  # "app.js", "vendor/x.js" -> (bytes, media type)
+
+
+def build_id(contents: dict[str, bytes]) -> str:
+    """The build id: sha256 over the sorted (name, sha256 of the bytes) pairs, first BUILD_LENGTH hex characters.
+
+    Content only (never a file time): the same files give the same id, one changed byte another."""
+    digest = hashlib.sha256()
+    for name in sorted(contents):
+        digest.update(f"{name}\0{hashlib.sha256(contents[name]).hexdigest()}\n".encode("utf-8"))
+    return digest.hexdigest()[:BUILD_LENGTH]
+
+
+def stamp_page(text: str, build: str) -> str:
+    """The page with ``?v=<build>`` on each /static src / href and one ``<meta name="tp-build">``.
+
+    An existing build meta (a placeholder in the page) is replaced; else the meta goes after the
+    charset meta, the head tag or the doctype, whichever comes first in that order. No script is
+    added: the content security policy stays as it is."""
+    text = _STATIC_LINK.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}?v={build}{m.group(2)}", text)
+    tag = f'<meta name="{BUILD_META}" content="{build}">'
+    if _BUILD_META_TAG.search(text):
+        return _BUILD_META_TAG.sub(lambda m: tag, text)
+    for anchor in _PAGE_ANCHORS:
+        match = anchor.search(text)
+        if match:
+            return f"{text[: match.end()]}\n{tag}{text[match.end() :]}"
+    return f"{tag}\n{text}"
+
+
+def read_frontend(frontend_dir: Path, static_dir: Path) -> FrontendBuild:
+    """Read the two pages and every static file the static route may serve, once.
+
+    A static file is kept when its path under ``static_dir`` is plain text (``plain_static_name``),
+    its suffix is in MEDIA_TYPES and it really lies inside the folder (a link out of it is left
+    out). A missing page is left out (its route answers 404). A file that exists but cannot be
+    read stops the start: better no server than a half-read build."""
+    files: dict[str, tuple[bytes, str]] = {}
+    root = static_dir.resolve() if static_dir.is_dir() else None
+    if root is not None:
+        for folder, _subfolders, names in os.walk(root, followlinks=False):
+            for name in names:
+                path = Path(folder) / name
+                relative = path.relative_to(root).as_posix()
+                suffix = Path(name).suffix
+                if not plain_static_name(relative) or suffix not in MEDIA_TYPES:
+                    continue
+                try:
+                    target = path.resolve()
+                    inside = root in target.parents and target.is_file()
+                except (OSError, ValueError):
+                    inside = False
+                if inside:
+                    files[relative] = (target.read_bytes(), MEDIA_TYPES[suffix])
+    raw = {name: (frontend_dir / name).read_bytes() for name in PAGES if (frontend_dir / name).is_file()}
+    build = build_id({**{f"static/{name}": body for name, (body, _media) in files.items()}, **raw})
+    pages = {name: stamp_page(body.decode("utf-8"), build).encode("utf-8") for name, body in raw.items()}
+    return FrontendBuild(build=build, pages=pages, files=files)
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -307,6 +398,9 @@ def create_app(
     run_digest: bool | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    # The pages and their files, read once (one build); every later request is served from memory.
+    frontend = read_frontend(FRONTEND_DIR, STATIC_DIR)
+    log.info("frontend build %s: %d pages, %d static files", frontend.build, len(frontend.pages), len(frontend.files))
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="email")
     price_source = source or make_source(settings)
     # The signal journal: opened on first use (never at import), written on its own thread. Every row
@@ -441,6 +535,7 @@ def create_app(
     app.state.news = news_filter
     app.state.digest = digest
     app.state.headlines = headlines
+    app.state.build = frontend.build
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
@@ -533,32 +628,44 @@ def create_app(
             )
         return response
 
+    def page(name: str) -> Response:
+        """A page from the start-up snapshot, its /static links stamped with this build (no-store, as every answer)."""
+        body = frontend.pages.get(name)
+        if body is None:
+            raise HTTPException(status_code=404, detail="not found")
+        return Response(body, media_type="text/html; charset=utf-8")
+
     @app.get("/login")
     def login_page(request: Request) -> Response:
         if logged_in(request):
             return RedirectResponse("/", status_code=303)
-        return FileResponse(FRONTEND_DIR / "login.html", media_type="text/html; charset=utf-8")
+        return page("login.html")
 
     @app.get("/")
     def dashboard(request: Request) -> Response:
         if not logged_in(request):
             return RedirectResponse("/login", status_code=303)
-        return FileResponse(FRONTEND_DIR / "index.html", media_type="text/html; charset=utf-8")
+        return page("index.html")
 
     @app.get("/static/{path:path}")
     def static(path: str, request: Request) -> Response:
+        """A static file from the start-up snapshot (never from the disk).
+
+        Without ``v``: the file of this build. With ``v`` equal to this build: the same. With any
+        other ``v`` (a page of another build, e.g. loaded before a restart): 404, so that page fails
+        visibly instead of running with files of another build; a reload fixes it. Every answer
+        keeps ``Cache-Control: no-store``."""
         if path not in PUBLIC_STATIC:
             require_login(request)
         if not plain_static_name(path):
             raise HTTPException(status_code=404, detail="not found")
-        try:
-            target = (STATIC_DIR / path).resolve()
-            inside = STATIC_DIR.resolve() in target.parents and target.is_file()
-        except (OSError, ValueError):
-            inside = False
-        if not inside or target.suffix not in MEDIA_TYPES:
+        kept = frontend.files.get(path)
+        if kept is None:
             raise HTTPException(status_code=404, detail="not found")
-        return FileResponse(target, media_type=MEDIA_TYPES[target.suffix])
+        if any(asked != frontend.build for asked in request.query_params.getlist("v")):
+            raise HTTPException(status_code=404, detail={"code": "other_build"})
+        body, media = kept
+        return Response(body, media_type=media)
 
     # --- behind login -----------------------------------------------------------
 
@@ -582,6 +689,9 @@ def create_app(
             },
             # The forecast of the next four M15 closes with its measured record, or why there is none.
             "prediction": feed.prediction(),
+            # The build of the pages and files this server serves (the page compares it with its
+            # <meta name="tp-build">: another value means a newer build is live, reload).
+            "build": frontend.build,
         }
 
     @api.get("/quote")
@@ -719,15 +829,37 @@ def create_app(
         }
 
     @api.get("/outcomes")
-    def outcomes(period: str = "7d", side: str = "all", origin: str = "all") -> dict[str, Any]:
-        """Simulated outcomes of the sent signals ("Симуляц"), from the journal (docs/WEB.md)."""
+    def outcomes(
+        period: str = "7d", side: str = "all", origin: str = "all", limit: int | None = None, before: str | None = None
+    ) -> dict[str, Any]:
+        """Simulated outcomes of the sent signals ("Симуляц"), from the journal (docs/WEB.md).
+
+        ``limit`` (1 to 200; absent: every row, as before) and ``before`` (the keyset cursor
+        ``"<signal_time>:<id>"`` from ``next_before``) page the rows only: ``stats``,
+        ``stats_by_origin`` and ``rows_total`` always cover every row of the filter."""
         if period not in jr.PERIODS or side not in jr.SIDES or origin not in jr.ORIGIN_FILTERS:
             raise HTTPException(
                 status_code=422, detail="period today, 7d, 30d or all; side BUY, SELL or all; origin announced or all"
             )
+        if limit is not None and not 1 <= limit <= jr.PAGE_LIMIT_MAX:
+            raise HTTPException(status_code=422, detail=f"limit 1 to {jr.PAGE_LIMIT_MAX}")
+        cursor = None
+        if before is not None:
+            try:
+                cursor = jr.parse_cursor(before)
+            except ValueError:  # the value is not repeated: say what is wrong, never what was sent
+                raise HTTPException(status_code=400, detail={"code": "bad_cursor"}) from None
         try:
             return jr.outcomes(
-                journal, period, side, feed.now(), settings.display_utc_offset_hours, settings.outcome_cost_usd, origin
+                journal,
+                period,
+                side,
+                feed.now(),
+                settings.display_utc_offset_hours,
+                settings.outcome_cost_usd,
+                origin,
+                limit=limit,
+                before=cursor,
             )
         except sqlite3.Error as error:  # e.g. the file held by another program ("database is locked")
             raise journal_unavailable(error) from None

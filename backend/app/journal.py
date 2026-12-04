@@ -1067,6 +1067,8 @@ def api_row(row: dict[str, Any], cost_usd: float | None = None) -> dict[str, Any
         "decided_at": row["decided_at"],
         "origin": row["origin"],
         "source": row["source"],
+        # The instrument of the row's feed (additive, 2026-12-04): the page never draws a row on another symbol's chart.
+        "source_symbol": row.get("source_symbol"),
         "entry": row["entry"],
         "zone_low": row["zone_low"],
         "zone_high": row["zone_high"],
@@ -1122,6 +1124,22 @@ def period_window(period: str, now: float, offset_hours: int) -> tuple[int | Non
 
 
 ALL_ORIGINS = (ORIGIN_LIVE, ORIGIN_LATE, ORIGIN_REPLAY)
+PAGE_LIMIT_MAX = 200  # rows per page at most (GET /api/outcomes?limit=)
+# The keyset cursor of GET /api/outcomes?before=: "<signal_time>:<id>" of the last row of the previous page.
+_CURSOR = re.compile(r"([0-9]{1,12}):([A-Za-z0-9_.\-]{1,64})")  # ASCII digits only (``\d`` is any script's)
+
+
+def parse_cursor(text: str) -> tuple[int, str]:
+    """``(signal_time, id)`` from a ``before`` cursor ``"<signal_time>:<id>"``; ValueError for anything else."""
+    match = _CURSOR.fullmatch(text) if isinstance(text, str) else None
+    if match is None:
+        raise ValueError("before must be '<signal_time>:<id>' as given in next_before")
+    return int(match.group(1)), match.group(2)
+
+
+def cursor_of(row: dict[str, Any]) -> str:
+    """The cursor that names ``row``: the next page starts with the row just older than it."""
+    return f"{int(row['signal_time'])}:{row['id']}"
 
 
 def outcomes(
@@ -1133,18 +1151,46 @@ def outcomes(
     cost_usd: float,
     origin: str = "all",
     include_shadow: bool = True,
+    limit: int | None = None,
+    before: tuple[int, str] | None = None,
 ) -> dict[str, Any]:
     """The body of GET /api/outcomes. ``origin``: ``announced`` (the signals this server announced) or ``all``.
+
+    ``stats`` always counts every row of the filter (period, side, origin), whatever page is asked
+    for; ``stats_by_origin`` counts the period + side rows of each origin apart (``live``, ``late``,
+    ``replay``), whatever ``origin`` says, so the announced signals are never blended with the rest.
+    ``rows`` are newest first (``signal_time`` DESC, ``id`` DESC): all of them, or the ``limit``
+    rows just older than the ``before`` cursor (``(signal_time, id)``, see ``parse_cursor``);
+    ``next_before`` names the last row of a page when older rows remain, else None.
 
     ``shadow`` (``shadow_body``) always counts announced signals only, whatever ``origin`` says."""
     if period not in PERIODS or side not in SIDES or origin not in ORIGIN_FILTERS:
         raise ValueError("bad period, side or origin")
+    if limit is not None and not 1 <= int(limit) <= PAGE_LIMIT_MAX:
+        raise ValueError(f"limit must be 1 to {PAGE_LIMIT_MAX}")
     start, end = period_window(period, now, offset_hours)
     kept = ORIGIN_FILTERS[origin]
-    found = journal.rows(start, end, SIDES[side], kept)
+    # One read of the period + side rows (oldest first); the origin filter is applied here, exactly as
+    # the SQL ``origin IN (...)`` would (a row without an origin is in no origin's bucket).
+    every = journal.rows(start, end, SIDES[side], None)
     # Every number at the cost named in the body: a row worked out under an earlier setting (not yet
     # re-priced by the tracker) is re-priced here from its gross R.
-    stats = sim.summarize([priced(row, cost_usd) for row in found], start=start, end=end, side=SIDES[side])
+    results = [priced(row, cost_usd) for row in every]
+    chosen = [index for index, row in enumerate(every) if kept is None or row.get("origin") in kept]
+    found = [every[index] for index in chosen]
+    stats = sim.summarize([results[index] for index in chosen], start=start, end=end, side=SIDES[side])
+    by_origin = {
+        name: sim.summarize(
+            [result for row, result in zip(every, results) if row.get("origin") == name], start=start, end=end, side=SIDES[side]
+        ).to_dict()
+        for name in ALL_ORIGINS
+    }
+    newest_first = list(reversed(found))
+    if before is not None:
+        at, row_id = int(before[0]), str(before[1])
+        newest_first = [row for row in newest_first if (int(row["signal_time"]), row["id"]) < (at, row_id)]
+    page = newest_first if limit is None else newest_first[: int(limit)]
+    more = limit is not None and len(newest_first) > len(page)
     return {
         "label": "simulation",
         "cost": {"usd": cost_usd, "label": COST_LABEL},
@@ -1154,7 +1200,10 @@ def outcomes(
         "origins": list(ALL_ORIGINS if kept is None else kept),  # the origins the counts and the rows include
         "feed": _feed_body(journal.feed),
         "stats": stats.to_dict(),
-        "rows": [api_row(row, cost_usd) for row in reversed(found)],
+        "stats_by_origin": by_origin,
+        "rows_total": len(found),  # every row of the filter, whatever page this is
+        "rows": [api_row(row, cost_usd) for row in page],
+        "next_before": cursor_of(page[-1]) if more and page else None,
         "reference_label": REFERENCE_LABEL,
         **({"shadow": shadow_body(journal, start, end, SIDES[side], cost_usd)} if include_shadow else {}),
     }

@@ -91,6 +91,19 @@ def parse_broker(text: str) -> tuple[float, float]:
     return bid, ask
 
 
+def same_feed(row: dict[str, str], source_name: str, source_symbol: str | None = None) -> bool:
+    """Whether a reading belongs to this source (and, when ``source_symbol`` is given, to this symbol).
+
+    A reading without a symbol is of an unknown instrument: it never matches a given symbol (an empty
+    one included)."""
+    if row.get("source") != source_name:
+        return False
+    if source_symbol is None:
+        return True
+    symbol = (row.get("source_symbol") or "").strip()
+    return bool(symbol) and symbol == source_symbol
+
+
 def read_rows(path: Path) -> list[dict[str, str]]:
     if not path.exists():
         return []
@@ -112,10 +125,10 @@ def append_row(path: Path, row: dict) -> None:
     write_rows(path, rows)  # rewriting keeps the header and the line ends right whatever was there
 
 
-def undo_last(path: Path, source_name: str) -> dict[str, str] | None:
+def undo_last(path: Path, source_name: str, source_symbol: str | None = None) -> dict[str, str] | None:
     rows = read_rows(path)
     for index in range(len(rows) - 1, -1, -1):
-        if rows[index].get("source") == source_name:
+        if same_feed(rows[index], source_name, source_symbol):
             removed = rows.pop(index)
             write_rows(path, rows)
             return removed
@@ -146,8 +159,8 @@ def record(
     clock: Callable[[], float] = time.time,
     timer: Callable[[], float] = time.monotonic,
 ) -> int:
-    done = sum(row.get("source") == source.name for row in read_rows(out))
-    say(f"Saving to {out} ({done} {source.name} reading(s) so far).")
+    done = sum(same_feed(row, source.name, source.symbol) for row in read_rows(out))
+    say(f"Saving to {out} ({done} {source.name} {source.symbol} reading(s) so far).")
     say("Enter = take a reading, u = remove the last one, q = stop.\n")
     while True:
         prompt = f"[{done + 1}/{TARGET_READINGS}] Look at XAUUSD in MT5 and press Enter as you read the bid/ask: "
@@ -155,7 +168,7 @@ def record(
         if answer == "q":
             return 0
         if answer == "u":
-            removed = undo_last(out, source.name)
+            removed = undo_last(out, source.name, source.symbol)
             if removed:
                 done -= 1
                 say(f"  removed the reading of {removed.get('utc')}")
@@ -205,7 +218,7 @@ def record(
             if keep.strip().lower() != "y":
                 continue
             flag = CONFIRMED
-        mine = [row for row in read_rows(out) if row.get("source") == source.name]
+        mine = [row for row in read_rows(out) if same_feed(row, source.name, source.symbol)]
         frozen = (
             bool(mine)
             and float(mine[-1]["broker_bid"]) == bid
@@ -252,10 +265,13 @@ def record(
             say(f"\n{TARGET_READINGS} readings recorded. Run with --report for the summary.\n")
 
 
-def report(source_name: str, path: Path, say: Printer = print) -> int:
-    rows = [row for row in read_rows(path) if row.get("source") == source_name]
+def report(source_name: str, path: Path, say: Printer = print, source_symbol: str | None = None) -> int:
+    """The summary of this source's readings; with ``source_symbol``, of that symbol's only (a reading
+    that names no symbol is then left out as of an unknown instrument)."""
+    rows = [row for row in read_rows(path) if same_feed(row, source_name, source_symbol)]
+    named = source_name if source_symbol is None else f"{source_name} {source_symbol}"
     if not rows:
-        say(f"no readings for source {source_name} in {path}")
+        say(f"no readings for source {named} in {path}")
         return 1
     used = [row for row in rows if row.get("flag") != MARKET_CLOSED]
     left_out = len(rows) - len(used)
@@ -269,7 +285,7 @@ def report(source_name: str, path: Path, say: Printer = print) -> int:
     result = pricecheck.summarize([float(row["difference"]) for row in used], zones)
     hours = pricecheck.distinct_hours(times)
 
-    say(f"readings:                 {result.count} (target {TARGET_READINGS}), source {source_name}")
+    say(f"readings:                 {result.count} (target {TARGET_READINGS}), source {named}")
     if left_out:
         say(f"left out:                 {left_out} taken while the market was probably closed")
     say(f"period:                   {used[0]['utc']} .. {used[-1]['utc']}")
@@ -312,7 +328,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.source not in LIVE_SOURCES:  # argparse does not check a default against choices
         parser.error(f"a live source is needed ({', '.join(LIVE_SOURCES)}); TRADEPILOT_PRICE_SOURCE is {args.source!r}")
     if args.report:
-        return report(args.source, args.file)
+        # The configured symbol of that source (as make_source builds it), so another symbol's readings
+        # in the same file never enter the verdict.
+        symbol = {"binance": settings.binance_symbol, "twelvedata": settings.twelvedata_symbol}.get(args.source)
+        return report(args.source, args.file, source_symbol=symbol)
     source = make_source(settings, args.source)
     try:
         return record(source, args.file, float(settings.stale_after_seconds))

@@ -68,8 +68,26 @@ Signals only. Full plan: docs/PLAN.md.
 - The forecast (core/forecast.py, backend/app/forecast.py) is shown beside the signals and never
   creates, flips, blocks or grades one. It is shown only from a fitted model file and always with
   its measured walk-forward record; when that record is no better than the baseline, say so.
-- Web UI text is Mongolian (Cyrillic). Look and layout follow docs/PLAN.md section 11,
-  which the owner approved from a mock-up on 2026-11-11.
+- Web UI text is Mongolian (Cyrillic); the term is «дохио», never «сигнал» on the page. Look and layout:
+  docs/PLAN.md section 11 «Five screens, dark green and lime» (the owner's UI map, 2026-12-04) and docs/WEB.md
+  «The page's layout and panels». Screens: #live «Шууд самбар» (default), #history «Дохионы түүх», #research
+  «Судалгаа», #calendar «Календарь», #settings «Тохиргоо»; a section id is never its hash name. One chart, whose
+  view is kept across screens; streams and polling run on every screen. Palette: --bg #071818, --panel #0c2220,
+  --lime #baf91a accent, --purple #a68aff for the experimental forecast only; app.js COLOR repeats it for the
+  canvas (up #32c8ac, down #f47787, history focus lines lime, never purple).
+- One build: the server reads frontend/ once at start-up (main.read_frontend) and serves it from memory with
+  ?v=<build> links, <meta name="tp-build"> and /api/state "build"; another build's ?v gets 404 other_build;
+  Cache-Control no-store everywhere. Restart after any page change in the order stop, check out, start. A /static
+  link in a page must be a plain src or href="/static/<path>". The page shows a reload banner, never reloads itself.
+- TRADEPILOT_SIGNAL_TIMEFRAME is M15 only (Settings validator); the chart interval stays a view.
+- GET /api/outcomes: limit (1-200) and before ("<signal_time>:<id>", newest first) page only the rows; stats,
+  stats_by_origin {live, late, replay}, rows_total and shadow cover every filtered row. The page shows each origin
+  apart (never one blended win rate) and never draws a row of another feed. MT5 readings count per
+  (source, source_symbol).
+- A failed request is never shown as empty or 0: with earlier data «Хуучирсан · сүүлд амжилттай HH:MM» plus
+  «Дахин оролдох»; without data an error line plus «Дахин оролдох»; «Хоосон» only after a successful 0-row answer;
+  answers are shape-checked; no interval is shown that the API does not give.
+- Tests and checks never press #email-test and never call /api/notify/test (it sends a real e-mail).
 - The pages load nothing from other hosts (strict content security policy). Third-party
   browser code is kept in frontend/static/vendor with its licence. No inline scripts.
 - Server strings never go into innerHTML.

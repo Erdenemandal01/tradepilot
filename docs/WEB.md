@@ -170,7 +170,8 @@ How the login behaves:
   message say that the session ended. Nothing renews a session: an open
   dashboard stops announcing signals after `TRADEPILOT_SESSION_HOURS`.
 - Static paths are checked as text first: a backslash, a colon, a NUL or a
-  `..` part is a 404 before any file call.
+  `..` part is a 404 before any file call. Since 2026-12-04 no request reads
+  a file at all: pages and files come from the start-up snapshot ("One build").
 - On Ctrl-C the open streams are ended first, so the server stops although a
   dashboard is open. A chart stream thread that is still opening its
   connection (a connect or handshake that hangs) is waited for at most half a
@@ -198,11 +199,47 @@ Known limits, accepted for a one-owner site:
   the folder's access list decides who can read it; other accounts on the
   same PC may be able to.
 
+## One build (pages and static files, 2026-12-04)
+
+The server reads the served frontend into memory ONCE, when the app is made (`main.read_frontend`
+in `create_app`): `frontend/index.html`, `frontend/login.html` and every file under
+`frontend/static/` whose path is plain text (no backslash, colon, NUL, `.` or `..` part), whose
+suffix is one the static route serves (`.css`, `.js`, `.svg`, `.txt`) and that really lies inside
+the folder. Nothing is read from the disk after that: a `git checkout` or an edit under a running
+server changes neither what it serves nor its build id; only a restart does. So a page and its
+files always come from one build. A file that exists but cannot be read stops the start (better
+no server than a half-read build); a missing page answers 404.
+
+- Build id: sha256 over the sorted pairs (name, sha256 of the file's bytes), the first 12 hex
+  characters. Content only, never a file time: the same files give the same id on every PC and
+  start, one changed byte gives another.
+- The two pages are served stamped: every `src="/static/<path>"` / `href="/static/<path>"`
+  (either quote) gets `?v=<build>`, and the page carries one `<meta name="tp-build"
+  content="<build>">` (a placeholder meta already in the page is replaced; otherwise it goes
+  right after `<meta charset>`). No script is added: the content security policy is unchanged.
+  A /static reference with a query or a fragment of its own is not stamped, so the pages must
+  have none (tested on the real pages). References from inside CSS or JavaScript (the
+  notification icon `/static/favicon.svg`) go without `v`.
+- `GET /static/<path>`: the login check first (401 for a private file without a session, whatever
+  `v`), then the path checks (404), then the snapshot (404 for a file not in it). Without `v`, or
+  with `v` equal to the build: the file. With any other `v` (a page of another build, loaded
+  before a restart, asking for its files): 404 `{"detail": {"code": "other_build"}}`, so that page
+  fails visibly instead of running with another build's files; a reload fixes it. Decided
+  2026-12-04 over serving the current file (that would be exactly the mix this prevents).
+- Cache headers are unchanged: every page and file still gets `Cache-Control: no-store` (the
+  security headers). Nothing is cached, so nothing old can come back from a browser cache.
+- `/api/state` has `build`. The page compares it with its own meta (on load and when its stream
+  comes back) and, when they differ, shows «Шинэ хувилбар гарсан · хуудсыг дахин ачаална уу» with a
+  reload button; it never reloads by itself (the page's part: frontend/static/app.js).
+- Releasing: the running server keeps serving its own build whatever happens on the disk, so the
+  order stop, checkout, start is still the safe one (a server started in the middle of a checkout
+  would snapshot a half-written tree).
+
 ## Routes behind login
 
 | Route | Returns |
 | --- | --- |
-| `GET /` | the dashboard page |
+| `GET /` | the dashboard page, from the start-up snapshot (see "One build") |
 | `GET /api/state` | the snapshot below |
 | `GET /api/stream` | server-sent events, event name `tick`, data = the tick below |
 | `GET /api/candles?timeframe=<chart timeframe>&limit=1..1500` | the candles answer below; 422 for a timeframe the source cannot show, 503 with `Retry-After` when the source gives nothing right now (an empty answer included, and the signal timeframe before the feed's first answer) |
@@ -211,7 +248,7 @@ Known limits, accepted for a one-owner site:
 | `GET /api/news` | the economic calendar's snapshot, the news filter's recent decisions and the AI digest (Phase 8), see "News" |
 | `GET /api/stats` | the live rule's backtest rows and the live simulated outcomes of the announced signals and the same by grade (Phase 8), see "Statistics" |
 | `POST /api/notify/test` | sends a test email; 409 when SMTP is not configured |
-| `GET /api/outcomes?period=today\|7d\|30d\|all&side=BUY\|SELL\|all&origin=announced\|all` | the signal journal's simulated outcomes, see "Signal outcomes"; 422 for another period, side or origin (`origin` defaults to `all`) |
+| `GET /api/outcomes?period=today\|7d\|30d\|all&side=BUY\|SELL\|all&origin=announced\|all&limit=1..200&before=<signal_time>:<id>` | the signal journal's simulated outcomes, see "Signal outcomes"; 422 for another period, side, origin or limit (`origin` defaults to `all`; no `limit`: every row, as before 2026-12-04); 400 `{"detail": {"code": "bad_cursor"}}` for a `before` that is not `<signal_time>:<id>` (see "Pages of rows") |
 | `GET /api/swing` | the next-swing view, see "Next swing" |
 | `GET /api/backtest` | the Phase 4 backtest summary, see "Backtest" |
 | `POST /api/mt5-check` | compares MT5 prices typed by hand with the source's bid / ask, see "MT5 price check" |
@@ -332,6 +369,8 @@ chart     {timeframes: [...], signal_timeframe: "M15", filter_timeframe: "H1",
             still works, from polling ("mode": "poll")
           stream.timeframes: the chart timeframes the live stream moves (their origin streams)
 prediction  the forecast of the next 4 M15 closes (60 minutes); see "The forecast" below
+build     "3f9c0a1b2d4e"   the build id of the pages and files this server serves (12 lower-case hex
+          characters, see "One build"); the page compares it with its <meta name="tp-build">
 ```
 
 ### Candles (`GET /api/candles`)
@@ -823,6 +862,14 @@ way: a backup first (`signals.db.v3-backup-<UTC time>`), one transaction
 (columns added, the rows already there set to grade B `before_phase8`,
 `grades.started_at` written once into `meta`), idempotent.
 
+Feed separation is tested (2026-12-04) for every part of the key (source, symbol, timeframe,
+and all at once): two feeds that keep M1 candles with the SAME timestamps and different prices
+both keep theirs, and each settles only its own signal (and its own E1 outcome) with them, also
+when worked out again from the file alone; a failed M1 window of one feed neither delays the
+other feed's request nor is cleared by its success. The signal timeframe itself is M15 only
+(`TRADEPILOT_SIGNAL_TIMEFRAME`, refused at start-up otherwise): the simulator works on 900-second
+candles; the chart's timeframe is a separate view.
+
 Every SENT signal (past the H1, duplicate, stale-feed and market-hours
 filters) gets one row in the signal journal, `data/signals.db`
 (`TRADEPILOT_JOURNAL_PATH`, SQLite from the standard library, written by
@@ -846,10 +893,18 @@ decided it after its validity had run out and announced nothing
 (`live.py`, `_apply`). `origin=all` (the API's default) counts every row. The
 body says which: `"origin": "announced" | "all"` and `"origins": ["live"]` or
 `["live", "late", "replay"]`. The page's «Дохионы үр дүн» starts on «Зөвхөн
-зарласан» (announced) and can switch to «Бүгд»; each row shows its origin as a
+зарласан» (announced) and can switch to «Бүх гарал»; each row shows its origin as a
 small badge («Зарласан», «Хоцорсон», «Дахин тооцсон»), and the note under the
 counts names the origins they include. The chart's marker groups (leg ids)
 still read `origin=all`: every sent signal is drawn.
+
+`stats_by_origin` (2026-12-04) counts the rows of each origin apart: `live`, `late` and `replay`,
+each over the period + side rows of that origin and in the same shape as `stats`, WHATEVER
+`origin` says (the same three blocks for `announced` and `all`). So «Зарласан» (`live`) and
+«Дахин тооцсон» (`replay`) are shown side by side and never as one blended win rate.
+`stats_by_origin.live` equals `stats` of `origin=announced`; with `origin=all` the three blocks
+add up to `stats`, count by count (a row with no origin at all, which no current code writes,
+would be in `stats` and in no block).
 
 The outcome is a simulation on the feed's M15 candles (`core/simulate.py`,
 label "simulation" / «Симуляц»), worked out again on each newly closed M15
@@ -905,9 +960,15 @@ as «Жишиг түвшний хүрэлт»; it is never counted in the statis
             "win_rate": float | null,          # win / n_closed
             "avg_net_r": float | null,         # over the same n_closed trades
             "no_entry_share": float | null},   # no_entry / (total - pending_entry)
-  "rows": [                                    # newest first
+  "stats_by_origin": {"live": {...as "stats"...}, "late": {...}, "replay": {...}},
+                                               # period + side rows of each origin, whatever "origin" says
+  "rows_total": int,                           # every row of the filter (= stats.total), whatever the page
+  "next_before": "<signal_time>:<id>" | null,  # the cursor for the next (older) page; null: no more rows
+  "rows": [                                    # newest first (signal_time, then id, descending); all of them,
+                                               # or the `limit` rows just older than `before`
     {"id": "r1-BUY-1795521600", "rules_version": 1, "side": "BUY", "signal_time": int,
      "candle_time": int, "decided_at": float, "origin": "live" | "late" | "replay", "source": "binance",
+     "source_symbol": "XAUUSDT",               # the row's instrument (added 2026-12-04; = feed.symbol)
      "entry", "zone_low", "zone_high", "expires_at", "sl", "tp", "sl_distance", "tp_distance",
      "atr", "score", "h1_score",
      "leg_id": "1795515300-" | null,           # swing.leg_ids_as_sent at the signal time: group markers by it
@@ -934,8 +995,29 @@ as «Жишиг түвшний хүрэлт»; it is never counted in the statis
 ```
 
 The counts add up per filter: BUY + SELL = all, and today within 7d within
-30d within all (tested). The page shows the win rate always with `n_closed`
-next to it.
+30d within all, and `stats_by_origin` adds up to `stats` of `origin=all`; a walk over every page
+covers each row once with the same counts on every page (tested). The page shows the win rate
+always with `n_closed` next to it.
+
+### Pages of rows (`limit`, `before`; 2026-12-04)
+
+The rows can be read a page at a time; the counts never depend on the page.
+
+- `limit` (1 to 200): at most that many rows. Without `limit` every row comes, as before (the
+  existing callers are unchanged).
+- Order: newest first, `signal_time` descending, then `id` descending (a BUY and a SELL can share
+  a signal time).
+- `before=<signal_time>:<id>`: a keyset cursor, the `next_before` of the previous page; the page
+  holds the rows strictly older than that row in this order. A row written between two requests
+  never makes a duplicate or a gap (a newer row only appears on a new first page). A cursor
+  naming no existing row still works (it is a position, not a lookup). 400 `{"detail": {"code":
+  "bad_cursor"}}` for anything that is not digits, a colon and an id of letters, digits, `_`,
+  `.`, `-` (the value is never repeated in the answer).
+- `next_before`: the cursor of the page's last row when older rows remain, else null (always null
+  without `limit`).
+- `rows_total`: every row of the filter (period, side, origin), whatever the page; equal to
+  `stats.total`. `stats`, `stats_by_origin` and `shadow` always cover every row of the filter, so
+  each page carries the same numbers. The page shows «1–50 / нийт N» and «Цааш».
 
 ### Shadow E1 (observed, never announced)
 
@@ -956,7 +1038,11 @@ transaction, idempotent).
   after `started_at`. `late` and `replay` rows never count. `started_at` is
   written into the journal's `meta` table the first time the tracker runs
   and is never moved (a restart keeps it), so no earlier signal is
-  back-filled.
+  back-filled. The `meta` key carries no feed: a second feed in the same
+  file reads the first feed's start (display only; counting stays per feed,
+  and a feed's live rows are always decided after its own tracker started;
+  tested 2026-12-04). The E1 outcomes themselves are kept per feed (two feeds
+  with the same id and the same M1 timestamps each get their own, tested).
 - The block follows the request's `period` and `side`, but always counts
   announced signals only, whatever `origin` says. A counted signal whose E1
   outcome is not worked out yet is `pending_entry` in `stats`.
@@ -965,8 +1051,10 @@ transaction, idempotent).
   block.
 - E1 never creates, changes or blocks a signal: no card, no notification,
   no email, no chart marker (tested). The page shows it as a small block
-  «Ажиглалт: E1 (TP 3.0 ATR) · зарлагдахгүй» in «Дохионы үр дүн», with the
-  note that nothing is concluded before more than 100 closed trades.
+  «Ажиглалт: E1 (TP 3.0 ATR) · зарлагдахгүй» on «Судалгаа» (2026-12-04), from its own
+  request (`period=all&side=all&origin=announced&limit=1`; the scope is said on the
+  card: «Бүх хугацаа · зөвхөн зарласан дохио»), with «интервал тооцоогүй · n = X» and
+  the note that nothing is concluded before more than 100 closed trades.
 
 ## Statistics (`GET /api/stats`)
 
@@ -1199,12 +1287,15 @@ the server's `last_success_at` / `fetched_at`, never the browser's request time.
 - «Дараагийн мэдээ» tile: the countdown to the next event that opens a window,
   its name, currency and impact, its time in the display zone with the offset
   ("00:23 (UTC+8)"), and «Мэдээний цонх эхэлтэл mm:ss» or «Мэдээний цонх
-  идэвхтэй (HH:MM хүртэл)». Disabled, loading and error say so instead.
-- The window banner above the chart (apart from the signal card, which can show
-  an older valid signal): while a window is active by the clock, with the mode:
-  shadow «Ажиглалтын горим: сигналыг хаахгүй, зөвхөн тэмдэглэнэ», enforce «Шинэ
-  сигнал түр хаагдсан», off «… унтраалттай (off): сигналыг хаахгүй,
-  тэмдэглэхгүй»; the events of the span and up to 3 decisions of the audit log
+  идэвхтэй (HH:MM хүртэл)». Disabled, loading and error say so instead. Its
+  «Дэлгэрэнгүй» opens that event's dialog (the same as on «Календарь») over
+  «Шууд самбар»; the dialog sits outside every screen and closes with any change
+  of screen.
+- The window banner (global, under the top bar, on every screen; apart from the
+  signal card, which can show an older valid signal): while a window is active by
+  the clock, with the mode: shadow «Ажиглалтын горим: дохиог хаахгүй, зөвхөн
+  тэмдэглэнэ», enforce «Шинэ дохио түр хаагдсан», off «… унтраалттай (off):
+  дохиог хаахгүй, тэмдэглэхгүй»; the events of the span and up to 3 decisions of the audit log
   inside it. In enforce mode with the calendar unavailable it says what the
   policy does (allow / hold). Hidden otherwise, and in full screen. While
   `GET /api/news` has not answered (it failed, or is still on its way) the
@@ -1222,13 +1313,30 @@ the server's `last_success_at` / `fetched_at`, never the browser's request time.
   Mongolian reason by `error.kind`; the last failure beside any status; unread
   CSV rows by line number; requests today / cap for a network provider); the
   events from today on grouped by day (display zone), USD only by default with
-  «Бүх валют» (remembered in local storage): impact dot, currency, status and
-  precision tags, the window, actual / forecast / previous when known, «Цаг
-  өөрчлөгдсөн: old → new (засвар n)» from `previous_scheduled_at`, and a source
-  link only for https on an allow-list (tradingeconomics.com, bls.gov, bea.gov,
-  census.gov, dol.gov, federalreserve.gov, newyorkfed.org, treasury.gov, eia.gov,
-  ismworld.org, conference-board.org, umich.edu, ecb.europa.eu; `rel="noopener
-  noreferrer"`). Below it the last 10 audit rows («Мэдээний шүүлтүүрийн бүртгэл»).
+  «Бүх валют» (remembered in local storage). Since 2026-12-04 (the «Календарь»
+  screen) one table whose columns keep apart what used to share a row: «Мэдээний
+  цаг» (the release time, with «Цаг ойролцоо» / «Зөвхөн өдөр» under it),
+  «Үйл явдал» (the name as a button, status tag, actual / forecast / previous when
+  known, «Цаг өөрчлөгдсөн: old → new (засвар n)» from `previous_scheduled_at`),
+  «Нөлөө» (impact dot and currency) and «Ажиглах цонх» (start–end, «идэвхтэй» while
+  open, else «Цонх нээхгүй»). The mode is a badge of its own in the card's head,
+  from `filter_mode`: «Ажиглалтын горим · дохиог хаахгүй» (shadow), «Хэрэгжүүлэх
+  горим · цонхонд шинэ дохио гарахгүй» (enforce), «Мэдээний шүүлтүүр унтраалттай»
+  (off). A click on an event opens a native dialog (textContent only, Esc / «Хаах» /
+  a click beside it closes it, the focus goes back to the event; it shows the
+  newest revision of its id after a refresh and closes when another screen shows)
+  with: the release time and its precision, the watch window (or «Цонх нээхгүй» and
+  why by the documented rule: not high impact, not USD, time not exact, the status),
+  what the mode does, impact, currency, status, the revision with the moved time
+  and when this revision was first observed, actual / forecast / previous as the
+  server gives them («Сервер өгөөгүй» otherwise), the sources that agree on the time
+  (official provider, `provider_revision`) and the source link, only for https on an
+  allow-list (tradingeconomics.com, bls.gov, bea.gov, census.gov, dol.gov,
+  federalreserve.gov, newyorkfed.org, treasury.gov, eia.gov, ismworld.org,
+  conference-board.org, umich.edu, ecb.europa.eu; `rel="noopener noreferrer"`),
+  else «Холбоос алга». «Хоосон: өнөөдрөөс хойш … үйл явдал алга» only after a
+  successful answer without events; a failed request is never "no news" (below).
+  Below it the last 10 audit rows («Мэдээний шүүлтүүрийн бүртгэл»).
 - «AI мэдээний нэгтгэл»: the server's `digest` (below): its state in words
   («AI нэгтгэл бэлэн», «Өмнөх цагийн AI нэгтгэл», «AI нэгтгэлийн хугацаа дууссан»,
   «AI нэгтгэл алдаатай» with the reason, «Уншиж дүгнэх мэдээ алга», «AI нэгтгэл
@@ -1241,7 +1349,10 @@ the server's `last_success_at` / `fetched_at`, never the browser's request time.
   cutoff) and the model; without a digest the reason in Mongolian (`error_reason`
   codes are never shown raw), when the slot was tried and that new signals get B.
   Always the note «AI зөвхөн зэрэглэл өгнө: дохионы чиглэл, түвшинг өөрчлөхгүй.»
-  A failed refresh keeps the last answer under the usual error line.
+  Since 2026-12-04 the card is a fold on «Календарь» (`<details id="digest-fold">`,
+  closed by default, remembered in local storage) whose summary says the state in a
+  few words (e.g. «AI нэгтгэл бэлэн · Алтанд эерэг»). A failed refresh keeps the last
+  answer under «Хуучирсан · сүүлд амжилттай HH:MM» with «Дахин оролдох».
 - Grades on the page: the signal card's chip (also when the price left the zone),
   the signal log and the outcomes table show the stored letter (A green, C red, B
   plain) with the stored reason as the tooltip, «<letter>: <reason in words>»
@@ -1249,13 +1360,18 @@ the server's `last_success_at` / `fetched_at`, never the browser's request time.
   чиглэлтэй», «C: мэдээ дохионы эсрэг»); a legacy row adds «Phase 8-аас өмнөх».
   The browser notification's title carries the letter and its body the line
   «Зэрэглэл <letter>: <reason>». The page never makes a grade.
-- «Зэрэглэлээр» under the outcomes table: `/api/outcomes` has no grade filter, so
-  the panel shows `/api/stats` `by_grade` (announced signals, all time, the period /
-  side / origin buttons do not apply): per grade the count, closed, win rate, mean
-  net R and the reasons counted, the note that grades are measured only from
-  `grades_started_at` on and how many legacy rows are left out, and that a grade is
-  not a probability. Asked every 2 minutes while the panel is open, with the
-  panels' error line and «Дахин оролдох».
+- «Зэрэглэлээр» on «Судалгаа» (2026-12-04; under the outcomes table before):
+  `/api/outcomes` has no grade filter, so the panel shows `/api/stats` `by_grade`
+  (announced signals, all time, the history's period / side / origin buttons do not
+  apply): per grade the count, closed, win rate, mean net R and the reasons counted,
+  «Интервал тооцоогүй · хаагдсан A n = …, B n = …, C n = …» (the API gives no
+  interval), the note that grades are measured only from `grades_started_at` on and
+  how many legacy rows are left out, and that a grade is not a probability. Asked
+  every 2 minutes while «Судалгаа» shows. `/api/stats` answers 200 with `by_grade`
+  `{available: false, reason: "journal_unavailable"}` when the journal cannot be
+  read: the page takes that as a failed request (code `journal_unavailable`), so the
+  last good table stays under «Хуучирсан · сүүлд амжилттай HH:MM» with «Дахин
+  оролдох», and without one the error line shows; never "no grades".
 
 ### The AI digest (Phase 8, `digest` in `GET /api/news`)
 
@@ -1631,9 +1747,16 @@ data only (tested).
 ```
 {"readings": [{"time", "mt5_bid", "mt5_ask", "source_bid", "source_ask", "source_mid", "bid_diff",
                "ask_diff", "mid_diff", "zone_half_width", "flag", "origin": "web" | "cli"}],  # newest 20
- "progress": {"readings": int,      # this source's readings not flagged market_closed
+ "progress": {"readings": int,      # this feed's readings not flagged market_closed
               "left_out": int, "target": 20, "hours": int, "min_hours": 6, "done": bool}}
 ```
+
+Which readings count (2026-12-04): those of this server's source AND source symbol (`source`,
+`source_symbol` in the file). A reading of another symbol of the same source (say PAXGUSDT after
+a change of `TRADEPILOT_BINANCE_SYMBOL`), or one that names no symbol, is of another or an
+unknown instrument: it is neither listed, nor counted in `progress`, nor looked at for the
+"frozen" check. `compare_prices --report` reads the file the same way for the configured symbol
+of its `--source`, and its `u` (undo) removes only the last reading of that source and symbol.
 
 ## The page's own safeguards
 
@@ -1644,7 +1767,16 @@ data only (tested).
   not a tick comes. After three failures in a row, while ticks still arrive,
   a note at the signal card says that the full data cannot be had (the log,
   the reasons and the alerts may be old); it goes with the first snapshot
-  that works. While snapshots fail, a new signal is announced from the
+  that works. Since 2026-12-04 every part drawn from the snapshot says so
+  itself too (the reference log, the alerts, «Үндэслэл», the rules tile, the
+  e-mail note, the forecast's record on «Судалгаа», «Өгөгдлийн төлөв»): with a
+  snapshot on screen, after three failures in a row, «Хуучирсан · сүүлд
+  амжилттай HH:MM» and what failed; before any snapshot, from the first failure
+  on, an error line instead of «Ачаалж байна» (which would stay for good); both
+  with «Дахин оролдох» (one more `/api/state` now). A 200 that is not a
+  snapshot (no numeric `v`, no `log` or `alerts` list) counts as a failure: nothing
+  is drawn from it. The panels (outcomes, swing, news, …) do not wait for a first
+  snapshot that failed: they are asked for on their own. While snapshots fail, a new signal is announced from the
   tick's own card (notification, sound, tab title), once; the snapshot that
   comes later does not announce it again. Nothing is announced that way
   before the page has had its first snapshot.
@@ -1781,111 +1913,195 @@ XAUUSDT trades through the weekend). Those candles are real trades of the
 source and are drawn; the chart says so in a note while `market_closed` is
 true, and no signal is sent in those hours.
 
-## The page's layout and panels (2026-11-24)
+## The page's layout and panels (2026-12-04: five screens, dark green and lime)
 
-The chart is the centre of the page. On a desktop (wider than 1100 px) the
-right column holds two tabs, «Дараагийн swing» and «Одоогийн дохио» (the
-signal card and its reasons; a dot on the tab while a valid signal is on the
-card and the other tab is open), and «Дохионы үр дүн» folds open under the
-chart. Narrower: the chart first, then the tabs, then the outcomes. The tab,
-the fold, the outcome filters and the swing-lines switch are remembered in
-the browser (local storage, a convenience only). The chart's header holds the
-source's price, the feed state, the time left until the candle closes, the
-chart stream chip and O H L C V; its control row holds «MT5 ханш тулгах», the
-timeframe quick buttons and menu, and «Дэлгэц дүүргэх».
+The owner's UI map of 2026-12-04 (a clickable demo, never copied: its fake data,
+scenario selector and SVG chart are not on the page) put the page on five
+hash-routed screens. The look is dark green with a lime accent (docs/PLAN.md
+section 11). Everything below is drawn from the real API.
 
-The panels ask the server themselves, from the page's one-second watchdog (no
-timer of their own, nothing while the page is hidden): `/api/outcomes` (while
-unfolded, every 60 s and 5 s after each M15 close), `/api/outcomes?period=7d&side=all`
-for the marker groups (from the table's answer when that is the filter, else
-every 120 s), `/api/swing` (every 120 s, after each M15 close and when the
-card's signal changes), `/api/backtest` (once, then every 30 min).
+Shell. The top bar keeps the brand, the status pill (feed state and price age),
+the clock and «Системээс гарах»; under it two global banners: the build banner
+(«Шинэ хувилбар гарсан · хуудсыг дахин ачаална уу» with a reload button when
+`/api/state` `build` differs from the page's `<meta name="tp-build">`; the page
+never reloads by itself) and the news window banner. A left rail (icons and
+words; a horizontal scrolling row under 860 px) links the screens:
 
-Failures (2026-11-24, the outside audit): each panel request carries a
-sequence number, and only the answer to the latest one is taken, so a late
-answer to an earlier filter never overwrites the newest choice; a new filter
-is asked for at once even while an older request is on its way. When a
-request fails (an error status such as 503, a 5xx, no answer in 15 s, no
-connection, or an answer the page cannot read), the panel leaves «Ачаалж
-байна» and shows a Mongolian line saying what failed («Сервер 15 секундэд
-хариу өгсөнгүй», «… (503)», the journal file held by another program, …),
-that it is asked again by itself, and a «Дахин оролдох» button. It is asked
-again after the server's `Retry-After` (5 s to 5 min) or 30 s. A panel that
-already showed an answer keeps it under the error line. «Ачаалж байна» means
-only "the first answer for this choice is on its way". The panels fail
-alone: outcomes, swing, backtest, the MT5 list and the chart do not wait for
-one another. The MT5 list's error line has the same button and is asked
-again when the dialog opens.
+| Hash | Screen | What it holds |
+| --- | --- | --- |
+| `#live` (default) | «Шууд самбар» | chart, signal card / swing tabs, «Дараагийн мэдээ», «Сүүлийн дохио», tiles |
+| `#history` | «Дохионы түүх» | the journal's simulated outcomes, the row dialog, the reference log fold |
+| `#research` | «Судалгаа» | backtest, E1, grades, the forecast's record |
+| `#calendar` | «Календарь» | the economic calendar, the event dialog, the AI digest fold |
+| `#settings` | «Тохиргоо» | notifications and sound, MT5 Bid/Ask check, data status, alerts, test e-mail |
 
-- «Дохионы үр дүн»: the counts, «Win rate x% (n = closed)», the average net R
-  with the same n, the «Симуляц» tag (`label == "simulation"`) and `cost.label`
-  with its USD/oz; filters Өнөөдөр / 7 хоног / 30 хоног / Бүх хугацаа,
-  BUY / SELL / Бүгд and «Зөвхөн зарласан» (default) / «Бүгд» (the origin, see
-  "Signal outcomes"); at most 200 rows drawn (the counts cover all). The old
-  reference touch has its own column «Жишиг түвшний хүрэлт», neutral in
-  colour, and is in no number. Below it the «Phase 4 backtest» block: the
-  last-30% rows of current / F1 / F2 at 0.13 («нэг удаагийн хэмжсэн spread»),
-  0.30 and 0.60 («тооцоолсон зардал»), closed trades, win rate and average
-  net R with their 95% intervals, max drawdown, the gate as written, a plain
-  sentence that every interval includes 0 («Түүхэн шалгалтаар ашиг нотлогдоогүй
-  (интервал 0-ийг агуулж байна)»), a closed «Энэ юу гэсэн үг вэ?» with the
-  table's terms in plain words, the assumed hours and the report
-  `docs/reports/2026-11-24-phase4-backtest.md`. The server's English strings
-  (engine, hours model, gate rule) are not shown; the page has Mongolian words
-  for the ones it knows. Under the counts a closed «Энэ юу гэсэн үг вэ?»
-  (details / summary) explains in one sentence each: Симуляц, R, цэвэр R, win
-  rate and why n is shown, хаагдсан, оролтгүй дууссан, тодорхойгүй, «Жишиг
-  түвшний хүрэлт» and the three origins; every column header has a title
-  tooltip. Under the table the E1 block «Ажиглалт: E1 (TP 3.0 ATR) ·
-  зарлагдахгүй» (from `shadow.e1`): its start, closed trades, win rate and
-  average net R for E1 and for the current rule on the same signals, n / 100
-  closed and the sentence that nothing is concluded before more than 100.
-- «Дараагийн swing» (plain words since 2026-11-25, the owner did not understand
-  «Хүчингүй болох»): «Том зураг (1 цагийн график): өгсөж байна / уруудаж байна /
-  тодорхой чиглэлгүй» from `state`; «Ойрын хөдөлгөөн (15 минутын график): …»
-  from the latest M15 break or retest only (`reasons`, by `at`); «⚠ Хоёр нь
-  зөрж байна: итгэл бага» when the two point different ways, «Хоёр нь нэг
-  чиглэлтэй» when they agree; the levels as sentences («X-аас доош хаагдвал
-  уналт батлагдана», «Y-аас дээш гарвал «буурна» гэсэн таамаг хүчингүй (буруу)
-  болно») with what the level is right under each; a closed «Дэлгэрэнгүй»
-  (details / summary, keyboard accessible, its state kept while the page is
-  open) with the analysed candle, the H1 structure and at most the last 3 M15
-  events, each level and kind once with its latest time, one short sentence
-  each; the experimental F1 / F2 agreement of the card's signal, and that it
-  never changes a signal. `/api/swing` is unchanged. It is marked «Хуучирсан» (a tag, a line saying why,
-  the levels dimmed) while the feed is late or down, while the server is
-  lost, or when the analysed candle closed more than two M15 candles ago by
-  the page's clock; the mark goes as soon as none of these holds.
-- The two tabs follow the ARIA tabs pattern: Left / Right move to the
-  previous / next tab (wrapping), Home to the first («Дараагийн swing»), End
-  to the last («Одоогийн дохио»); the chosen tab is selected and focused, the
-  other is out of the Tab order. The switch draws the levels as price lines
-  («Батлагдах» dashed amber, «Таамаг буруу болох» orange) and removes them; while drawn
-  they stay inside the price range.
-- Signal markers of one swing (the same `leg_id`) are one marker «BUY ×3 ▸»;
-  a click on it (on the arrow, or in the band under a BUY / over a SELL
-  candle) opens it into «BUY 1/3 ▾», «2/3», «3/3», and a click on one of
-  those closes it. A signal without a known leg is its own marker as before.
-- A click (or Enter) on a history or outcomes row moves the chart to that
-  signal at the same zoom and draws its entry zone (violet dotted) and
-  «TP (түүх)» / «SL (түүх)»; a bar above the chart names it and clears it.
-  When the chosen timeframe's 1500 candles do not reach back, the chart stays
-  where it is and the bar says so, with a button for the shortest of M15 / H1
-  / H4 / D1 that reaches. «Шууд ханш руу» works as before.
+Each screen is a `section[data-screen]` whose id is `screen-<name>` (never the
+hash itself, so the browser does not jump), with one h1 (`tabindex="-1"`) that
+takes the focus on a change of screen; the rail link of the screen on show has
+`aria-current="page"`. Old addresses (`#chart`, `#outcomes`, …) and unknown ones
+open «Шууд самбар» (replaced in the address bar); the skip link's `#main` keeps
+the screen. The streams and the panel polling run on every screen; which panels
+are asked for follows the screen (the outcomes while «Дохионы түүх» shows, the
+grades and E1 while «Судалгаа» shows, the MT5 list when «Тохиргоо» opens; the
+swing view, the news, the marker groups, «Сүүлийн дохио», today's count, the
+backtest and both streams always). There is one chart: leaving «Шууд самбар»
+captures its view (and leaves full screen), coming back puts it back once the
+chart has its size again (an autoSize chart is 0 px wide while hidden).
+
+«Шууд самбар». The chart's control row: «Интервал (лааны хэмжээ)» (the quick
+buttons and the 18-timeframe menu, with the rapid-switch guards) and, apart from
+it, «Харах хүрээ» (6 цаг / 1 өдөр / 2 өдөр / 5 өдөр / Бүгд: only the visible range
+on the loaded candles, no request, never the interval; an option the loaded bars
+cannot cover is disabled with the reason; a zoom by hand shows «Гараар»; kept
+across an interval change), the note «График H1 · дохио M15 дүрмээр» while the
+interval is not the signal's, «Шууд ханш руу», full screen (Esc, the window
+fallback) and «Туршилтын таамаг» (off by default, remembered: a purple dashed
+overlay, M15 only, «давуу тал батлагдаагүй» when `better_than_baseline` is
+false, else «баталгаа биш» after the name «Туршилтын таамаг»). The right column: «Одоогийн дохио»
+(what, why in one line, when it is checked again; the score, five conditions, H1
+score, RSI / ATR and the filter only in the closed «Үндэслэл» fold, remembered)
+and «Дараагийн swing». Under them «Дараагийн мэдээ» (with «Дэлгэрэнгүй», the
+event's dialog, and «Календарь нээх →»), «Сүүлийн дохио»
+(`/api/outcomes?origin=announced&limit=3`, «Симуляц», «Бүх дохионы түүх →»; a
+row, or its time button, moves the chart to that signal unless its feed differs,
+said in words) and the tiles (price, «Өнөөдрийн дохио» from the journal: today
+and announced only, rule status). Chart colours (the canvas cannot read the CSS
+variables, so app.js repeats them): up candles #32c8ac, down #f47787, the
+forecast purple dashed, an old signal's focus lines lime (never purple), the
+current entry zone white.
+
+«Дохионы түүх». Filters with visible names «Хугацаа», «Чиглэл», «Дохионы гарал»
+(«Зөвхөн зарласан» by default). The counts always come from the server's `stats`
+and `stats_by_origin` over every row of the filter, never from the rows on
+screen, each origin apart, never one blended win rate: with «Зөвхөн зарласан»
+one card «Зарласан» (the filter's own counts) and a line «Энд тоологдоогүй:
+дахин тооцсон X, хоцорсон Y»; with «Бүх гарал» the cards «Зарласан» and «Дахин
+тооцсон», plus «Хоцорсон» only when it has rows (each: win rate with n, average
+net R with n, no-entry share; «95% интервал тооцоогүй»). Rows come 50 at a time (`limit=50`, «Цааш» with
+`before=next_before`), «1–N / нийт M»; a refresh asks for page 1 only and keeps
+the rows loaded with «Цааш» under it, joined at the (signal_time, id) keyset (each
+row once, rows that left the period dropped, a divider saying they are not
+refreshed); when the total grew by more than page 1 shows, or a row went missing
+after the end was reached, the list starts again from page 1 and says so. «Хоосон»
+only after a successful 0-row answer, with «Шүүлтүүр цэвэрлэх». A row (its time
+is a button) opens a native dialog (textContent only, focus back to the row) with
+the time, origin badge, entry zone and reference entry, TP / SL from the fill
+with distances and the reference TP / SL, fill, exit reason / price / time, net
+and gross R with the cost, M1 settlement or the uncertain reason, «Жишиг түвшний
+хүрэлт» apart (never counted), the grade, the feed and «Симуляц · бодит арилжаа
+биш». «График дээр харах» first checks the feed (the row's source, the answer's
+feed, the signal timeframe against `/api/state`) and refuses in words if it
+differs; otherwise «Шууд самбар» opens and the chart draws the fill, TP / SL and
+exit (lines and points), switching to M15 or the shortest longer interval whose
+loaded candles hold the time. The in-memory reference log («Жишиг түвшний
+бүртгэл (P&L биш)», its origin mix stated; the touches «TP-д хүрсэн» / «SL-д
+хүрсэн» neutral, never green or red) is a closed fold under it, its heading
+outside the fold. A click on a reference-log row (or its time button), like one
+on «Сүүлийн дохио», goes to «Шууд самбар» and focuses that signal WITHOUT
+switching the interval: when the interval on screen does not reach its time, the
+focus bar says so and offers the shortest of M15 / H1 / H4 / D1 that does. Only
+the dialog's «График дээр харах» switches the interval by itself. A row whose
+`source` or `source_symbol` differs from the answer's feed is never drawn; a
+refresh that comes from another feed (the server restarted with another source
+or symbol) drops the rows loaded with «Цааш» and starts again from page 1,
+saying so.
+
+«Судалгаа». The lead line «Давуу тал батлагдаагүй · симуляц, бодит арилжаа
+биш»; then «Түүхэн шалгалт (backtest)» (the last-30% rows of current /
+F1 / F2 per cost with closed trades and the server's 95% intervals, the gate as
+written, «Энэ юу гэсэн үг вэ?», the assumed hours and the report), «Ажиглалт:
+E1» (its own request, all time, announced only, «интервал тооцоогүй · n = X»),
+«Зэрэглэлийн хэмжилт» (`/api/stats` `by_grade`, n per grade, no interval) and
+«Таамгийн үнэлгээ» (the forecast's measured record from `prediction.skill`,
+checked as for the chart: the period, n scored, n calls with the split, the hit
+rate beside the constant call's, the error beside "the price stays", the band's
+coverage, «интервал тооцоогүй · n = X», the verdict in words, the method in a
+closed fold, and whether «Туршилтын таамаг» is on). Numbers appear only where the
+API gives them; no interval is shown that the API does not give (the page's only
+own bound, the Wilson floor in `hitRateFloor`, checks the forecast's claimed edge
+and is never shown).
+
+«Календарь». The calendar card (above, "News": the provider and the sources
+line, the mode badge, the status, the table with the window column, the event
+dialog, the audit rows) and the AI digest as a fold.
+
+«Тохиргоо». «Мэдэгдэл ба дуу» (the same buttons and code as before, kept in this
+browser), «MT5 ханш тулгах» (the same form and `mt5-*` ids; the list of the last
+readings loads when the screen opens; no MT5 or broker connection),
+«Өгөгдлийн төлөв» (from `/api/state` and `/api/news` only: the source and symbol
+with the signal and filter timeframes, the feed's state, the chart's candle
+stream, whether e-mail is configured, the calendar's provider, state and
+sources, the news filter's mode, the AI digest's state, provider and model, and
+the build of the page and of the server; drawn while the screen shows),
+«Системийн мэдэгдэл» and «Бодит туршилтын и-мэйл илгээх» (visible only with SMTP
+configured; its label, title and a line under it say it sends a REAL e-mail;
+checks and tests never press it).
+
+Requests. The panels ask the server themselves, from the page's one-second
+watchdog (no timer of their own, nothing while the page is hidden), each with a
+sequence number so that a late answer to an earlier choice never overwrites the
+newest: the history's page 1 (every 60 s and 5 s after each M15 close, while it
+shows), the marker groups (`/api/outcomes?period=7d&side=all&origin=all`, every
+120 s), «Сүүлийн дохио» and today's count (every 60 s), `/api/swing` (every 120 s,
+after each M15 close and when the card's signal changes), `/api/news` (every 60 s
+and when the snapshot's news summary changes), `/api/stats` and E1 (every 120 s
+while «Судалгаа» shows), `/api/backtest` (once, then every 30 min). The MT5
+readings list (`/api/mt5-checks`) is numbered too: «Тохиргоо» opening asks at
+most every 10 s, and a check that was saved (or perhaps saved, or answered with a
+body the page cannot read) asks again at once even while an older request is on
+its way; only the newest answer is drawn, so the saved reading always appears.
+
+Failure states (every panel, 2026-12-04). A failed request (an error status, no
+answer in 15 s, no connection, or an answer of the wrong shape) is never shown
+as empty or 0:
+
+- with an earlier answer on screen: it stays, dimmed, under «Хуучирсан · сүүлд
+  амжилттай HH:MM» (the server's time of the last successful answer), what
+  failed and «Дахин оролдох»;
+- without one: an error line saying what failed, with «Дахин оролдох»;
+- «Хоосон» only after a successful answer with 0 rows;
+- «Ачаалж байна» only while the first answer for this choice is on its way.
+
+Every answer is checked before anything is drawn from it (the snapshot, the
+candles, each outcomes page, the swing view, the backtest, the stats, the news,
+the marker groups, the MT5 list); one of another shape is a failure. The failed
+request is asked again after the server's `Retry-After` (5 s to 5 min) or 30 s.
+The test e-mail goes through the shared POST helper with the same 15 s limit; a
+200 whose body cannot be read, a time-out or a lost connection say that it is
+not known whether the e-mail went out. When the display zone changes, the chart
+reloads (a load that was to start the view afresh and is still on its way is
+replaced by one that also starts afresh) and every panel with times is drawn
+again at once.
+
+- «Дараагийн swing» (plain words since 2026-11-25): «Том зураг (1 цагийн
+  график): өгсөж байна / уруудаж байна / тодорхой чиглэлгүй» from `state`;
+  «Ойрын хөдөлгөөн (15 минутын график): …» from the latest M15 break or retest
+  only (`reasons`, by `at`); «⚠ Хоёр нь зөрж байна: итгэл бага» when the two point
+  different ways, «Хоёр нь нэг чиглэлтэй» when they agree; the levels as sentences
+  with what each level is; a closed «Дэлгэрэнгүй» with the analysed candle, the
+  H1 structure and at most the last 3 M15 events; the experimental F1 / F2
+  agreement of the card's signal, and that it never changes a signal. It is
+  marked «Хуучирсан» while the feed is late or down, while the server is lost, or
+  when the analysed candle closed more than two M15 candles ago by the page's
+  clock. The switch «Эдгээр түвшнийг график дээр зурах» draws the levels as price
+  lines and removes them.
+- The two tabs follow the ARIA tabs pattern: Left / Right move to the previous /
+  next tab (wrapping), Home to the first, End to the last; the chosen tab is
+  selected and focused, the other is out of the Tab order.
+- Signal markers of one swing (the same `leg_id`) are one marker «BUY ×3 ▸»; a
+  click on it opens it into «BUY 1/3 ▾», «2/3», «3/3», and a click on one of those
+  closes it. A signal without a known leg is its own marker.
 - «Дэлгэц дүүргэх»: the Fullscreen API on the chart block; refused, absent
-  (iPhone) or unanswered for 1.5 s, the block fills the browser window
-  instead. The same chart and streams go on; the forecast box and the legend
-  are hidden, the chart font is 13 px instead of 11, and the logical range in
-  view is put back after the resize. «Дэлгэц дүүргэхээс гарах» or Esc leaves
-  (fullscreenchange updates the button). An answer to a full-screen request
-  that comes after the user left (or asked again) changes nothing: a late
-  refusal does not bring the window mode back, and a late success is undone
-  at once.
+  (iPhone) or unanswered for 1.5 s, the block fills the browser window instead.
+  The same chart and streams go on; the timeframe, the zoom and the scroll are
+  kept. «Дэлгэц дүүргэхээс гарах» or Esc leaves. A late answer to a full-screen
+  request changes nothing.
 - «MT5 ханш тулгах»: Bid and Ask typed by hand (a decimal comma is fine),
   checked on the page as the server does, then POSTed as typed. 409 shows the
   reasons in Mongolian and «Тийм, хадгалах» sends them again with
   `confirm: true`; at most one send every 2 s. The answer shows «Гараар
   оруулсан MT5 ханш», the source's bid / ask of that moment, the signed
   differences MT5 − source, both spreads, the check time in the display zone
-  and UTC, and the last 20 readings with the progress toward 20 readings in 6
-  hours. These numbers are never drawn or used by the chart or the signals.
+  and UTC, and the last 20 readings of this feed with the progress toward 20
+  readings in 6 hours. These numbers are never drawn or used by the chart or
+  the signals.

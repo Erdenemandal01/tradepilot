@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     )
 
     symbol: str = "XAUUSD"
+    # Only M15: the rule, the H1 filter and the outcome simulator (core/simulate.py, 900-second candles)
+    # are built for it. The chart's timeframe is a separate view (M1 to MN12) and needs no setting here.
     signal_timeframe: str = "M15"
     min_bars: int = 300
     stale_after_seconds: int = 60
@@ -128,6 +130,19 @@ class Settings(BaseSettings):
     smtp_password: SecretStr = SecretStr("")
     email_from: str = ""
     email_to: str = ""  # comma-separated addresses
+
+    @field_validator("signal_timeframe", mode="before")
+    @classmethod
+    def _signal_timeframe_m15(cls, value: object) -> object:
+        # The simulated outcomes are worked out on 900-second candles only (core/simulate.py BAR_SECONDS):
+        # another signal timeframe would leave every outcome wrong or unsettled. " m15 " is read as M15.
+        text = value.strip().upper() if isinstance(value, str) else value
+        if text != "M15":
+            raise ValueError(
+                "TRADEPILOT_SIGNAL_TIMEFRAME must be M15: the signal rule, its H1 filter and the outcome "
+                "simulator work on M15 candles only (the chart's timeframe is a separate view, chosen on the page)"
+            )
+        return text
 
     @field_validator("calendar_refresh_hours", mode="before")
     @classmethod
