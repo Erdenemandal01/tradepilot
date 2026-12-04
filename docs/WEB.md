@@ -4,7 +4,7 @@ Built ahead of the plan's order at the owner's request (2026-11-22). The web
 process runs its own live loop for now; the separate worker (Phase 6) still
 comes in its phase. The economic calendar and the news window (Phase 5) are
 built, and the hourly AI digest with the A / B / C grade (Phase 8, off by
-default, tested with a fake only: no Gemini key yet): see "News".
+default; OpenAI or Gemini, tested with fakes only, no real digest yet): see "News".
 
 ## Flow
 
@@ -1259,10 +1259,25 @@ the server's `last_success_at` / `fetched_at`, never the browser's request time.
 
 ### The AI digest (Phase 8, `digest` in `GET /api/news`)
 
-Built 2026-12-03 with a fake provider; the owner's Gemini key is pending, and
-**no request has ever been sent to Google** by this project: the Gemini adapter
-follows the documentation (read 2026-12-03) and is tested against answers
-written in that documented shape only. Off by default.
+Built 2026-12-03 with a fake provider; a second provider, OpenAI, was added
+2026-12-04 (owner-approved) after Google refused the owner's Gemini key with HTTP
+403 "free tier is not available for this project" (one owner-approved test
+request; that Google project needs billing). Both adapters follow their
+service's documentation (Gemini read 2026-12-03, OpenAI 2026-12-04) and are
+tested against answers written in that documented shape only; **no request has
+ever been sent to OpenAI** by this project. Off by default.
+
+Provider: `TRADEPILOT_DIGEST_PROVIDER` = `auto` (default: OpenAI when
+`TRADEPILOT_OPENAI_API_KEY` is set, else Gemini) | `openai` | `gemini`. A provider
+named outright without its own key stays `disabled` (`no_key`); the other
+service's key is never used instead. `make_digest` builds the chosen one; the
+start-up log names it (`digest: provider openai, model gpt-6-luna`), the store's
+`model` column and the page show its model. `digest.provider` names the service
+that made the slot shown, told from that slot's stored `model` (the service in use
+when it is its model, else the service whose default model it is, else null);
+`digest.error_provider` names the one that made the slot whose `error_reason` is
+shown. A slot is never retried, so after a switch the slot made by the other
+service stays under that service's name (or «AI загвар») until the next slot.
 
 Code: `backend/app/news/headlines.py` (RSS / Atom headlines),
 `backend/app/news/digest.py` (input, providers, checks, store, schedule, grade
@@ -1311,9 +1326,18 @@ one headline or released number. The server sets `generated_at`,
 `input_cutoff`, `expires_at` (the hour's end + `TRADEPILOT_DIGEST_EXPIRY_EXTRA_MINUTES`,
 60), `model` and `prompt_version`. Any failure is stored with its reason and no
 digest: `malformed`, `bad_enum`, `bad_type`, `too_long`, `bad_language`,
-`bad_sources`, `http_<code>` (429, 5xx, 400, 403 ...), `timeout`, `network`,
-`blocked`, `finish_<reason>`, `daily_cap` (`TRADEPILOT_DIGEST_MAX_REQUESTS_PER_DAY`,
-30), `interrupted`, `input_unavailable`.
+`bad_sources`, `http_<code>` (Gemini: 429, 5xx, 400, 403 ...; OpenAI: 5xx and
+others), `timeout`, `network`, Gemini's `blocked` and `finish_<reason>`, OpenAI's
+`unauthorized`, `forbidden`, `quota`, `throttled`, `bad_request`, `refusal`,
+`incomplete_<reason>`, `failed_<code>`, `not_completed` and `bad_schema`,
+`daily_cap` (`TRADEPILOT_DIGEST_MAX_REQUESTS_PER_DAY`, 30, the same cap for
+either provider), `interrupted`, `input_unavailable`. The page says each in
+Mongolian and names the service from `digest.error_provider` («OpenAI хугацаандаа
+хариулаагүй.»; an unknown provider is «AI загвар»); a stop by the service's filter
+(OpenAI's `incomplete_content_filter`, Gemini's `finish_safety`) reads «... хариуг
+агуулгын шүүлтүүрээр зогсоосон.», not a cut-off; `no_key` reads «AI загварын
+API түлхүүр тохируулаагүй тул хүсэлт илгээхгүй.» The model line «Загвар:
+gpt-6-luna (OpenAI)» names `digest.provider` (no brackets when it is null).
 
 Gemini (`GeminiDigestProvider`): `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`,
 the key in the `x-goog-api-key` header (never in the URL), body
@@ -1336,12 +1360,86 @@ a SecretStr from `.env` only; no page, answer, log line, exception or stored row
 carries it (tested with a sentinel key). Disabled or without a key: status
 `disabled`, no request, no file opened.
 
+OpenAI (`OpenAIDigestProvider`, standard library `urllib`, no SDK): `POST
+https://api.openai.com/v1/responses`, headers `Authorization: Bearer <key>`,
+`Content-Type: application/json`, a generic `User-Agent`; body
+
+```
+{"model": "gpt-6-luna",
+ "input": [{"role": "user", "content": "<the prompt>"}],
+ "text": {"format": {"type": "json_schema", "name": "gold_digest", "schema": {...}, "strict": true}},
+ "max_output_tokens": 25000,
+ "store": false,
+ "reasoning": {"effort": "low"}}
+```
+
+as documented on 2026-12-04: the Structured Outputs guide
+(https://developers.openai.com/api/docs/guides/structured-outputs: `text.format`
+with a JSON Schema and `strict: true`; the strict subset: the root an object,
+not `anyOf`; every object `additionalProperties: false` with every property in
+`required`; at most 5000 properties and 10 levels; no `allOf`, `not`, `if` /
+`then` / `else`, `dependentRequired`, `dependentSchemas`), the Responses API
+reference (https://developers.openai.com/api/reference/resources/responses/methods/create:
+`store` defaults to true when omitted, so `false` is sent; `max_output_tokens`
+at least 16), the model page (https://developers.openai.com/api/docs/models/gpt-6-luna:
+a reasoning model with Structured Outputs on the Responses API, effort none |
+low | medium | high | xhigh | max, default medium), the GPT-6 guide
+(https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra: when the
+effort is not `none`, no `temperature`, `top_p` or `top_logprobs`: none is sent)
+and the reasoning guide (https://developers.openai.com/api/docs/guides/reasoning:
+`max_output_tokens` counts reasoning tokens; reserve at least 25,000). The
+`reasoning` field goes only with a model whose page was read (`gpt-6-luna`);
+another `TRADEPILOT_OPENAI_MODEL` gets the model's defaults. No `user`,
+`safety_identifier`, `metadata` or prompt-cache field. The schema is
+`strict_schema(RESPONSE_SCHEMA)`, a pure copy that makes every object strict (an
+optional property becomes a union with null) and refuses, before any request
+(`bad_schema`), what the guide does not allow: a keyword outside those it lists or
+shows (`type`, `properties`, `required`, `additionalProperties`, `items`, `enum`,
+`anyOf`, `$defs`, `$ref`, `description`, `pattern`, `format` with its listed
+formats, `multipleOf`, `maximum`, `exclusiveMaximum`, `minimum`,
+`exclusiveMinimum`, `minItems`, `maxItems`), more than 5000 properties or 10
+levels, more than 1000 enum values, a string enum of more than 250 values over
+15,000 characters, more than 120,000 characters of property names, definition
+names and enum values. The current schema already meets the rules, so the copy equals it, and
+Gemini still gets `RESPONSE_SCHEMA` itself. The server's `validate()` checks every
+answer exactly as for Gemini.
+
+The answer, read from the raw JSON: only `status` `completed` is parsed; the text
+is the `output_text` parts of the `output[]` items of `type` `message` whose
+`phase` is null (or absent) or `final_answer`, as the guide's examples read them (a
+`commentary` message is never read); a `refusal` part ->
+`refusal`; `status` `incomplete` -> `incomplete_<reason>` (`incomplete_details.reason`,
+e.g. `max_output_tokens`, `content_filter`); `failed` or an `error` object ->
+`failed_<code>`; `in_progress` / `queued` / `cancelled` / none -> `not_completed`;
+no text or text that is not JSON -> `malformed`; larger than 1 MB -> `too_large`.
+`model` is kept as `model_version`. HTTP errors (the error codes guide,
+https://developers.openai.com/api/docs/guides/error-codes): 401 `unauthorized`,
+403 `forbidden`, 429 `quota` when `error.code` (or `error.type`) is
+`insufficient_quota`, `credit_balance_exhausted`, `organization_spend_limit_exceeded`,
+`project_spend_limit_exceeded`, `api_key_spend_limit_exceeded` or
+`organization_usage_limit_exceeded` (retrying does not help), any other 429
+`throttled`, 400 `bad_request`, others `http_<code>` (500, 503 ...); timeouts and
+network failures as for Gemini. A code or reason that is not a plain lower-case
+word is dropped (`failed`, `incomplete`), never kept. No message carries the
+key, the reply text or a URL query. Model: `TRADEPILOT_OPENAI_MODEL`, empty =
+`gpt-6-luna` (the owner's choice: $0.10 / 1M input and $0.50 / 1M output tokens
+on https://developers.openai.com/api/docs/pricing on 2026-12-04; `gpt-5-nano` was
+listed lower, $0.05 / $0.40). The key: `TRADEPILOT_OPENAI_API_KEY`, a SecretStr
+from `.env` only, never in any page, answer, log line, exception or stored row
+(tested with a sentinel key); timeout `TRADEPILOT_OPENAI_TIMEOUT_SECONDS` (30).
+OpenAI's data controls page (https://developers.openai.com/api/docs/guides/your-data)
+says API data is not used for training by default and abuse-monitoring logs are
+kept up to 30 days whatever `store` says.
+
 ```
 "digest": {
   "status": "disabled" | "ready" | "stale" | "error" | "no_evidence",
   "id": "dg-20261203T09Z" | null, "slot": int | null,     # the slot's start (UTC seconds)
   "generated_at", "input_cutoff", "expires_at",            # set by the server; null when there is none
-  "model": "gemini-3.5-flash-lite" | null, "model_version": str | null, "prompt_version": "p8-1",
+  "provider": "openai" | "gemini" | null,                  # the service that made the slot shown (its model);
+                                                           # the service in use when no slot is shown; null: unknown
+  "error_provider": "openai" | "gemini" | null,            # the service that made the slot whose error_reason is shown
+  "model": "gpt-6-luna" | "gemini-3.5-flash-lite" | null, "model_version": str | null, "prompt_version": "p8-1",
   "gold_bias": "bullish" | "bearish" | "neutral" | null,   # only for ready / stale
   "summary_mn": str | null, "reasons": [str], "risks": [str],
   "sources": [{"id": "H12" | "E:<event id>" | "U:<event id>", "source": "fed" | "bls_cpi" | "calendar" | ...,

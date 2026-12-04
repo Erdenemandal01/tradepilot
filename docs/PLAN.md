@@ -46,7 +46,7 @@ only when measurement shows it is the bottleneck.
 | Server | Oracle Cloud Always Free (Arm, 2 OCPU / 12 GB) | Free terms were halved in June 2026 and can change again. | small VPS |
 | Server, backup | Owner's own computer, always on | Signals stop when the PC or its internet is down. | small VPS |
 | Calendar | An economic-calendar API with a free tier | Rate limits; pick the provider in Phase 5. | none |
-| AI digest | Gemini API free tier | Limits vary by model and project and are not guaranteed, so one digest per hour, not one per headline. | pay per token |
+| AI digest | Gemini API free tier; since 2026-12-04 OpenAI API (owner's paid account, `gpt-6-luna`) | Gemini's free tier was refused for the owner's project (HTTP 403, 2026-12-04). Limits vary by model and project and are not guaranteed, so one digest per hour, not one per headline. | pay per token (gpt-6-luna: $0.10 / $0.50 per 1M input / output tokens, 2026-12-04) |
 | Email | Gmail SMTP with an app password | 500 emails per 24 hours (plenty). Needs 2-Step Verification on the sending account. Email can be delayed or land in spam. | transactional email service |
 
 Sources checked on 2026-11-11: twelvedata.com/pricing.md, the InfoQ report on
@@ -88,7 +88,7 @@ price sources (Binance XAUUSDT, Twelve Data, CSV)     news sources (calendar, RS
 | Price sources | `binance_source.py`, `twelvedata_source.py`, `csv_source.py` | One `DataSource` interface. Tests and backtests run on CSV. |
 | Worker | Python 3.11+, asyncio | Collect candles, compute signals, track outcomes, notify |
 | Core | pandas, NumPy | Indicators, score, filters, backtest. No external connections. |
-| News | calendar API, RSS, Gemini API | Event window, hourly digest |
+| News | calendar API, RSS, OpenAI or Gemini API | Event window, hourly digest |
 | Storage | SQLite | Candles, signals, outcomes, digests |
 | Web | FastAPI, HTML / JavaScript, Lightweight Charts v5 | Dashboard, login |
 | Notifications | SMTP email | Signals and system alerts |
@@ -335,7 +335,7 @@ is ever produced from a made-up price.
 | 5. Filters | `core/filters.py`: H1 confirmation, calendar window, duplicates | Each filter's tests pass. A backtest with and without the H1 filter is compared. | calendar API |
 | 6. Worker and email | 24/7 loop, SQLite, notifications, outcome tracking | A test signal arrives by email within 1 minute. Cutting the source produces an alert. | SMTP account |
 | 7. Web | API, login, dark dashboard in Mongolian (section 11) | A request without login gets 401. Chart, signal, log and metrics are visible. | no |
-| 8. AI digest | RSS headlines, Gemini, grades | A structured digest appears every hour. When the AI fails, signals still go out with grade B. | Gemini API |
+| 8. AI digest | RSS headlines, OpenAI or Gemini, grades | A structured digest appears every hour. When the AI fails, signals still go out with grade B. | OpenAI or Gemini API |
 | 9. Deployment | Docker Compose, HTTPS, data backup | After a server restart everything comes back by itself. 72 hours without interruption. | server |
 | 10. Observation | Log signals for 2 to 4 weeks | A report compares live results with the backtest, and a decision on next steps is made. | no |
 
@@ -417,14 +417,24 @@ show the same stored value; `/api/stats` "by_grade" counts announced signals
 graded after grading started. Grades are measured only from now on. The Gemini
 adapter follows Google's documentation (read 2026-12-03: generateContent with
 `generationConfig.responseFormat.text`) and was tested only against answers in
-that documented shape: NO request was ever sent to Google. Still open for
-Phase 8's acceptance: a real hourly digest with the owner's key.
+that documented shape. 2026-12-04: the owner added his Gemini key; one
+owner-approved test request got HTTP 403 "free tier is not available for this
+project" (the key is recognised; that Google project needs billing). The same
+day, at the owner's request, a second provider was added: OpenAI's Responses
+API with strict Structured Outputs (`OpenAIDigestProvider`, default model
+`gpt-6-luna`, `store` false, reasoning effort low, no temperature, built from
+OpenAI's docs read 2026-12-04; tested only against answers in the documented
+shape: NO request was ever sent to OpenAI). `TRADEPILOT_DIGEST_PROVIDER=auto`
+(default) uses OpenAI when `TRADEPILOT_OPENAI_API_KEY` is set, else Gemini; a
+provider never uses the other's key; the daily cap, slots, checks and grades are
+unchanged. Still open for Phase 8's acceptance: a real hourly digest with the
+owner's key (OpenAI).
 
 Status: Phases 0, 1, 2 and 4 are done (Phase 4 on 2026-11-24, waiting for the
 owner's review of the gate); Phase 5 is built, server and page (above), with a
 real run of a calendar provider (official) on the server and the H1 backtest
 still open; Phase 8 is built
-with a fake (above), the Gemini key pending. Phase 3 code is done (2026-11-11); its
+with fakes (above): Gemini refused the owner's key (403, billing), OpenAI added 2026-12-04, its key pending. Phase 3 code is done (2026-11-11); its
 acceptance checks wait on the owner: a 24-hour collection run
 (`collect_candles` then `check_candles`) and 20 MT5 readings
 (`compare_prices`, then `--report`). Then a source is chosen.

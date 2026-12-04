@@ -6540,20 +6540,19 @@
     before_phase8: 'Phase 8-аас өмнөх',
   };
   const GRADE_LEGACY = 'before_phase8';
+  // The AI service the server uses (digest.provider), by name; anything else is «AI загвар».
+  const DIGEST_PROVIDERS = { openai: 'OpenAI', gemini: 'Gemini' };
   // Why a slot has no digest (digest.error_reason), in words; the server's codes are never shown raw.
+  // The service's own failures (DIGEST_SERVICE_ERRORS) start with its name.
   const DIGEST_ERRORS = {
     off: 'Сервер дээр AI нэгтгэл унтраалттай (TRADEPILOT_DIGEST_ENABLED=false, анхдагч).',
-    no_key: 'Gemini API түлхүүр тохируулаагүй тул хүсэлт илгээхгүй.',
+    no_key: 'AI загварын API түлхүүр тохируулаагүй тул хүсэлт илгээхгүй.',
     no_store: 'Нэгтгэлийн файл тохируулаагүй.',
     store_unavailable: 'Нэгтгэлийн файлыг одоо уншиж чадсангүй.',
     not_generated_yet: 'AI нэгтгэл хараахан гараагүй.',
     expired: 'Сүүлийн нэгтгэлийн хугацаа дууссан.',
     no_evidence: 'Сүүлийн 72 цагт албан ёсны шинэ мэдээ, гарсан тоо байгаагүй тул AI-аас асуугаагүй.',
-    http_429: 'Gemini хэт олон хүсэлт гэж татгалзсан (429).',
-    timeout: 'Gemini хугацаандаа хариулаагүй.',
-    network: 'Gemini руу холбогдож чадсангүй.',
-    malformed: 'Gemini-ийн хариу буруу бүтэцтэй байсан.',
-    blocked: 'Gemini хүсэлтийг хаасан.',
+    bad_schema: 'Хариуны бүтцийн тодорхойлолт AI загварт тохирохгүй байна (серверийн алдаа).',
     bad_sources: 'AI оролтод байгаагүй эх сурвалж нэрлэсэн тул хүлээж аваагүй.',
     bad_language: 'Хураангуй монголоор биш байсан тул хүлээж аваагүй.',
     bad_enum: 'Чиглэлийн утга буруу байсан тул хүлээж аваагүй.',
@@ -6565,8 +6564,41 @@
     internal: 'Серверийн дотоод алдаа.',
     too_large: 'Хариу хэт том байсан.',
   };
+  // Said after the service's name: «OpenAI хугацаандаа хариулаагүй.»
+  const DIGEST_SERVICE_ERRORS = {
+    http_429: ' хэт олон хүсэлт гэж татгалзсан (429).',
+    throttled: ' хэт олон хүсэлт гэж түр татгалзсан (429). Дараагийн цагт дахин оролдоно.',
+    quota: ' дансны кредит эсвэл зарцуулалтын хязгаар дууссан (429). Төлбөрийн тохиргоогоо шалгана уу.',
+    unauthorized: ' API түлхүүрийг хүлээж аваагүй (401). Түлхүүрээ шалгана уу.',
+    forbidden: ' хандалтыг хориглосон (403).',
+    bad_request: ' хүсэлтийг буруу гэж үзсэн (400).',
+    timeout: ' хугацаандаа хариулаагүй.',
+    network: ' руу холбогдож чадсангүй.',
+    malformed: ' буруу бүтэцтэй хариу өгсөн.',
+    blocked: ' хүсэлтийг хаасан.',
+    refusal: ' хариулахаас татгалзсан.',
+    not_completed: ' хариугаа дуусгаагүй.',
+    // Stopped by the service's filter, not cut off for length or time (OpenAI's content_filter, Gemini's SAFETY).
+    incomplete_content_filter: ' хариуг агуулгын шүүлтүүрээр зогсоосон.',
+    finish_safety: ' хариуг агуулгын шүүлтүүрээр зогсоосон.',
+  };
 
-  function digestErrorWords(reason) {
+  /* The service's name for the texts: «OpenAI», «Gemini», else «AI загвар». */
+  function digestProviderName(provider) {
+    return pick(DIGEST_PROVIDERS, provider) || 'AI загвар';
+  }
+
+  /* «Загвар: gpt-6-luna (OpenAI)»: the model of the slot shown and the service that made it (digest.provider);
+     no brackets when the server could not tell the service. null when there is no model to show. */
+  function digestModelLine(d) {
+    if (typeof d.model !== 'string' || !d.model || d.status === 'disabled') {
+      return null;
+    }
+    const service = pick(DIGEST_PROVIDERS, d.provider);
+    return 'Загвар: ' + d.model + (service ? ' (' + service + ')' : '');
+  }
+
+  function digestErrorWords(reason, provider) {
     if (typeof reason !== 'string' || !reason) {
       return null;
     }
@@ -6574,14 +6606,22 @@
     if (known) {
       return known;
     }
+    const who = digestProviderName(provider);
+    const service = pick(DIGEST_SERVICE_ERRORS, reason);
+    if (service) {
+      return who + service;
+    }
     if (/^http_5[0-9][0-9]$/.test(reason)) {
-      return 'Gemini үйлчилгээний алдаа (' + reason.slice(5) + ').';
+      return who + ' үйлчилгээний алдаа (' + reason.slice(5) + ').';
     }
     if (/^http_[0-9]{3}$/.test(reason)) {
-      return 'Gemini хүсэлтийг хүлээж аваагүй (' + reason.slice(5) + ').';
+      return who + ' хүсэлтийг хүлээж аваагүй (' + reason.slice(5) + ').';
     }
-    if (/^finish_[a-z_]{1,30}$/.test(reason)) {
-      return 'Gemini-ийн хариу дутуу тасарсан.';
+    if (/^(finish|incomplete)(_[a-z_]{1,30})?$/.test(reason)) {
+      return who + ' хариугаа дуусгаж амжаагүй (дутуу тасарсан).';
+    }
+    if (/^failed(_[a-z_]{1,40})?$/.test(reason)) {
+      return who + ' хариу үүсгэж чадсангүй.';
     }
     return 'Тодорхойгүй алдаа.';
   }
@@ -6705,7 +6745,7 @@
     }
     box.appendChild(head);
     if (d.status === 'disabled') {
-      box.appendChild(el('div', 'empty', digestErrorWords(d.error_reason) || 'AI нэгтгэл унтраалттай.'));
+      box.appendChild(el('div', 'empty', digestErrorWords(d.error_reason, d.error_provider) || 'AI нэгтгэл унтраалттай.'));
       box.appendChild(el('div', 'small tone-muted', 'Шинэ сигнал бүр B зэрэглэлтэй гарна (B: AI нэгтгэл унтраалттай). Сигнал өөрөө өөрчлөгдөхгүй.'));
     } else if (content) {
       if (typeof d.summary_mn === 'string' && d.summary_mn) {
@@ -6717,13 +6757,13 @@
         }
       }
       if (d.status === 'stale') {
-        const why = digestErrorWords(d.error_reason);
+        const why = digestErrorWords(d.error_reason, d.error_provider);
         box.appendChild(
           el('div', 'small tone-warn', 'Энэ цагийн нэгтгэл ' + (why ? 'гараагүй: ' + why : 'хараахан гараагүй.') + ' Өмнөх цагийнх хүчинтэй хэвээр.')
         );
       }
     } else {
-      const why = d.status === 'error' ? 'Шалтгаан: ' + (digestErrorWords(d.error_reason) || 'тодорхойгүй.') : digestErrorWords(d.error_reason) || 'Энэ цагийн AI нэгтгэл алга.';
+      const why = d.status === 'error' ? 'Шалтгаан: ' + (digestErrorWords(d.error_reason, d.error_provider) || 'тодорхойгүй.') : digestErrorWords(d.error_reason, d.error_provider) || 'Энэ цагийн AI нэгтгэл алга.';
       box.appendChild(el('div', 'empty', why));
       box.appendChild(el('div', 'small tone-muted', 'Одоо гарах сигнал B зэрэглэл авна; сигнал өөрөө өөрчлөгдөхгүй.'));
     }
@@ -6750,8 +6790,9 @@
     } else if (isNum(d.generated_at)) {
       meta.push('Оролдсон: ' + fmtStamp(d.generated_at, now)); // error / no_evidence: when the slot was tried
     }
-    if (typeof d.model === 'string' && d.model && d.status !== 'disabled') {
-      meta.push('Загвар: ' + d.model);
+    const modelLine = digestModelLine(d);
+    if (modelLine) {
+      meta.push(modelLine);
     }
     if (isNum(d.next_slot_at) && !content) {
       meta.push('Дараагийн оролдлого: ' + fmtStamp(d.next_slot_at, now));

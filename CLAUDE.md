@@ -51,9 +51,11 @@ Signals only. Full plan: docs/PLAN.md.
   the Enterprise plan. official (backend/app/news/official/): free, keyless BEA ICS + Fed calendar.json + NY Fed
   month page + Forex Factory week, refresh 3 h, one refresh = one counted request; tests use synthetic bodies
   and a fake getter only; never copy downloaded calendar data (Forex Factory's above all) into the repo.
-- AI digest (Phase 8): TRADEPILOT_DIGEST_ENABLED=false by default. The Gemini key lives only in .env (the owner
-  adds it); never send a request without it, never use another key, keep TRADEPILOT_DIGEST_MAX_REQUESTS_PER_DAY.
-  Tests use FakeDigestProvider and answers in the documented shape; never call Google from a test.
+- AI digest (Phase 8): TRADEPILOT_DIGEST_ENABLED=false by default. TRADEPILOT_DIGEST_PROVIDER=auto|openai|gemini
+  (auto: OpenAI when an OpenAI key is set, else Gemini). The OpenAI and Gemini keys live only in .env (the owner adds
+  them); never send a request without the owner's key, never use another key (nor one provider's key for the other),
+  keep TRADEPILOT_DIGEST_MAX_REQUESTS_PER_DAY. Tests use FakeDigestProvider or a fake POST with answers in the
+  documented shape; never call OpenAI or Google from a test.
 - Worker: python -m backend.app.worker (from Phase 6)
 
 ## Conventions
@@ -102,10 +104,17 @@ Signals only. Full plan: docs/PLAN.md.
   Official provider (2026-12-03, owner-approved after Trading Economics' calendar turned out Enterprise-only):
   TRADEPILOT_CALENDAR_PROVIDER=official, free and keyless (BEA, Fed, NY Fed, Forex Factory combined; a failed
   source never causes a "removed" revision; alt events where sources disagree); still shadow by default.
-  Not done: a real run on the server, the H1 with/without backtest.
+  On the owner's server since 2026-12-04 (provider official in .env): first real refresh had all four sources ok.
+  Not done: the H1 with/without backtest.
 - Phase 8 (AI digest and grades): built 2026-12-03 at the owner's request (step 3 of the outside news audit),
-  tested with a fake; OFF by default (TRADEPILOT_DIGEST_ENABLED=false); the Gemini key is pending (the owner
-  adds TRADEPILOT_GEMINI_API_KEY to .env); no request was ever sent to Google. backend/app/news/headlines.py
+  tested with a fake; OFF by default (TRADEPILOT_DIGEST_ENABLED=false). The owner added his Gemini key and turned
+  the digest on in .env on 2026-12-04; its first slot was no_evidence (no Fed/BLS headline in 72 h). One test request
+  (owner-approved, counted in the cap) got HTTP 403 "free tier is not available for this project": the key is
+  recognised, but that Google project needs billing (paid tier); the request body shape is still untested.
+  2026-12-04 (owner-approved): second provider OpenAI (Responses API, strict Structured Outputs, default gpt-6-luna,
+  store false, reasoning effort low, no temperature), built from OpenAI's docs read that day; auto picks it when
+  TRADEPILOT_OPENAI_API_KEY is set (the owner added his key). The page names the service that made each stored slot
+  (digest.provider / error_provider). backend/app/news/headlines.py
   (Fed / BLS RSS, data/news_headlines.db), backend/app/news/digest.py (hourly slot, Gemini adapter from the docs,
   server-side checks, data/news_digests.db), core/grade.py (pure). Grades are fixed at the decision and stored in
   the journal (schema 4; older rows B "before_phase8"); grades are measured only from now on (/api/stats by_grade).

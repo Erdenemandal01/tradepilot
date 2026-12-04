@@ -87,11 +87,20 @@ class Settings(BaseSettings):
     # sent signals (A / B / C); it never creates, flips, blocks or changes one. Off by default: status
     # "disabled", no request. With it on but no key: still "disabled" (no_key), no request.
     digest_enabled: bool = False
+    # Which AI service writes the digest: auto (default: OpenAI when an OpenAI key is set, else Gemini),
+    # gemini or openai. A chosen service without its own key stays "disabled" (no_key): the other
+    # service's key is never used instead.
+    digest_provider: Literal["auto", "gemini", "openai"] = "auto"
     gemini_api_key: SecretStr = SecretStr("")  # only in .env, never shown or logged (Google AI Studio)
     # Empty: the default model named in backend/app/news/digest.py (DEFAULT_MODEL, chosen from Google's
     # model list when Phase 8 was built); set it when Google retires that model.
     gemini_model: str = ""
     gemini_timeout_seconds: float = 30.0
+    openai_api_key: SecretStr = SecretStr("")  # only in .env, never shown or logged (platform.openai.com)
+    # Empty: the default model named in backend/app/news/digest.py (OPENAI_DEFAULT_MODEL, chosen from
+    # OpenAI's pricing page on 2026-12-04); set it when OpenAI retires that model.
+    openai_model: str = ""
+    openai_timeout_seconds: float = 30.0
     digest_max_requests_per_day: int = 30  # one slot per hour needs 24; a slot is never retried
     digest_expiry_extra_minutes: int = 60  # a slot's digest counts until its hour's end + this
     digest_path: str = "data/news_digests.db"
@@ -126,11 +135,21 @@ class Settings(BaseSettings):
         # TRADEPILOT_CALENDAR_REFRESH_HOURS= (left empty in .env) means "the provider's default".
         return None if isinstance(value, str) and not value.strip() else value
 
-    @field_validator("gemini_model", mode="before")
+    @field_validator("gemini_model", "openai_model", mode="before")
     @classmethod
     def _model_text(cls, value: object) -> object:
-        # TRADEPILOT_GEMINI_MODEL= (left empty) means "the default model"; spaces around a name are dropped.
+        # TRADEPILOT_GEMINI_MODEL= / TRADEPILOT_OPENAI_MODEL= (left empty) means "the default model";
+        # spaces around a name are dropped.
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("digest_provider", mode="before")
+    @classmethod
+    def _provider_text(cls, value: object) -> object:
+        # TRADEPILOT_DIGEST_PROVIDER= (left empty) means auto; "OpenAI" or " gemini " are read as written.
+        if isinstance(value, str):
+            value = value.strip().lower()
+            return value or "auto"
+        return value
 
 
 @lru_cache

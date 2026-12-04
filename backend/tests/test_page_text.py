@@ -6,10 +6,12 @@ answers simulated per panel); these tests keep the wiring and the words from sli
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -100,7 +102,7 @@ def test_the_news_panels_are_fed_by_api_news_and_name_the_mode():
     # One answer of /api/news feeds the tile, the calendar card, the banner and the digest card.
     assert "runPanelJob(news, '/api/news', takeNews)" in APP and "NEWS_EVERY_MS = 60000" in APP
     for word in ("'Ажиглалтын горим: сигналыг хаахгүй, зөвхөн тэмдэглэнэ.'", "'Шинэ сигнал түр хаагдсан'",
-                 "'Мэдээний цонх эхэлтэл '", "'Мэдээний цонх идэвхтэй ('", "'Gemini API түлхүүр тохируулаагүй тул хүсэлт илгээхгүй.'",
+                 "'Мэдээний цонх эхэлтэл '", "'Мэдээний цонх идэвхтэй ('", "'AI загварын API түлхүүр тохируулаагүй тул хүсэлт илгээхгүй.'",
                  "'CSV туршилтын өгөгдөл'", "'Trading Economics'", "panelErrorNode(news,"):
         assert word in APP, word
     for node in ('id="news-banner"', 'id="news-tile"', 'id="news-list"', 'id="digest-body"', 'data-currency="usd" aria-pressed="true"'):
@@ -230,3 +232,102 @@ def test_the_sources_line_reads_as_designed_in_node(tmp_path):
     assert first["text"] == "BEA ✓ · Fed ✓ · NY Fed ✓ (нэг сарын хуваарь хараахан гараагүй) · Forex Factory ✗ (холбогдсонгүй)"
     assert first["title"] == "Хамрах хугацаанд эх сурвалж бүрээс уншсан мөр: BEA 2, Fed 1, NY Fed 6, Forex Factory 0"
     assert second["text"] == "Forex Factory ✗ (HTTP 502)" and none is None and absent is None
+
+
+DIGEST_WORDS_START = "  // The AI service the server uses (digest.provider)"
+
+
+def digest_text_script() -> str:
+    """The page's real digest text functions (DIGEST_PROVIDERS .. digestErrorWords) with a stand-in pick()."""
+    start = APP.index(DIGEST_WORDS_START)
+    end = APP.index("\n  }\n", APP.index("function digestErrorWords(")) + 4
+    return (
+        "function pick(table, key) { return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined; }\n"
+        + APP[start:end] + "\n"
+    )
+
+
+def run_node(tmp_path, name: str, script: str) -> Any:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    path = tmp_path / name
+    path.write_text(script, encoding="utf-8")
+    result = subprocess.run([node, str(path)], capture_output=True, text=True, encoding="utf-8")
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_the_digest_texts_name_the_service_in_use_and_never_hard_code_gemini(tmp_path):
+    # 2026-12-04: a second AI service (OpenAI). The page names the service the server reports for the slot shown:
+    # digest.error_provider for the failure text, digest.provider for the model line.
+    assert APP.count("'Gemini'") == 1 and "Gemini " not in APP.replace("«Gemini»", "")
+    assert "const DIGEST_PROVIDERS = { openai: 'OpenAI', gemini: 'Gemini' };" in APP
+    assert APP.count("digestErrorWords(d.error_reason, d.error_provider)") == 4 and "digestErrorWords(d.error_reason)" not in APP
+    assert "digestErrorWords(d.error_reason, d.provider)" not in APP
+    assert APP.count("d.provider") == 1 and "pick(DIGEST_PROVIDERS, d.provider)" in APP  # only in digestModelLine
+    assert "const modelLine = digestModelLine(d);" in APP
+    cases = [
+        ["timeout", "openai"], ["timeout", "gemini"], ["timeout", "fake"], ["timeout", None],
+        ["quota", "openai"], ["throttled", "openai"], ["unauthorized", "openai"], ["forbidden", "openai"],
+        ["bad_request", "openai"], ["refusal", "openai"], ["http_503", "openai"], ["http_404", "gemini"],
+        ["incomplete_max_output_tokens", "openai"], ["incomplete", "openai"], ["finish_max_tokens", "gemini"],
+        ["failed_server_error", "openai"], ["failed", "openai"], ["not_completed", "openai"], ["no_key", "openai"],
+        ["no_key", "gemini"], ["daily_cap", "openai"], ["bad_schema", "openai"], ["something_new", "openai"],
+        ["__proto__", "openai"], ["timeout", "__proto__"],
+        ["incomplete_content_filter", "openai"], ["finish_safety", "gemini"], ["incomplete_content_filter", None],
+    ]
+    script = (
+        digest_text_script()
+        + "const cases = " + json.dumps(cases) + ";\n"
+        + "process.stdout.write(JSON.stringify(cases.map(function (c) { return digestErrorWords(c[0], c[1]); })));\n"
+    )
+    words = dict(zip([f"{r}|{p}" for r, p in cases], run_node(tmp_path, "digest_words.js", script)))
+    # A filter stop is not called a cut-off for length or time.
+    assert words["incomplete_content_filter|openai"] == "OpenAI хариуг агуулгын шүүлтүүрээр зогсоосон."
+    assert words["finish_safety|gemini"] == "Gemini хариуг агуулгын шүүлтүүрээр зогсоосон."
+    assert words["incomplete_content_filter|None"] == "AI загвар хариуг агуулгын шүүлтүүрээр зогсоосон."
+    assert words["timeout|openai"] == "OpenAI хугацаандаа хариулаагүй."
+    assert words["timeout|gemini"] == "Gemini хугацаандаа хариулаагүй."
+    assert words["timeout|fake"] == words["timeout|None"] == words["timeout|__proto__"] == "AI загвар хугацаандаа хариулаагүй."
+    assert words["quota|openai"].startswith("OpenAI дансны кредит эсвэл зарцуулалтын хязгаар дууссан (429)")
+    assert words["throttled|openai"].startswith("OpenAI хэт олон хүсэлт гэж түр татгалзсан (429)")
+    assert words["unauthorized|openai"] == "OpenAI API түлхүүрийг хүлээж аваагүй (401). Түлхүүрээ шалгана уу."
+    assert words["forbidden|openai"] == "OpenAI хандалтыг хориглосон (403)."
+    assert words["bad_request|openai"] == "OpenAI хүсэлтийг буруу гэж үзсэн (400)."
+    assert words["refusal|openai"] == "OpenAI хариулахаас татгалзсан."
+    assert words["http_503|openai"] == "OpenAI үйлчилгээний алдаа (503)."
+    assert words["http_404|gemini"] == "Gemini хүсэлтийг хүлээж аваагүй (404)."
+    for key in ("incomplete_max_output_tokens|openai", "incomplete|openai"):
+        assert words[key] == "OpenAI хариугаа дуусгаж амжаагүй (дутуу тасарсан).", key
+    assert words["finish_max_tokens|gemini"] == "Gemini хариугаа дуусгаж амжаагүй (дутуу тасарсан)."
+    assert words["failed_server_error|openai"] == words["failed|openai"] == "OpenAI хариу үүсгэж чадсангүй."
+    assert words["not_completed|openai"] == "OpenAI хариугаа дуусгаагүй."
+    assert words["no_key|openai"] == words["no_key|gemini"] == "AI загварын API түлхүүр тохируулаагүй тул хүсэлт илгээхгүй."
+    assert words["daily_cap|openai"] == "Өдрийн хүсэлтийн дээд хязгаарт хүрсэн."
+    assert words["something_new|openai"] == words["__proto__|openai"] == "Тодорхойгүй алдаа."
+    assert all(re.search("[А-Яа-яӨөҮүЁё]", w) for w in words.values())  # every text is Mongolian
+
+
+def test_the_model_line_names_the_service_that_made_the_slot_shown(tmp_path):
+    # README / DEPLOY tell the owner to read «Загвар: gpt-6-luna (OpenAI)»: the real digestModelLine, run in node.
+    cases = [
+        {"status": "ready", "model": "gpt-6-luna", "provider": "openai"},
+        {"status": "error", "model": "gemini-3.5-flash-lite", "provider": "gemini"},
+        {"status": "stale", "model": "my-custom-model", "provider": None},  # the server could not tell the service
+        {"status": "error", "model": "gpt-6-luna", "provider": "fake"},
+        {"status": "error", "model": "gpt-6-luna", "provider": "__proto__"},
+        {"status": "no_evidence", "model": "gpt-6-luna"},
+        {"status": "disabled", "model": "gpt-6-luna", "provider": "openai"},  # off: no model line
+        {"status": "error", "model": "", "provider": "openai"},
+        {"status": "error", "model": None, "provider": "openai"},
+    ]
+    script = (
+        digest_text_script()
+        + "const cases = " + json.dumps(cases) + ";\n"
+        + "process.stdout.write(JSON.stringify(cases.map(digestModelLine)));\n"
+    )
+    lines = run_node(tmp_path, "digest_model_line.js", script)
+    assert lines[:3] == ["Загвар: gpt-6-luna (OpenAI)", "Загвар: gemini-3.5-flash-lite (Gemini)", "Загвар: my-custom-model"]
+    assert lines[3] == lines[4] == lines[5] == "Загвар: gpt-6-luna"  # an unknown service is never named
+    assert lines[6:] == [None, None, None]

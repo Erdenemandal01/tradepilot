@@ -29,14 +29,19 @@ lifespan, never the price loop) the server:
 Disabled (``TRADEPILOT_DIGEST_ENABLED=false``, the default) or without a key:
 status ``disabled`` and no request at all.
 
-Providers sit behind ``DigestProvider``: ``FakeDigestProvider`` for tests and
+Providers sit behind ``DigestProvider``: ``FakeDigestProvider`` for tests,
 ``GeminiDigestProvider`` (``generateContent`` over REST, the key in the
-``x-goog-api-key`` header, only from settings as a SecretStr; no message, log line
-or exception carries it).
+``x-goog-api-key`` header) and ``OpenAIDigestProvider`` (the Responses API with
+strict Structured Outputs, the key in the ``Authorization`` header, ``store``
+false). ``TRADEPILOT_DIGEST_PROVIDER`` picks one: ``auto`` (the default) is OpenAI
+when an OpenAI key is set, else Gemini; a chosen provider never borrows the other's
+key. Keys come only from settings as a SecretStr; no message, log line or exception
+carries them.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import math
@@ -67,6 +72,28 @@ PROMPT_VERSION = "p8-1"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 MODEL_PATTERN = re.compile(r"^[a-z0-9][a-z0-9.\-]{1,62}$")
+# The model used when TRADEPILOT_OPENAI_MODEL is empty (the owner's choice, 2026-12-04): GPT-6 Luna, "our most
+# efficient model for focused, high-volume tasks", $0.10 / 1M input and $0.50 / 1M output tokens on
+# https://developers.openai.com/api/docs/pricing read 2026-12-04 (gpt-5-nano was listed lower, $0.05 / $0.40).
+# It may be retired later: set TRADEPILOT_OPENAI_MODEL then.
+OPENAI_DEFAULT_MODEL = "gpt-6-luna"
+OPENAI_URL = "https://api.openai.com/v1/responses"
+OPENAI_SCHEMA_NAME = "gold_digest"  # text.format.name: a-z, A-Z, 0-9, underscores and dashes
+# reasoning.effort, sent only for a model whose page was read: gpt-6-luna takes none | low | medium | high | xhigh |
+# max, default medium (https://developers.openai.com/api/docs/models/gpt-6-luna, 2026-12-04). low: a short
+# judgement over a few items, cheaper than the default. Any other model gets no reasoning field (its defaults).
+OPENAI_REASONING_EFFORT = {"gpt-6-luna": "low"}
+# max_output_tokens counts reasoning and visible tokens; the reasoning guide recommends reserving at least 25,000
+# (https://developers.openai.com/api/docs/guides/reasoning, 2026-12-04). At $0.50 / 1M that caps one answer at
+# about 1.3 US cents; a cut-short answer comes back "incomplete" and is stored as a failure, never parsed.
+OPENAI_MAX_OUTPUT_TOKENS = 25_000
+# HTTP 429 codes that mean money or a spend limit, not speed (https://developers.openai.com/api/docs/guides/
+# error-codes, 2026-12-04: "The broader error.type can still be insufficient_quota"). Retrying them does not help.
+OPENAI_QUOTA_CODES = frozenset({
+    "insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded",
+    "project_spend_limit_exceeded", "api_key_spend_limit_exceeded", "organization_usage_limit_exceeded",
+})  # fmt: skip
+USER_AGENT = "news-digest-client/1.0"  # generic: names neither the owner nor the project
 DELAY_SECONDS = 120.0  # after the slot starts: the headlines thread has had a chance to refresh
 WAKE_SECONDS = 30.0
 PENDING_STALE = 600.0  # a claim older than this was left by a runner that stopped
@@ -104,14 +131,161 @@ RESPONSE_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }  # fmt: skip
 
+# OpenAI's strict mode (https://developers.openai.com/api/docs/guides/structured-outputs, "Supported schemas",
+# read 2026-12-04): the root an object and not anyOf; every object additionalProperties false and every property
+# required (an optional one as a union with null); at most 5000 object properties and 10 levels of nesting; at
+# most 1000 enum values in all, and a string enum of more than 250 values at most 15,000 characters; property
+# names, definition names, enum and const values together at most 120,000 characters. allOf, not,
+# dependentRequired, dependentSchemas, if, then and else are not supported, and "If you turn on Structured
+# Outputs by supplying strict: true and call the API with an unsupported JSON Schema, you will receive an error".
+# So only the keywords the guide lists or shows in its strict examples pass (anything else, even a keyword the
+# service might take, is refused here before any request: a refused schema costs nothing).
+STRICT_KEYWORDS = frozenset({
+    "type", "properties", "required", "additionalProperties", "items", "enum", "anyOf", "$defs", "$ref",
+    "description",
+    "pattern", "format",                                                          # strings
+    "multipleOf", "maximum", "exclusiveMaximum", "minimum", "exclusiveMinimum",  # numbers
+    "minItems", "maxItems",                                                       # arrays
+})  # fmt: skip
+STRICT_TYPES = frozenset({"string", "number", "boolean", "integer", "object", "array", "null"})
+STRICT_FORMATS = frozenset({"date-time", "time", "date", "duration", "email", "hostname", "ipv4", "ipv6", "uuid"})
+STRICT_MAX_DEPTH = 10
+STRICT_MAX_PROPERTIES = 5000
+STRICT_MAX_ENUM_VALUES = 1000
+STRICT_BIG_ENUM = 250  # a string enum with more values than this ...
+STRICT_BIG_ENUM_CHARS = 15_000  # ... may hold at most this many characters
+STRICT_MAX_CHARS = 120_000
+
+
+def strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """A copy of ``schema`` for OpenAI's strict Structured Outputs. Pure: ``schema`` is never changed.
+
+    Every object gets ``additionalProperties: false`` and lists all its properties in ``required``; a property
+    that was optional becomes a union with null (the documented way). Property order is kept (the answer's keys
+    come in the schema's order). Raises ValueError for what the guide does not allow: a root that is not an
+    object, a keyword outside ``STRICT_KEYWORDS``, a type or string format it does not list, more than 10
+    levels or 5000 properties, more than 1000 enum values, a big string enum over 15,000 characters, or more
+    than 120,000 characters of names and values. ``RESPONSE_SCHEMA`` already meets the rules, so its copy is
+    equal to it; the function keeps a later change of the schema from reaching OpenAI as an invalid request.
+    """
+    if not isinstance(schema, dict) or "anyOf" in schema or not _is_object(schema):
+        raise ValueError("the root of a strict schema must be an object, not anyOf")
+    count = [0]
+    out = _strict_node(schema, 0, count)
+    _check_strict_sizes(out)
+    return out
+
+
+def _is_object(node: dict[str, Any]) -> bool:
+    kind = node.get("type")
+    return kind == "object" or (isinstance(kind, list) and "object" in kind) or "properties" in node
+
+
+def _strict_node(node: Any, depth: int, count: list[int]) -> dict[str, Any]:
+    if not isinstance(node, dict):
+        raise ValueError("a schema node is not an object")
+    for key in node:
+        if key not in STRICT_KEYWORDS:
+            raise ValueError(f"strict mode does not take '{str(key)[:40]}'")
+    kind = node.get("type")
+    kinds = [kind] if isinstance(kind, str) else kind
+    if kind is not None and (not isinstance(kinds, list) or not kinds or not all(isinstance(k, str) and k in STRICT_TYPES for k in kinds)):
+        raise ValueError("a type strict mode does not list")
+    if "format" in node and not (isinstance(node["format"], str) and node["format"] in STRICT_FORMATS):
+        raise ValueError("a string format strict mode does not list")
+    if "enum" in node and (not isinstance(node["enum"], list) or not node["enum"]):
+        raise ValueError("enum is not a list of values")
+    is_object = _is_object(node)
+    level = depth + 1 if is_object else depth
+    if level > STRICT_MAX_DEPTH:
+        raise ValueError(f"objects nested deeper than {STRICT_MAX_DEPTH} levels")
+    out: dict[str, Any] = {}
+    for key, value in node.items():
+        if key == "properties":
+            if not isinstance(value, dict):
+                raise ValueError("properties is not an object")
+            count[0] += len(value)
+            if count[0] > STRICT_MAX_PROPERTIES:
+                raise ValueError(f"more than {STRICT_MAX_PROPERTIES} properties")
+            required = set(node.get("required") or [])
+            out[key] = {
+                name: (child if name in required else _nullable(child))
+                for name, child in ((name, _strict_node(sub, level, count)) for name, sub in value.items())
+            }
+        elif key == "items":
+            out[key] = _strict_node(value, level, count)
+        elif key == "anyOf":
+            if not isinstance(value, list):
+                raise ValueError("anyOf is not a list")
+            out[key] = [_strict_node(sub, depth, count) for sub in value]
+        elif key == "$defs":
+            if not isinstance(value, dict):
+                raise ValueError("$defs is not an object")
+            out[key] = {name: _strict_node(sub, 0, count) for name, sub in value.items()}
+        elif key in ("required", "additionalProperties") and is_object:
+            continue  # set below
+        else:
+            out[key] = copy.deepcopy(value)
+    if is_object:
+        out.setdefault("properties", {})
+        out["required"] = list(out["properties"])
+        out["additionalProperties"] = False
+    return out
+
+
+def _check_strict_sizes(schema: dict[str, Any]) -> None:
+    """The guide's size limits, on the schema as it will be sent: enum values (all of them, and per big string
+    enum) and the characters of property names, definition names and enum values. Raises ValueError."""
+    values = chars = 0
+    stack: list[Any] = [schema]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        for key in ("properties", "$defs"):
+            named = node.get(key)
+            if isinstance(named, dict):
+                chars += sum(len(str(name)) for name in named)
+                stack.extend(named.values())
+        stack.append(node.get("items"))
+        stack.extend(node.get("anyOf") or [])
+        enum = node.get("enum")
+        if isinstance(enum, list):
+            text = sum(len(v) for v in enum if isinstance(v, str))
+            if len(enum) > STRICT_BIG_ENUM and text > STRICT_BIG_ENUM_CHARS:
+                raise ValueError(f"a string enum of more than {STRICT_BIG_ENUM} values over {STRICT_BIG_ENUM_CHARS} characters")
+            values += len(enum)
+            chars += text
+    if values > STRICT_MAX_ENUM_VALUES:
+        raise ValueError(f"more than {STRICT_MAX_ENUM_VALUES} enum values")
+    if chars > STRICT_MAX_CHARS:
+        raise ValueError(f"names and enum values over {STRICT_MAX_CHARS} characters")
+
+
+def _nullable(node: dict[str, Any]) -> dict[str, Any]:
+    """An optional property as strict mode wants it: required, but null allowed."""
+    kind = node.get("type")
+    if kind is None or "$ref" in node:
+        return {"anyOf": [node, {"type": "null"}]}
+    out = dict(node)
+    kinds = [kind] if isinstance(kind, str) else list(kind)
+    out["type"] = kinds if "null" in kinds else [*kinds, "null"]
+    if isinstance(out.get("enum"), list) and None not in out["enum"]:
+        out["enum"] = [*out["enum"], None]
+    return out
+
+
 # Digest states on the page and in GET /api/news.
 DISABLED, READY, STALE, ERROR, NO_EVIDENCE = "disabled", "ready", "stale", "error", "no_evidence"
 
 
 class DigestError(RuntimeError):
     """The provider gave no usable answer. ``kind`` is stored as the slot's reason: ``no_key``,
-    ``timeout``, ``network``, ``http_429``, ``http_5xx`` codes (``http_<code>``), ``malformed``,
-    ``blocked``, ``finish_<reason>``, ``too_large``. Messages are written here: never a reply or a key."""
+    ``timeout``, ``network``, ``http_<code>`` (Gemini: every status; OpenAI: 5xx and the rest),
+    ``malformed``, ``too_large``; Gemini: ``blocked``, ``finish_<reason>``; OpenAI: ``unauthorized``
+    (401), ``forbidden`` (403), ``quota`` / ``throttled`` (429), ``bad_request`` (400), ``refusal``,
+    ``incomplete_<reason>``, ``failed_<code>``, ``not_completed``, ``bad_schema``. Messages are written
+    here: never a reply, a URL query or a key."""
 
     def __init__(self, message: str, *, kind: str) -> None:
         super().__init__(message)
@@ -446,7 +620,7 @@ class GeminiDigestProvider(DigestProvider):
         key = self._key.get_secret_value().strip()
         if not key:
             raise DigestError("no Gemini key is set (TRADEPILOT_GEMINI_API_KEY)", kind="no_key")
-        headers = {"x-goog-api-key": key, "Content-Type": "application/json", "User-Agent": "news-digest-client/1.0"}
+        headers = {"x-goog-api-key": key, "Content-Type": "application/json", "User-Agent": USER_AGENT}
         body = json.dumps(self.request_body(prompt, schema), ensure_ascii=False).encode("utf-8")
         status, data = self._post(GEMINI_URL.format(model=self.model), headers, body, self._timeout)
         if status != 200:
@@ -486,6 +660,179 @@ def parse_answer(data: bytes) -> tuple[Any, str | None]:
         raise DigestError("the answer's text is not JSON", kind="malformed") from None
     version = answer.get("modelVersion")
     return payload, (clean(version, 80) if isinstance(version, str) and version else None)
+
+
+class OpenAIDigestProvider(DigestProvider):
+    """OpenAI's Responses API with strict Structured Outputs, built from OpenAI's docs read 2026-12-04:
+
+    - https://developers.openai.com/api/docs/guides/structured-outputs: the Responses body takes
+      ``text.format`` = ``{"type": "json_schema", "name", "schema", "strict": true}``; the supported schema
+      subset (``strict_schema``); a refusal comes as a content part ``{"type": "refusal", "refusal": ...}``
+      instead of ``output_text``; parse only when ``status`` is ``completed`` (``incomplete`` with
+      ``incomplete_details.reason`` ``max_output_tokens`` or ``content_filter`` may hold partial JSON); its
+      examples read only message items whose ``phase`` is null or ``final_answer`` (never ``commentary``).
+    - https://developers.openai.com/api/reference/resources/responses/methods/create: ``POST
+      https://api.openai.com/v1/responses`` with ``Authorization: Bearer <key>``; ``input`` a list of
+      ``{"role", "content"}`` messages; ``store`` "Defaults to true when omitted" (sent false: the response is not
+      kept for later retrieval); ``max_output_tokens`` (at least 16); ``reasoning.effort``. The answer:
+      ``status`` completed | failed | in_progress | cancelled | queued | incomplete, ``error`` ``{code,
+      message}``, ``incomplete_details.reason``, ``model``, ``output[]`` items of ``type`` ``message`` (role
+      assistant, ``content[]`` of ``output_text`` with ``text``, or ``refusal``) or ``reasoning``. The
+      ``output_text`` shortcut is an SDK convenience; this adapter reads ``output[]`` (no SDK).
+    - https://developers.openai.com/api/docs/models/gpt-6-luna: a reasoning model on the Responses API with
+      Structured Outputs; ``reasoning.effort`` none | low | medium | high | xhigh | max, default medium.
+    - https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra: "When reasoning effort is not
+      none, remove temperature, top_p, and top_logprobs": so no temperature is sent (effort low).
+    - https://developers.openai.com/api/docs/guides/reasoning: ``max_output_tokens`` includes reasoning tokens;
+      reserve at least 25,000.
+    - https://developers.openai.com/api/docs/guides/error-codes: 401 bad or unknown key, 403 region not
+      supported, 429 rate limits (``rate_limit_error`` / ``slow_down``) apart from credit and spend limits
+      (``credit_balance_exhausted``, ``*_spend_limit_exceeded``, ``organization_usage_limit_exceeded``;
+      ``error.type`` may be ``insufficient_quota``), 500, 503 ``server_is_overloaded``.
+    - https://developers.openai.com/api/docs/guides/your-data: API data is not used for training by default;
+      abuse-monitoring logs are kept up to 30 days whatever ``store`` says.
+
+    No user, safety_identifier, metadata or prompt-cache field is sent. NEVER tested against the real service
+    in this project when it was built (no request was sent): the tests use answers in the documented shape only.
+    """
+
+    name = "openai"
+
+    def __init__(
+        self, api_key: SecretStr, model: str = OPENAI_DEFAULT_MODEL, *, timeout: float = 30.0, post: Poster | None = None
+    ) -> None:
+        if not isinstance(api_key, SecretStr):
+            raise TypeError("the OpenAI key must be a SecretStr")
+        model = (model or OPENAI_DEFAULT_MODEL).strip()
+        if not MODEL_PATTERN.match(model):
+            raise ValueError("TRADEPILOT_OPENAI_MODEL is not a model code (letters, digits, dots and dashes)")
+        self._key = api_key
+        self.model = model
+        self._timeout = float(timeout)
+        self._post = post or post_json
+
+    def __repr__(self) -> str:
+        return f"OpenAIDigestProvider(model={self.model!r}, key=**********)"
+
+    @property
+    def ready(self) -> bool:
+        return bool(self._key.get_secret_value().strip())
+
+    def request_body(self, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
+        """The JSON body. Raises ValueError when ``schema`` cannot be made strict."""
+        body: dict[str, Any] = {
+            "model": self.model,
+            "input": [{"role": "user", "content": prompt}],
+            "text": {"format": {"type": "json_schema", "name": OPENAI_SCHEMA_NAME, "schema": strict_schema(schema), "strict": True}},
+            "max_output_tokens": OPENAI_MAX_OUTPUT_TOKENS,
+            "store": False,
+        }
+        effort = OPENAI_REASONING_EFFORT.get(self.model)
+        if effort is not None:
+            body["reasoning"] = {"effort": effort}
+        return body
+
+    def generate(self, prompt: str, schema: dict[str, Any]) -> tuple[Any, str | None]:
+        key = self._key.get_secret_value().strip()
+        if not key:
+            raise DigestError("no OpenAI key is set (TRADEPILOT_OPENAI_API_KEY)", kind="no_key")
+        try:
+            request = self.request_body(prompt, schema)
+        except ValueError:
+            raise DigestError("the answer schema cannot be used in strict mode", kind="bad_schema") from None
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": USER_AGENT}
+        body = json.dumps(request, ensure_ascii=False).encode("utf-8")
+        status, data = self._post(OPENAI_URL, headers, body, self._timeout)
+        if status != 200:
+            raise DigestError(f"HTTP {int(status)} from the model service", kind=openai_http_kind(int(status), data))
+        return parse_openai_answer(data)
+
+
+def openai_http_kind(status: int, data: bytes) -> str:
+    """The stored reason for an OpenAI answer other than 200. Only the error's code and type are read."""
+    if status == 401:
+        return "unauthorized"
+    if status == 403:
+        return "forbidden"
+    if status == 400:
+        return "bad_request"
+    if status == 429:
+        code, kind = _openai_error_fields(data)
+        return "quota" if code in OPENAI_QUOTA_CODES or kind in OPENAI_QUOTA_CODES else "throttled"
+    return f"http_{int(status)}"
+
+
+def _openai_error_fields(data: bytes) -> tuple[str | None, str | None]:
+    """``error.code`` and ``error.type`` of an error body, or None for each when it cannot be read."""
+    try:
+        answer = json.loads(data[:MAX_RESPONSE_BYTES])
+    except (ValueError, TypeError):
+        return None, None
+    error = answer.get("error") if isinstance(answer, dict) else None
+    if not isinstance(error, dict):
+        return None, None
+    code, kind = error.get("code"), error.get("type")
+    return (code if isinstance(code, str) else None), (kind if isinstance(kind, str) else None)
+
+
+def _reason_kind(prefix: str, value: Any) -> str:
+    """``prefix_<value>`` when the value is a plain code (lower-case letters and underscores, short enough for the
+    40-character reason, like the documented ``max_output_tokens`` or ``server_error``); else just ``prefix``.
+    Anything else the service wrote is dropped, never cleaned up and kept."""
+    room = 40 - len(prefix) - 1
+    if isinstance(value, str) and re.fullmatch(rf"[a-z_]{{1,{room}}}", value):
+        return f"{prefix}_{value}"
+    return prefix
+
+
+def parse_openai_answer(data: bytes) -> tuple[Any, str | None]:
+    """The JSON object in a Responses API answer, and its ``model``. Raises DigestError."""
+    if len(data) > MAX_RESPONSE_BYTES:
+        raise DigestError("the answer is larger than the cap", kind="too_large")
+    try:
+        answer = json.loads(data)
+    except ValueError:
+        raise DigestError("the answer is not JSON", kind="malformed") from None
+    if not isinstance(answer, dict):
+        raise DigestError("the answer is not an object", kind="malformed")
+    status = answer.get("status")
+    error = answer.get("error")
+    if status == "failed" or isinstance(error, dict):
+        code = error.get("code") if isinstance(error, dict) else None
+        raise DigestError("the model service could not make an answer", kind=_reason_kind("failed", code))
+    if status == "incomplete":
+        details = answer.get("incomplete_details")
+        reason = details.get("reason") if isinstance(details, dict) else None
+        raise DigestError("the answer did not end normally", kind=_reason_kind("incomplete", reason))
+    if status != "completed":
+        raise DigestError("the answer is not completed", kind="not_completed")
+    output = answer.get("output")
+    if not isinstance(output, list):
+        raise DigestError("the answer has no output", kind="malformed")
+    messages = [item for item in output if isinstance(item, dict) and item.get("type") == "message"]
+    parts = [part for m in messages if isinstance(m.get("content"), list) for part in m["content"] if isinstance(part, dict)]
+    if any(part.get("type") == "refusal" for part in parts):
+        raise DigestError("the model refused to answer", kind="refusal")
+    # A message may name its phase (commentary | final_answer | null). As the guide's examples read an answer, only
+    # messages whose phase is null (or absent) or final_answer count; a commentary message is never the answer.
+    chosen = [m for m in messages if m.get("phase") in (None, "final_answer")]
+    if any(m.get("status") == "incomplete" for m in chosen):
+        raise DigestError("the answer did not end normally", kind="incomplete")
+    texts = [
+        part["text"]
+        for m in chosen
+        if isinstance(m.get("content"), list)
+        for part in m["content"]
+        if isinstance(part, dict) and part.get("type") == "output_text" and isinstance(part.get("text"), str)
+    ]
+    if not texts:
+        raise DigestError("the answer has no output text", kind="malformed")
+    try:
+        payload = json.loads("".join(texts))
+    except ValueError:
+        raise DigestError("the answer's text is not JSON", kind="malformed") from None
+    model = answer.get("model")
+    return payload, (clean(model, 80) if isinstance(model, str) and model else None)
 
 
 # --- the store -------------------------------------------------------------------------------
@@ -714,6 +1061,22 @@ class DigestService:
     def model(self) -> str | None:
         return self.provider.model if self.provider is not None else None
 
+    @property
+    def provider_name(self) -> str | None:
+        """The service in use (``openai``, ``gemini``; ``fake`` in tests), so the page can name it."""
+        return self.provider.name if self.provider is not None else None
+
+    def made_by(self, row: dict[str, Any] | None) -> str | None:
+        """The service that made a stored slot, told from the model its claim stored: the service in use when it is
+        that service's model, else the service whose default model it is, else None (the page then says «AI
+        загвар»). After a switch of service, a slot the other one made is never put under the new one's name."""
+        if row is None:
+            return None
+        model = row.get("model")
+        if self.provider is not None and model == self.provider.model:
+            return self.provider.name
+        return DEFAULT_MODEL_OF.get(model) if isinstance(model, str) else None
+
     def expires_for(self, slot: int) -> float:
         return float(slot + SLOT_SECONDS) + self.expiry_extra
 
@@ -842,8 +1205,11 @@ class DigestService:
     def block(self, now: float | None = None, *, with_headlines: bool = True) -> dict[str, Any]:
         """The ``digest`` part of GET /api/news (docs/WEB.md)."""
         now = self._clock() if now is None else float(now)
+        # provider: the service that made the slot shown (its model line); error_provider: the one that made the slot
+        # whose error_reason is shown. Both are the service in use until a stored slot is shown.
         body: dict[str, Any] = {
             "status": DISABLED, "id": None, "slot": None, "generated_at": None, "input_cutoff": None, "expires_at": None,
+            "provider": self.provider_name, "error_provider": self.provider_name,
             "model": self.model, "model_version": None, "prompt_version": PROMPT_VERSION, "gold_bias": None,
             "summary_mn": None, "reasons": [], "risks": [], "sources": [], "error_reason": self.disabled_reason(),
             "enabled": self.enabled, "requests_today": None, "max_requests_per_day": self.max_requests_per_day,
@@ -875,14 +1241,17 @@ class DigestService:
         here = next((r for r in done if r["slot"] == current), None)
         if row is not None and row["status"] == gr.READY and now < float(row["expires_at"]):
             status = READY if row["slot"] == current else STALE
-            reason = here["error_reason"] if here is not None and here["status"] != gr.READY else None
-            body.update(_content(row), status=status, error_reason=reason)
+            failed_here = here is not None and here["status"] != gr.READY
+            reason = here["error_reason"] if failed_here else None
+            body.update(_content(row), status=status, error_reason=reason, provider=self.made_by(row),
+                        error_provider=self.made_by(here) if failed_here else self.made_by(row))  # fmt: skip
         elif row is not None and now < float(row["expires_at"]) and row["status"] in (gr.NO_EVIDENCE, gr.ERROR):
-            body.update(_times(row), status=NO_EVIDENCE if row["status"] == gr.NO_EVIDENCE else ERROR, error_reason=row["error_reason"])
+            body.update(_times(row), status=NO_EVIDENCE if row["status"] == gr.NO_EVIDENCE else ERROR, error_reason=row["error_reason"],
+                        provider=self.made_by(row), error_provider=self.made_by(row))  # fmt: skip
         else:
             body.update(status=STALE, error_reason="expired" if row is not None else "not_generated_yet")
             if row is not None:
-                body.update(_times(row))
+                body.update(_times(row), provider=self.made_by(row), error_provider=self.made_by(row))
         return body
 
 
@@ -913,12 +1282,39 @@ def _content(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+PROVIDERS = ("openai", "gemini")
+# Which service a stored default model belongs to (DigestService.made_by), for slots made before a switch.
+DEFAULT_MODEL_OF = {DEFAULT_MODEL: "gemini", OPENAI_DEFAULT_MODEL: "openai"}
+
+
+def choose_provider(settings: Any) -> str:
+    """``openai`` or ``gemini`` for the settings. ``auto`` (the default): OpenAI when an OpenAI key is set, else
+    Gemini. A provider named outright is used even without its key (then the digest stays disabled, ``no_key``):
+    the other service's key is never used instead."""
+    choice = str(getattr(settings, "digest_provider", "auto") or "auto").strip().lower()
+    if choice in PROVIDERS:
+        return choice
+    key = getattr(settings, "openai_api_key", None)
+    return "openai" if isinstance(key, SecretStr) and key.get_secret_value().strip() else "gemini"
+
+
+def make_provider(settings: Any) -> DigestProvider:
+    """The chosen provider with its own key, model (empty: that provider's default) and timeout."""
+    if choose_provider(settings) == "openai":
+        return OpenAIDigestProvider(
+            settings.openai_api_key, settings.openai_model or OPENAI_DEFAULT_MODEL, timeout=settings.openai_timeout_seconds
+        )
+    return GeminiDigestProvider(
+        settings.gemini_api_key, settings.gemini_model or DEFAULT_MODEL, timeout=settings.gemini_timeout_seconds
+    )
+
+
 def make_digest(settings: Any, headlines: HeadlineStore | None, calendar_events: Callable[[], list[dict[str, Any]]] | None,
                 headline_block: Callable[[], dict[str, Any]] | None = None) -> DigestService:  # fmt: skip
     """The digest service for the settings. Disabled (the default) or without a key: nothing is opened or sent."""
-    provider = GeminiDigestProvider(
-        settings.gemini_api_key, settings.gemini_model or DEFAULT_MODEL, timeout=settings.gemini_timeout_seconds
-    )
+    provider = make_provider(settings)
+    if settings.digest_enabled:
+        log.info("digest: provider %s, model %s%s", provider.name, provider.model, "" if provider.ready else " (no key: disabled)")
     store = DigestStore(settings.digest_path)
     return DigestService(
         provider,
