@@ -8,3 +8,4 @@ pydantic-settings>=2.3
 # Tests
 pytest>=8.0
 httpx>=0.27
+pytest-xdist>=3.5  # runs the suite on several processes: pytest -q -n auto (owner-approved 2026-12-08)

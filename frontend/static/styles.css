@@ -37,6 +37,8 @@
   --forecast: var(--purple);
   --zone: var(--white); /* the current signal's entry zone on the chart (app.js COLOR.zone) */
   --history: var(--lime); /* an old signal's focus lines (app.js COLOR.history): never purple */
+  --ema-fast: #e53935; /* «EMA 50 / 100»: EMA 50 (app.js EMA_COLOR.fast), deeper than the down candles' rose */
+  --ema-slow: #4d7cff; /* EMA 100 (app.js EMA_COLOR.slow), apart from the purple forecast */
 
   --accent-fill: rgba(186, 249, 26, 0.12);
   --up-fill: rgba(50, 200, 172, 0.12);
@@ -1818,6 +1820,45 @@ button {
   width: 18px;
 }
 
+/* The experimental layer's toggles side by side; a second row on a narrow screen. */
+.layer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+/* «EMA 50 / 100»: two solid lines, red (EMA 50) over blue (EMA 100), as on the chart. */
+.swatch-ema {
+  width: 18px;
+  height: 8px;
+  border-top: 2px solid var(--ema-fast);
+  border-bottom: 2px solid var(--ema-slow);
+}
+
+.swatch-ema-fast {
+  width: 14px;
+  border-top: 2px solid var(--ema-fast);
+}
+
+.swatch-ema-slow {
+  width: 14px;
+  border-top: 2px solid var(--ema-slow);
+}
+
+/* What red and blue mean, under the toggles (in the chart card; full screen keeps the colour keys only). */
+.ema-legend {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
 /* «График H1 · дохио M15 дүрмээр»: the interval is a view, the rule stays on M15. */
 .tf-note {
   display: inline-flex;
@@ -2334,10 +2375,17 @@ button {
 
 /* ---------- workspace: the chart in the centre, the tabs on the right, the outcomes below ---------- */
 
+/* The right column (.live-right: the signal card, «Зах зээлийн шинжилгээ» under it) is one grid item spanning both
+   rows; the next news and the newest signals (.live-lower) sit in the left column right under the chart. The chart's
+   row is as tall as the chart, so the lower cards always start under it, however tall the right column grows (a
+   stale box, a conflict sentence, market-closed targets, a wide screen); the second row takes what is left. */
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
-  grid-template-areas: "chart side";
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    "chart right"
+    "lower right";
   align-items: start;
   gap: 16px;
 }
@@ -2346,8 +2394,19 @@ button {
   grid-area: chart;
 }
 
-.workspace > .side-card {
-  grid-area: side;
+.workspace > .live-right {
+  grid-area: right;
+}
+
+.workspace > .live-lower {
+  grid-area: lower;
+}
+
+.live-right {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 
 /* The chart takes most of the window height on a desktop. */
@@ -2829,6 +2888,11 @@ html.chart-max body {
 }
 
 .chart-card.is-full .chart-extra {
+  display: none;
+}
+
+/* «EMA 50 / 100» in full screen: the two colour keys stay, the long sentence goes (room for the chart). */
+.chart-card.is-full .ema-legend-text {
   display: none;
 }
 
@@ -3687,11 +3751,14 @@ html.chart-max body {
     grid-template-columns: 184px minmax(0, 1fr);
   }
 
+  /* One column in the page order: the chart, the signal card (the product's core), then the analysis and the rest. */
   .workspace {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
     grid-template-areas:
       "chart"
-      "side";
+      "right"
+      "lower";
   }
 }
 
@@ -3979,4 +4046,373 @@ html.chart-max body {
 
 .mt5-progress .empty {
   margin-top: 6px;
+}
+
+/* ---------- «Зах зээлийн шинжилгээ»: structure per timeframe, zones and the targets (GET /api/analysis) ---------- */
+
+.analysis-card {
+  gap: 10px;
+}
+
+.analysis-meta {
+  margin: -4px 0 0;
+}
+
+.analysis-body,
+.analysis-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.analysis-body .panel-error,
+.analysis-targets .panel-error {
+  margin-bottom: 0;
+}
+
+/* An older answer stays, dimmed, under «Хуучирсан · сүүлд амжилттай HH:MM». */
+.analysis-card.is-stale .analysis-top,
+.analysis-card.is-stale .analysis-wrap,
+.analysis-card.is-stale .analysis-targets .table-wrap {
+  opacity: 0.7;
+}
+
+.analysis-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.analysis-higher,
+.analysis-near {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 13px;
+}
+
+.analysis-higher {
+  align-items: center;
+}
+
+.analysis-key {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+}
+
+.analysis-near strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.analysis-near-meta {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.analysis-near .analysis-why {
+  flex: 1 1 100%;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.analysis-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* The timeframe table fits the right column: the headers wrap, the cells are tight, the reason is short (its full
+   sentence is the cell's title and the line under the table); it scrolls sideways only below 330 px. */
+.analysis-table {
+  min-width: 330px;
+  font-size: 12px;
+}
+
+.analysis-table thead th {
+  padding: 6px 4px;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+.analysis-table td {
+  padding: 6px 4px;
+}
+
+.analysis-table .tag {
+  padding: 1px 6px;
+  font-size: 11px;
+}
+
+.analysis-table td,
+.targets-table td {
+  vertical-align: top;
+}
+
+.analysis-table td.analysis-why {
+  white-space: normal;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.analysis-reason {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.analysis-reason strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.analysis-table td.analysis-tf {
+  white-space: nowrap;
+}
+
+.analysis-table tr.is-current td {
+  background: var(--inset);
+}
+
+.analysis-table tr.is-picked td {
+  background: var(--history-fill);
+}
+
+.analysis-table tr.is-off .row-open {
+  color: var(--muted);
+}
+
+.analysis-now {
+  display: block;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.analysis-tf .tag {
+  display: block;
+  width: max-content;
+  margin-top: 2px;
+  font-size: 10.5px;
+}
+
+.zone-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+
+/* The zone's state under its edge: a class of its own, so the signal card's .zone-state (13 px, flex) keeps its look. */
+.analysis-zone-state {
+  font-family: var(--font-text);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.analysis-zone-state.is-broken {
+  color: var(--warn);
+}
+
+/* The server's conflict sentence (the higher structure against the short one). */
+.analysis-conflict {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--warn-line);
+  border-radius: 10px;
+  background: var(--warn-fill);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.analysis-conflict svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+/* The window («30 мин / 1 цаг / 4 цаг») apart from the chart's interval. */
+.analysis-window-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.analysis-when {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* A set whose window is over: said in words, its table dimmed (no percentage in it). */
+.analysis-ended {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--warn);
+}
+
+.analysis-targets .table-wrap.is-ended {
+  opacity: 0.6;
+}
+
+.targets-table {
+  font-size: 12.5px;
+}
+
+.targets-table thead th {
+  padding: 6px 4px;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+.targets-table td {
+  padding: 8px 4px;
+  white-space: normal;
+}
+
+.analysis-target {
+  min-width: 92px;
+}
+
+.analysis-side {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.row-open.analysis-price {
+  padding-left: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.analysis-label {
+  display: block;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+/* The probability: large, in the accent; never beside the distance in the same style. */
+.analysis-prob strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  color: var(--accent);
+}
+
+.analysis-prob.is-none {
+  min-width: 96px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* A side the price reached inside its window: «Хүрсэн HH:MM», decided, in words (no percentage, no distance). */
+.analysis-prob.is-reached {
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* A level 5 ATR or more away: a short note under its bin's average. */
+.analysis-far {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--warn);
+}
+
+/* The distance: small and muted, in a column of its own with a rule before it. */
+.targets-table td.analysis-distance {
+  border-left: 1px solid var(--border);
+}
+
+.analysis-dist {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.analysis-usd,
+.analysis-pct {
+  white-space: nowrap;
+}
+
+.analysis-pct {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.targets-table tr.is-picked td {
+  background: var(--history-fill);
+}
+
+.analysis-none {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.analysis-record {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.analysis-record-note {
+  margin: 0;
+}
+
+/* The chart legend: the zones (translucent ranges) and the targets' dashed line. */
+.swatch-zone-bull,
+.swatch-zone-bear {
+  width: 12px;
+  height: 9px;
+  border-top: 1px solid rgba(50, 200, 172, 0.65);
+  border-bottom: 1px solid rgba(50, 200, 172, 0.65);
+  background: rgba(50, 200, 172, 0.22);
+}
+
+.swatch-zone-bear {
+  border-color: rgba(244, 119, 135, 0.65);
+  background: rgba(244, 119, 135, 0.22);
+}
+
+.swatch-target,
+.swatch-target-down {
+  width: 14px;
+  border-top: 1px dashed var(--up);
+}
+
+.swatch-target-down {
+  border-top-color: #f47787; /* the lower target's line: app.js COLOR.down, the candles' rose */
+}
+
+/* A phone (about 320 px for the card's tables): both analysis tables fit without a sideways scroll bar. */
+@media (max-width: 560px) {
+  .analysis-table {
+    min-width: 0;
+  }
+
+  .analysis-target {
+    min-width: 84px;
+  }
+
+  .analysis-prob.is-none {
+    min-width: 88px;
+  }
 }

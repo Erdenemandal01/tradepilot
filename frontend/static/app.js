@@ -86,9 +86,11 @@
     favorites: 'tradepilot.chart.favorites',
     range: 'tradepilot.chart.range', // «Харах хүрээ»: '6h' | '1d' | '2d' | '5d' | 'all'; none: the default zoom
     forecast: 'tradepilot.chart.forecast', // '1': «Туршилтын таамаг» is drawn (off by default)
+    ema: 'tradepilot.chart.ema', // '1': «EMA 50 / 100» is drawn over the candles (off by default)
     reasons: 'tradepilot.side.reasons', // '1': «Үндэслэл» under the signal card is open (closed by default)
     tab: 'tradepilot.side.tab', // 'swing' | 'signal': the right panel's open tab
     swingLines: 'tradepilot.swing.lines', // '1': the swing levels are drawn on the chart
+    analysisWindow: 'tradepilot.analysis.window', // «Зах зээлийн шинжилгээ»: the targets' window, '30m' | '1h' | '4h'
     outPeriod: 'tradepilot.outcomes.period',
     outSide: 'tradepilot.outcomes.side',
     outOrigin: 'tradepilot.outcomes.origin', // 'announced' | 'all'
@@ -278,6 +280,7 @@
     forecast: null, // {line, low, high, slots, label}: the forecast's series and its label on the chart
     forecastKey: '', // what the three drawn series hold now; '' when they are empty
     forecastShown: null, // {p, dim}: the forecast drawn now, for placing its word again
+    ema: null, // {fast, slow, drawn: {fast, slow}}: the «EMA 50 / 100» series and the points they hold (initEmaSeries)
     wordKey: '', // where the word «Таамаг» is now; '' when it is not drawn
     slotsKey: '', // which future candles the time axis reaches to; '' when none
     anchored: null, // whether a zoom keeps the right edge (the newest candle in view); see updateFollowButton
@@ -2728,14 +2731,21 @@
       });
       chart.markers = LWC.createSeriesMarkers(chart.series, []);
       chart.api.subscribeCrosshairMove(onCrosshair);
-      safe(function () {
-        initForecastSeries(LWC);
-      });
-      // Added after the forecast's series, each on its own: a failure here costs that part only.
+      // Each part on its own: a failure here costs that part only. The volume bars come before the
+      // overlays, so «EMA 50 / 100» and the forecast (neither takes part in the price scale, so they can
+      // reach down into the volume strip) draw over the bars, not under them.
       safe(function () {
         initVolume(LWC);
       });
+      safe(function () {
+        // «EMA 50 / 100» before the forecast's series, so the purple forecast draws over the two lines.
+        initEmaSeries(LWC);
+      });
+      safe(function () {
+        initForecastSeries(LWC);
+      });
       safe(initPriceLabel);
+      safe(initAnalysisZones); // «Зах зээлийн шинжилгээ»: the interval's zones under the candles (a series primitive)
       safe(function () {
         // Whether the newest candle is in view decides the «Шууд ханш руу» button.
         chart.api.timeScale().subscribeVisibleLogicalRangeChange(function () {
@@ -2770,6 +2780,7 @@
       chart.markers = null;
       chart.volume = null;
       chart.label = null;
+      chart.ema = null;
       chartMessage('График ачаалагдсангүй. Хуудсыг дахин ачаална уу.');
       if (window.console && console.error) {
         console.error(error);
@@ -2915,6 +2926,8 @@
     updateMarkers();
     renderLegend();
     safe(syncForecast);
+    safe(syncEma); // «EMA 50 / 100» over these candles (a new interval, a reload, another display zone)
+    safe(syncAnalysisZones); // the zones of this interval («Зах зээлийн шинжилгээ»), now that its candles are here
     safe(focusAfterLoad); // an old signal asked for on another timeframe: move to it now
   }
 
@@ -3085,6 +3098,7 @@
       renderLegend();
     }
     safe(updatePriceLabel);
+    safe(syncEma); // the forming candle moved, or one closed: the lines' newest point follows it
   }
 
   // ------------------------------------------------- the chart's own candle stream
@@ -5009,6 +5023,200 @@
     }
   }
 
+  // ------------------------------------------------- «EMA 50 / 100» (a view only)
+
+  /*
+   * «EMA 50 / 100» (the owner's idea of 2026-12-07, from his MT5 chart): two exponential moving averages of the
+   * close over the candles of whatever interval is on screen, EMA 50 in red and EMA 100 in blue. EMA 50 above
+   * EMA 100 reads as an up-trend, below as a down-trend; a crossing comes only after the price has turned.
+   *
+   * Rules kept here:
+   * - A way of looking and nothing else. Nothing here touches the signal card, the rule, a notification, the
+   *   sound or the tab title; the live rule (M15 with the H1 filter, backend/app/core/signal.py) is unchanged.
+   *   Whether the idea helps is measured apart, and only the owner decides about the rule.
+   * - Computed in the page from the candles already loaded (chart.bars): no request, nothing sent anywhere.
+   * - The engine's formula (backend/app/core/indicators.ema, pandas ewm span = period, adjust = False,
+   *   min_periods = period): alpha = 2 / (period + 1), seeded with the FIRST close (not an SMA of the first N),
+   *   no value for the first period - 1 candles. The seed is the oldest loaded candle, so the oldest part of a
+   *   line depends on where the loaded history starts; that fades (after 300 candles EMA 100 keeps under 0.3%
+   *   of the seed's difference).
+   * - The newest point includes the forming candle (as MT5 draws it) and moves with it until it closes.
+   * - Fewer than EMA_MIN_BARS candles loaded (chart.bars, not the candles in view): no line at all, and the
+   *   note beside the toggle says so. EMA_MIN_BARS is EMA_SLOW + 1, so EMA 100 has at least two points (one
+   *   point alone draws nothing).
+   * - Off by default, remembered in this browser like «Туршилтын таамаг».
+   * - No price label, no price line, no crosshair dot and no part in the price scale: the candles alone decide
+   *   the range in view, so turning the lines on or off never moves the candles. In a strong trend or on a short
+   *   «Харах хүрээ» part of a line can sit outside the range in view; zooming out shows it. The lines draw over
+   *   the volume bars (initVolume runs first).
+   */
+  const EMA_FAST = 50;
+  const EMA_SLOW = 100;
+  const EMA_MIN_BARS = EMA_SLOW + 1;
+  const EMA_COLOR = {
+    fast: '#e53935', // EMA 50: a deep red, darker and more saturated than the rose of the down candles (#f47787)
+    slow: '#4d7cff', // EMA 100: a clear blue, apart from the purple forecast (#a68aff) and the teal up candles
+  };
+  // «EMA 50 / 100»: off until the reader turns it on ('1' kept in this browser).
+  const emaPref = { on: readStore(STORE.ema) === '1' };
+
+  function toggleEma() {
+    emaPref.on = !emaPref.on;
+    writeStore(STORE.ema, emaPref.on ? '1' : '0');
+    safe(syncEma);
+  }
+
+  /* The two lines: solid, no label or line on the price axis, no crosshair dot, off the price scale. */
+  function initEmaSeries(LWC) {
+    const base = {
+      priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+      lineWidth: 2,
+      lineStyle: LWC.LineStyle.Solid,
+      priceLineVisible: false, // no line across the chart that could be read as a level
+      lastValueVisible: false, // no label on the price axis that could be read as the live price
+      crosshairMarkerVisible: false,
+      pointMarkersVisible: false,
+      autoscaleInfoProvider: function () {
+        return null;
+      },
+    };
+    // EMA 100 first, so the faster EMA 50 draws over it where the two meet.
+    const slow = chart.api.addSeries(LWC.LineSeries, Object.assign({}, base, { color: EMA_COLOR.slow }));
+    const fast = chart.api.addSeries(LWC.LineSeries, Object.assign({}, base, { color: EMA_COLOR.fast }));
+    chart.ema = { fast: fast, slow: slow, drawn: { fast: [], slow: [] } };
+  }
+
+  /*
+   * The EMA of a list of closes, one value per close: null for the first period - 1 closes, then
+   * ema = (1 - alpha) * previous + alpha * close, seeded with the first close (indicators.ema).
+   */
+  function emaValues(closes, period) {
+    const alpha = 2 / (period + 1);
+    const out = [];
+    let value = 0;
+    for (let i = 0; i < closes.length; i += 1) {
+      value = i === 0 ? closes[0] : (1 - alpha) * value + alpha * closes[i];
+      out.push(i >= period - 1 ? value : null);
+    }
+    return out;
+  }
+
+  /* A line's points over the loaded candles, at the chart's times: from the period-th candle on. */
+  function emaPoints(bars, period) {
+    const values = emaValues(
+      bars.map(function (bar) {
+        return bar.close;
+      }),
+      period
+    );
+    const out = [];
+    for (let i = period - 1; i < bars.length; i += 1) {
+      out.push({ time: toChartTime(bars[i].time), value: values[i] });
+    }
+    return out;
+  }
+
+  /*
+   * Hand a line its points; returns what it holds now. An EMA looks only back: while the forming candle moves,
+   * or the next one opens, every older point stays as it was, so only the newest one or two go through update()
+   * (no redraw of 1500 points on every tick). Anything else (a reload, an older candle's final values, another
+   * display zone) redraws the line with setData.
+   */
+  function putEmaLine(series, drawn, points) {
+    const n = drawn.length;
+    let same = n > 0 && (points.length === n || points.length === n + 1);
+    for (let i = 0; same && i < n; i += 1) {
+      same = drawn[i].time === points[i].time && (i === n - 1 || drawn[i].value === points[i].value);
+    }
+    if (same) {
+      try {
+        for (let i = n - 1; i < points.length; i += 1) {
+          if (i >= n || drawn[i].value !== points[i].value) {
+            series.update(points[i]);
+          }
+        }
+        return points;
+      } catch (error) {
+        /* the library refused the update: the whole line again below */
+      }
+    }
+    series.setData(points);
+    return points;
+  }
+
+  /* Whether the lines are drawn now: {kind: 'hidden'} | {kind: 'drawn'} | {kind: 'off', why, count}. */
+  function emaView() {
+    if (!emaPref.on) {
+      return { kind: 'hidden' };
+    }
+    if (!chart.series || !chart.ema) {
+      return { kind: 'off', why: 'no_chart' };
+    }
+    if (chart.loadedTf !== chart.tf) {
+      return { kind: 'off', why: 'loading' };
+    }
+    if (chart.bars.length < EMA_MIN_BARS) {
+      return { kind: 'off', why: 'few', count: chart.bars.length };
+    }
+    return { kind: 'drawn' };
+  }
+
+  /* The note beside the toggle: hidden, drawn on which interval, or why there is no line. */
+  function emaWords(shown) {
+    if (shown.kind === 'hidden') {
+      return 'EMA 50 / 100 нуугдсан';
+    }
+    if (shown.kind === 'drawn') {
+      return 'EMA 50 / 100 · ' + chart.tf + ' лааны хаалтаар';
+    }
+    if (shown.why === 'few') {
+      return 'EMA 50 / 100 зурагдаагүй: ' + chart.tf + ' дээр ' + shown.count + ' лаа байна, дор хаяж ' + EMA_MIN_BARS + ' хэрэгтэй';
+    }
+    if (shown.why === 'loading') {
+      return 'EMA 50 / 100: лаа ачаалж байна';
+    }
+    return 'EMA 50 / 100: график ачаалагдсангүй';
+  }
+
+  function drawEmaSeries() {
+    const ema = chart.ema;
+    ema.drawn.slow = putEmaLine(ema.slow, ema.drawn.slow, emaPoints(chart.bars, EMA_SLOW));
+    ema.drawn.fast = putEmaLine(ema.fast, ema.drawn.fast, emaPoints(chart.bars, EMA_FAST));
+  }
+
+  function clearEmaSeries() {
+    const ema = chart.ema;
+    if (!ema) {
+      return;
+    }
+    if (ema.drawn.slow.length > 0) {
+      ema.drawn.slow = [];
+      ema.slow.setData([]);
+    }
+    if (ema.drawn.fast.length > 0) {
+      ema.drawn.fast = [];
+      ema.fast.setData([]);
+    }
+  }
+
+  /* The two lines, the toggle, its note and the legend line, all from one decision. */
+  function syncEma() {
+    const shown = emaView();
+    safe(function () {
+      if (shown.kind === 'drawn') {
+        drawEmaSeries();
+      } else {
+        clearEmaSeries();
+      }
+    });
+    const toggle = $('ema-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', emaPref.on ? 'true' : 'false');
+    }
+    setText($('ema-note'), emaWords(shown));
+    show($('ema-legend'), shown.kind === 'drawn'); // what red and blue mean, while they are on the chart
+  }
+
   function pickTimeframe(tf) {
     if (!tfSupported(tf) || (tf === chart.tf && (chart.loadedTf === tf || chart.loading))) {
       return;
@@ -5055,6 +5263,12 @@
     }
     safe(renderLiveState);
     safe(syncForecast); // another timeframe, or M15 not loaded yet: no line until it fits again
+    safe(syncEma); // the old interval's lines go; the new interval's candles bring their own (setBars)
+    safe(function () {
+      analysisIntervalChanged(tf); // a highlight of another interval goes, with its message
+    });
+    safe(syncAnalysisZones); // the old interval's zones go at once; the new one's come with its candles
+    safe(renderAnalysis); // the table marks the chart's interval
   }
 
   // ---------------------------------------- panels: outcomes, swing, backtest (docs/WEB.md)
@@ -5251,6 +5465,9 @@
     }
     if (error.code === 'readings_unavailable') {
       return 'Уншилтын файлыг (data/price_compare.csv) нээж чадсангүй: өөр программ (жишээ нь Excel) түгжсэн байж магадгүй.';
+    }
+    if (error.code === 'analysis_unavailable') {
+      return 'Сервер шинжилгээг хараахан гаргаж амжаагүй байна (503).';
     }
     if (error.status === 503) {
       return 'Сервер энэ хэсгийг одоогоор өгч чадахгүй байна (503).';
@@ -5735,6 +5952,8 @@
         safe(renderRules);
       });
     }
+    // «Зах зээлийн шинжилгээ» while «Шууд самбар» shows: every 60 s, after each M15 close, at once for another window.
+    safe(tickAnalysis);
   }
 
   // ----- «Дохионы үр дүн»
@@ -7396,7 +7615,7 @@
   function allLevels() {
     let min = Infinity;
     let max = -Infinity;
-    for (const levels of [chart.levels, focus.levels, swingLines.levels]) {
+    for (const levels of [chart.levels, focus.levels, swingLines.levels, analysisChart.levels]) {
       if (levels && isNum(levels.min) && isNum(levels.max)) {
         min = Math.min(min, levels.min);
         max = Math.max(max, levels.max);
@@ -7752,6 +7971,1415 @@
     const row = rows ? rows[Number(target.getAttribute('data-i'))] : null;
     if (row) {
       showOnChart(row); // the tables are on «Дохионы түүх», the chart on «Шууд самбар»
+    }
+  }
+
+  // ----- «Зах зээлийн шинжилгээ» (GET /api/analysis, docs/WEB.md "Market analysis")
+
+  /*
+   * «Зах зээлийн шинжилгээ» (the owner's request of 2026-12-07, XAUUSD day trading): one card under the signal card
+   * (also in one column, up to 1100 px: chart, signal card, this card), drawn from GET /api/analysis
+   * (backend/app/analysis.py over core/structure.py and core/levelprob.py). The page works out no structure, zone or
+   * probability of its own: it shows the server's.
+   *
+   * - Top: the higher structure (H1 / H4 / D1) and the nearest zone of the chart's interval (of M15 while the chart
+   *   shows an interval the server does not analyse).
+   * - Middle: a row per timeframe «Интервал | Бүтэц | Ойрын дэмжлэг | Ойрын эсэргүүцэл | Товч үндэслэл»; a timeframe
+   *   without enough closed candles (supported false) or swings (insufficient) is marked. A row (its interval is a
+   *   real button) switches the chart's interval and highlights that row's nearest zones; the same row again takes
+   *   the highlight off. Under it the server's conflict sentence (conflict_mn).
+   * - Bottom: the window «30 мин / 1 цаг / 4 цаг» (apart from the chart's interval, remembered in this browser) and
+   *   the targets «Зорилтот үнэ | Хүрэх магадлал | Үнэ хүртэлх зай | Түүхэн жишээний тоо». A probability only where
+   *   the server shows one (prob a number, shown true), else «Магадлал тооцоход өгөгдөл хүрэлцээгүй»; up and down
+   *   are separate numbers (never made to add up to 100%). The distance (USD and % of the price) has its own column
+   *   and style, apart from the probability. A target row draws a dashed price line; the same row again removes it.
+   *   A side the price has reached inside its window (the server's reason "reached") shows «Хүрсэн HH:MM» instead
+   *   of a percentage and no distance; a set whose window is over (expired) shows «Цонх дууссан» on the other
+   *   sides; under "insufficient" or "error" no set is shown. A level 5 ATR or more away gets a short note (its
+   *   bin's number is an average over nearer levels). Without a current price the nearest zones say «ханш алга»,
+   *   never «алга». The model's walk-forward record and this server's live record are two lines, never blended.
+   *   The status line, the top and the timeframe table (#analysis-body) and the targets with the records
+   *   (#analysis-targets) are each drawn again only when what they show changes (analysisViewKeys): never for the
+   *   check's own time, so a poll keeps a reader's selection, hover and place in the tables.
+   * - On the chart, the zones of the interval on screen as translucent green / red ranges under the candles (a
+   *   series primitive, drawn on the canvas: no element, no inline style): filled from known_at (the moment the
+   *   zone could be known; a thin dotted outline back to its pivot candle), to the right edge while it holds, to
+   *   the close that broke it once broken; the holding ones with their state in words («Хүрээгүй», «Шалгасан»), the
+   *   broken ones faint and dashed without words (up to 12 holding and 12 broken zones a frame).
+   * - Asked for while «Шууд самбар» shows: every 60 s, 5 s after each M15 close (panelDue), again every 10 s (6 times
+   *   at most) while the answer does not hold that close yet, and at once for another window. Only the newest
+   *   request's answer is taken (runPanelJob), so a late answer never wins. The last answer of each window is kept:
+   *   choosing a window again shows its targets at once when they belong to the same target set, while the new one
+   *   comes (the older answer's timeframes, price and time never replace newer ones).
+   * - A failure is this panel's only: the chart, the candles and the streams never wait for it (every part runs
+   *   under safe(); the primitive draws under try / catch). Server strings go through textContent only.
+   */
+  const ANALYSIS_WINDOWS = ['30m', '1h', '4h'];
+  const ANALYSIS_WINDOW_WORDS = { '30m': '30 мин', '1h': '1 цаг', '4h': '4 цаг' };
+  const ANALYSIS_TFS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']; // the server's rows, shortest first
+  const ANALYSIS_HIGHER = ['H1', 'H4', 'D1'];
+  const ANALYSIS_LEVEL_TF = 'M15'; // the targets' swings and zones (the answer's level_timeframe)
+  const ANALYSIS_STATUSES = ['ready', 'stale', 'error', 'insufficient'];
+  const ANALYSIS_SIDES = ['up', 'down'];
+  const ANALYSIS_EVERY_MS = 60000;
+  const ANALYSIS_CATCHUP_MS = 10000; // an answer without the M15 close the ticks showed: asked again this much later
+  const ANALYSIS_CATCHUP_TRIES = 6; // ... at most this many times per close
+  const ANALYSIS_PROB_NONE = 'Магадлал тооцоход өгөгдөл хүрэлцээгүй';
+  const ANALYSIS_NO_SKILL = ' (энэ цонхонд загвар энгийн давтамжаас сайн биш)'; // why "no_skill": not a lack of examples
+  const ANALYSIS_WINDOW_ENDED = 'Цонх дууссан'; // a set whose window is over: its outcome is decided, no percentage
+  const ANALYSIS_REACHED = 'Хүрсэн'; // a side the price reached inside its window (+ HH:MM): decided, no percentage
+  const ANALYSIS_NO_PRICE = 'ханш алга'; // no current price (feed down): the nearest zones are not worked out
+  // A level 5 ATR or more away sits in the open-ended 3+ ATR bin, whose number is the bin's average: on the
+  // walk-forward test rows such far levels were reached less often than that average in every window
+  // (docs/reports/2026-12-07-level-probability.md "Inside the nearest and the farthest bin").
+  const ANALYSIS_FAR_X = 5;
+  const ANALYSIS_FAR_NOTE = 'маш хол түвшин: ийм зайд түүхэнд үүнээс ч цөөн удаа хүрсэн';
+  const STRUCTURE_WORDS = {
+    up: ['Өсөх', 'tag-up'],
+    down: ['Буурах', 'tag-down'],
+    sideways: ['Хажуу', 'tag-neutral'],
+    insufficient: ['Хүрэлцээгүй', 'tag-neutral'],
+  };
+  // «Товч үндэслэл» in the narrow column: the server's structure codes in short words (the full sentence, reason_mn,
+  // is the cell's title and the line under the table).
+  const STRUCTURE_BRIEF = { hh: 'оргил ↑', lh: 'оргил ↓', eh: 'оргил =', hl: 'ёроол ↑', ll: 'ёроол ↓', el: 'ёроол =' };
+  const UNSUPPORTED_BRIEF = { not_available: 'эх сурвалжид алга', unavailable: 'лаа ирээгүй', error: 'тооцоолох алдаа' };
+  const ZONE_SIDE_WORDS = { bullish: 'Өсөх бүс', bearish: 'Буурах бүс' };
+  const ZONE_STATE_WORDS = { untouched: 'Хүрээгүй', tested: 'Шалгасан', broken: 'Эвдэрсэн' };
+  const ANALYSIS_FEED_WORDS = {
+    late: 'Ханш хоцорч байна.',
+    down: 'Ханш тасарсан.',
+    starting: 'Ханшийн урсгал эхэлж байна.',
+  };
+  // The zones on the canvas (it cannot read the stylesheet): the candles' teal and rose, translucent; fainter once
+  // broken, stronger for the row picked.
+  const ZONE_COLOR = {
+    bullish: {
+      fill: 'rgba(50, 200, 172, 0.14)',
+      faint: 'rgba(50, 200, 172, 0.06)',
+      hot: 'rgba(50, 200, 172, 0.28)',
+      line: 'rgba(50, 200, 172, 0.65)',
+      text: '#32c8ac',
+    },
+    bearish: {
+      fill: 'rgba(244, 119, 135, 0.14)',
+      faint: 'rgba(244, 119, 135, 0.06)',
+      hot: 'rgba(244, 119, 135, 0.28)',
+      line: 'rgba(244, 119, 135, 0.65)',
+      text: '#f47787',
+    },
+  };
+
+  // The panel's request (runPanelJob's fields) and what it keeps between answers.
+  const analysisJob = {
+    data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null,
+    viewKey: '', // what #analysis-body shows (analysisViewKeys): drawn again only when it changes
+    targetsKey: '', // ... and #analysis-targets
+    window: storedChoice(STORE.analysisWindow, ANALYSIS_WINDOWS, '1h'),
+    asked: null, // the window of the newest request: another window chosen is asked for at once
+    byWindow: {}, // window -> {data, okServer}: the last answer of each window
+    catchCandle: null, // the M15 close (open time, panels.candle) the catch-up counts for
+    catchTries: 0,
+    catchAt: 0, // Date.now() when the catch-up asks again; 0: none planned
+    message: '', // what the last row or target click did («analysis-msg»)
+    messageFrom: '', // 'row' | 'target': which click said it (an interval change takes a row's message away)
+    messageSide: '', // the target side a 'target' message says is drawn ('' after a line was taken off)
+    messageTf: '', // the interval a 'row' message's highlight is of ('' for a row message about nothing drawn)
+    messageWhat: '', // ... and what that message says is drawn (analysisRowWhat), kept true by analysisRowMessage
+    wrap: null, // the timeframe table's scroll region drawn last: its sideways scroll is kept on a redraw
+  };
+
+  // What the panel draws on the chart.
+  const analysisChart = {
+    primitive: null, // the series primitive of the zones (initAnalysisZones)
+    series: null, // the candle series it is attached to, and its redraw request
+    redraw: null,
+    zones: [], // the zones of the interval on screen, in drawing order (syncAnalysisZones)
+    key: '',
+    dim: false, // the panel shows an older answer: the zones are drawn dimmer
+    highlight: null, // {tf, keys, min, max}: the row picked, its nearest zones drawn stronger
+    sides: [], // the targets drawn as dashed lines ('up', 'down')
+    lines: [],
+    linesKey: '',
+    lineLevels: null, // {min, max} of those lines
+    levels: null, // {min, max} kept inside the chart's price range (allLevels): the highlight and the lines
+  };
+
+  function wantsAnalysis() {
+    return screenShown('live');
+  }
+
+  /* An /api/analysis answer checked before anything is drawn from it; anything else throws (a failure, never empty). */
+  function analysisAnswer(body, windowName) {
+    const ok =
+      Boolean(body) &&
+      typeof body === 'object' &&
+      ANALYSIS_STATUSES.indexOf(body.status) !== -1 &&
+      body.window === windowName &&
+      isNum(body.updated_at) &&
+      Array.isArray(body.timeframes) &&
+      body.timeframes.every(function (row) {
+        return Boolean(row) && typeof row === 'object' && typeof row.tf === 'string' && typeof row.supported === 'boolean';
+      }) &&
+      (body.targets === null || (Boolean(body.targets) && typeof body.targets === 'object' && !Array.isArray(body.targets)));
+    if (!ok) {
+      throw new Error('analysis: not the expected answer');
+    }
+    return body;
+  }
+
+  /* An answer taken: the panel's data (when it is still the window on show) and the last answer of its window. */
+  function takeAnalysis(body, windowName) {
+    const answer = analysisAnswer(body, windowName);
+    const job = analysisJob;
+    job.byWindow[windowName] = { data: answer, okServer: nowSeconds() };
+    if (windowName === job.window) {
+      job.data = answer;
+    }
+  }
+
+  /* One timeframe's row of an answer, or null. */
+  function analysisRowOf(data, tf) {
+    if (!data || !Array.isArray(data.timeframes)) {
+      return null;
+    }
+    for (const row of data.timeframes) {
+      if (row && typeof row === 'object' && row.tf === tf) {
+        return row;
+      }
+    }
+    return null;
+  }
+
+  /* A zone the page can draw: a known side and state, low <= high, and when it became knowable. */
+  function zoneOk(z) {
+    return (
+      Boolean(z) &&
+      typeof z === 'object' &&
+      pick(ZONE_SIDE_WORDS, z.side) !== undefined &&
+      pick(ZONE_STATE_WORDS, z.state) !== undefined &&
+      isNum(z.low) &&
+      isNum(z.high) &&
+      z.low <= z.high &&
+      isNum(z.known_at)
+    );
+  }
+
+  function zoneKey(z) {
+    return z.side + '|' + z.swing_time + '|' + z.known_at;
+  }
+
+  function zoneRangeText(z) {
+    return fmtPrice(z.low) + EN_DASH + fmtPrice(z.high);
+  }
+
+  /* A target the page can show: a price above 0. */
+  function targetOk(t) {
+    return Boolean(t) && typeof t === 'object' && isNum(t.price) && t.price > 0;
+  }
+
+  /* The probability the server shows for a target (0 to 1), or null: then «Магадлал тооцоход өгөгдөл хүрэлцээгүй». */
+  function targetProb(t) {
+    return t.shown === true && isNum(t.prob) && t.prob >= 0 && t.prob <= 1 ? t.prob : null;
+  }
+
+  /* A shown probability in whole percent; never «0%» or «100%»: a measured frequency, not a certainty. */
+  function probText(p) {
+    const pct = Math.round(p * 100);
+    if (pct >= 100) {
+      return '>99%';
+    }
+    if (pct <= 0) {
+      return '<1%';
+    }
+    return pct + '%';
+  }
+
+  /* Whether the panel shows an older answer: its latest request failed, or the server said "stale". */
+  function analysisStale() {
+    const job = analysisJob;
+    return Boolean(job.data) && (Boolean(job.error) || job.data.status === 'stale');
+  }
+
+  function analysisSourceText(source) {
+    if (!source || typeof source !== 'object' || typeof source.source !== 'string' || !source.source) {
+      return '';
+    }
+    const name = pick(SOURCE_NAMES, source.source) || source.source;
+    return typeof source.symbol === 'string' && source.symbol ? name + ' ' + source.symbol : name;
+  }
+
+  /*
+   * When the server last had fresh data for a "stale" answer: its last check with the feed ok and the newest M15
+   * candle in time (last_fresh_at), else the close of the newest M15 candle the analysis holds; never the time of a
+   * check that found the feed down (updated_at moves on every check). Null when neither is known.
+   */
+  function analysisFreshAt(data) {
+    if (isNum(data.last_fresh_at)) {
+      return data.last_fresh_at;
+    }
+    const m15 = analysisRowOf(data, ANALYSIS_LEVEL_TF);
+    return m15 && isNum(m15.as_of) ? m15.as_of : null;
+  }
+
+  /*
+   * «Шинэчилсэн 16:30 · үнэ 4203.10 · Binance XAUUSDT»: when the answer was made, the price then, the source. A "stale"
+   * answer says when its data were last fresh instead («Сүүлд амжилттай 16:00»): the check itself is no news.
+   */
+  function analysisMetaText(data, now) {
+    let when = 'Шинэчилсэн ' + fmtStamp(data.updated_at, now);
+    if (data.status === 'stale') {
+      const fresh = analysisFreshAt(data);
+      when = 'Сүүлд амжилттай ' + (fresh === null ? DASH : fmtStamp(fresh, now));
+    }
+    const parts = [when];
+    if (isNum(data.price)) {
+      parts.push('үнэ ' + fmtPrice(data.price));
+    }
+    const source = analysisSourceText(data.source);
+    if (source) {
+      parts.push(source);
+    }
+    return parts.join(' · ');
+  }
+
+  /* A status line of the panel with «Дахин оролдох»: `stale` leads with «Хуучирсан · сүүлд амжилттай HH:MM». */
+  function analysisBox(stale, text, retry) {
+    const box = el('div', stale ? 'panel-error is-stale' : 'panel-error');
+    box.setAttribute('role', 'status');
+    box.appendChild(icon('warn', 16, 2.4));
+    const words = el('span', 'panel-error-text');
+    if (stale) {
+      words.append(el('strong', 'stale-word', stale), '. ' + text);
+    } else {
+      words.textContent = text;
+    }
+    box.appendChild(words);
+    const button = el('button', 'btn btn-small retry-btn', 'Дахин оролдох');
+    button.type = 'button';
+    button.addEventListener('click', retry);
+    box.appendChild(button);
+    return box;
+  }
+
+  /*
+   * The line over the panel: no answer and a failure (an error line), an earlier answer and a failure (it stays,
+   * under «Хуучирсан · сүүлд амжилттай HH:MM» of the page's last success), or the server's own state: "stale" (the
+   * time is when the server last had fresh data: analysisFreshAt), "error" (M15 cannot be worked out, the server's
+   * reason) or "insufficient" (too few M15 candles, or too few after a hole: no targets).
+   */
+  function analysisStatusNode(job, data, now) {
+    if (!data) {
+      return job.error ? panelErrorNode(job, 'Зах зээлийн шинжилгээг авч чадсангүй.') : null;
+    }
+    if (job.error) {
+      return staleNode(job, 'Зах зээлийн шинжилгээг шинэчилж чадсангүй, доорх нь өмнөх хариу.');
+    }
+    const retry = function () {
+      retryPanel(job);
+    };
+    if (data.status === 'stale') {
+      const fresh = analysisFreshAt(data);
+      return analysisBox(
+        'Хуучирсан · сүүлд амжилттай ' + (fresh === null ? DASH : fmtStamp(fresh, now)),
+        (pick(ANALYSIS_FEED_WORDS, data.feed) || 'Сервер шинжилгээг шинэчилж амжаагүй.') +
+          ' Доорх нь сүүлийн шинжилгээ, одоогийн ханшид тохирохгүй байж болно.',
+        retry
+      );
+    }
+    const m15 = analysisRowOf(data, ANALYSIS_LEVEL_TF);
+    if (data.status === 'error') {
+      // The server's own reason (no candles from the source yet, a length it cannot give, a failed computation).
+      const why = m15 && typeof m15.reason_mn === 'string' && m15.reason_mn ? m15.reason_mn : 'M15 лааг тооцож чадсангүй';
+      return analysisBox('', 'Шинжилгээ бэлэн биш (M15): ' + why + '. Зорилт, магадлал тооцоогүй.', retry);
+    }
+    if (data.status === 'insufficient') {
+      const count = m15 && Number.isInteger(m15.candles) ? ' (' + m15.candles + '/100)' : '';
+      const text = m15 && m15.reason === 'hole'
+        ? 'M15 дээр тасалдлаас хойш хаагдсан лаа 100-аас цөөн' + count + ' тул зорилт, магадлал тооцоогүй.'
+        : 'M15 дээр хаагдсан лаа 100-аас цөөн' + count + ' тул зорилт, магадлал тооцоогүй.';
+      return analysisBox('', text, retry);
+    }
+    return null;
+  }
+
+  /* The timeframe whose nearest zone the top line names: the chart's interval when the server analyses it, else M15. */
+  function analysisNearTf(data) {
+    const row = analysisRowOf(data, chart.tf);
+    return row && row.supported ? chart.tf : ANALYSIS_LEVEL_TF;
+  }
+
+  /* «Ойрын бүс (M15)»: the nearer of the row's support and resistance to the price, with its state and distance. */
+  function analysisNearNode(data) {
+    const tf = analysisNearTf(data);
+    const row = analysisRowOf(data, tf);
+    const price = data.price;
+    const box = el('div', 'analysis-near');
+    box.appendChild(el('span', 'analysis-key', 'Ойрын бүс (' + tf + ')'));
+    let best = null;
+    for (const z of row && row.supported ? [row.support, row.resistance] : []) {
+      if (!zoneOk(z)) {
+        continue;
+      }
+      const gap = isNum(price) ? Math.max(0, z.side === 'bullish' ? price - z.high : z.low - price) : null;
+      if (best === null || (gap !== null && (best.gap === null || gap < best.gap))) {
+        best = { zone: z, gap: gap };
+      }
+    }
+    if (!best) {
+      let none = 'тооцоогүй';
+      if (row && row.supported) {
+        none = isNum(price) ? 'алга' : 'одоогийн ' + ANALYSIS_NO_PRICE + ' тул тооцоогүй'; // no price: not "no zone"
+      }
+      box.appendChild(el('span', 'tone-muted', none));
+      return box;
+    }
+    const z = best.zone;
+    box.appendChild(el('strong', z.side === 'bullish' ? 'tone-up' : 'tone-down', ZONE_SIDE_WORDS[z.side] + ' ' + zoneRangeText(z)));
+    let where = '';
+    if (best.gap !== null) {
+      where = best.gap === 0 ? ' · үнэ бүсийн дотор' : ' · үнээс ' + fmtPrice(best.gap) + (z.side === 'bullish' ? ' доор' : ' дээр');
+    }
+    box.appendChild(el('span', 'analysis-near-meta', ZONE_STATE_WORDS[z.state] + where));
+    if (typeof z.reason_mn === 'string' && z.reason_mn) {
+      box.appendChild(el('span', 'analysis-why', z.reason_mn));
+    }
+    return box;
+  }
+
+  /* Top: «Том зураг» H1 / H4 / D1 and the nearest zone. */
+  function analysisTopNode(data) {
+    const top = el('div', 'analysis-top');
+    const higher = el('div', 'analysis-higher');
+    higher.appendChild(el('span', 'analysis-key', 'Том зураг'));
+    const states = data.higher && typeof data.higher === 'object' ? data.higher : {};
+    for (const tf of ANALYSIS_HIGHER) {
+      const word = pick(STRUCTURE_WORDS, pick(states, tf));
+      const chip = el('span', 'tag ' + (word ? word[1] : 'tag-neutral'), tf + ' ' + (word ? word[0] : DASH));
+      chip.title = word ? tf + ' бүтэц: ' + word[0] : tf + ': бүтэц тооцоогүй';
+      higher.appendChild(chip);
+    }
+    top.append(higher, analysisNearNode(data));
+    return top;
+  }
+
+  /* A support or resistance cell: the zone's near edge (the price where it begins) and its state in words; without a
+     current price «ханш алга» (the server could not place the zones against a price), never a plain dash. */
+  function zoneCellNode(z, edge, priced) {
+    if (!zoneOk(z)) {
+      return el('span', 'tone-muted', priced === false ? ANALYSIS_NO_PRICE : DASH);
+    }
+    const box = el('span', 'zone-cell');
+    // analysis-zone-state, never the signal card's zone-state (its own font size and layout).
+    box.append(el('span', 'zone-edge', fmtPrice(edge)), el('span', 'analysis-zone-state is-' + z.state, ZONE_STATE_WORDS[z.state]));
+    box.title = ZONE_SIDE_WORDS[z.side] + ' ' + zoneRangeText(z) + ' · ' + ZONE_STATE_WORDS[z.state];
+    return box;
+  }
+
+  /* The full reason of a row, as the server wrote it: why it is not worked out, else its structure in words. */
+  function structureReason(row) {
+    const structure = row.structure && typeof row.structure === 'object' ? row.structure : {};
+    const text = row.supported ? structure.reason_mn : row.reason_mn;
+    return typeof text === 'string' ? text : '';
+  }
+
+  /* «Товч үндэслэл»: «оргил ↑, ёроол ↑», «оргил 1/2, ёроол 2/2» (swings confirmed / needed), «лаа 42/100», … */
+  function structureBrief(row) {
+    const structure = row.structure && typeof row.structure === 'object' ? row.structure : {};
+    if (!row.supported) {
+      if (row.reason === 'too_few_candles' || row.reason === 'hole') {
+        const count = Number.isInteger(row.candles) ? row.candles : DASH;
+        return (row.reason === 'hole' ? 'тасалдал · ' : '') + 'лаа ' + count + '/100';
+      }
+      return pick(UNSUPPORTED_BRIEF, row.reason) || 'тооцоогүй';
+    }
+    if (structure.state === 'insufficient') {
+      const highs = Array.isArray(structure.last_highs) ? structure.last_highs.length : 0;
+      const lows = Array.isArray(structure.last_lows) ? structure.last_lows.length : 0;
+      return 'оргил ' + highs + '/2, ёроол ' + lows + '/2';
+    }
+    const codes = typeof structure.reason === 'string' ? structure.reason.split('_') : [];
+    const high = pick(STRUCTURE_BRIEF, codes[0]);
+    const low = pick(STRUCTURE_BRIEF, codes[1]);
+    return high && low && codes.length === 2 ? high + ', ' + low : structureReason(row);
+  }
+
+  /* Middle: one row per timeframe; its interval is a real button (keyboard, screen reader); the row takes clicks too. */
+  function analysisTableNode(data) {
+    const table = el('table', 'table analysis-table is-clickable');
+    const headRow = el('tr');
+    for (const item of [
+      ['Интервал', '', 'Графикийн интервал (лааны хэмжээ). Дарвал график энэ интервалд шилжиж ойрын бүсийг тодруулна'],
+      ['Бүтэц', '', 'Сүүлийн хоёр батлагдсан оргил, ёроолоос: өсөх (HH, HL), буурах (LH, LL), бусад нь хажуу'],
+      ['Ойрын дэмжлэг', 'num', 'Үнээс доорх (эсвэл үнийг агуулсан) эвдрээгүй өсөх бүсийн дээд зах'],
+      ['Ойрын эсэргүүцэл', 'num', 'Үнээс дээрх (эсвэл үнийг агуулсан) эвдрээгүй буурах бүсийн доод зах'],
+      ['Товч үндэслэл', '', ''],
+    ]) {
+      const th = el('th', item[1], item[0]);
+      th.scope = 'col';
+      if (item[2]) {
+        th.title = item[2];
+      }
+      headRow.appendChild(th);
+    }
+    const head = el('thead');
+    head.appendChild(headRow);
+    const body = el('tbody');
+    const hot = analysisChart.highlight;
+    for (const tf of ANALYSIS_TFS) {
+      const row = analysisRowOf(data, tf);
+      if (!row) {
+        continue;
+      }
+      const structure = row.structure && typeof row.structure === 'object' ? row.structure : {};
+      const word = row.supported ? pick(STRUCTURE_WORDS, structure.state) : undefined;
+      const counted = Boolean(word) && structure.state !== 'insufficient';
+      const picked = Boolean(hot) && hot.tf === tf && chart.tf === tf; // only while the chart shows that interval
+      const classes = [tf === chart.tf ? 'is-current' : '', counted ? '' : 'is-off', picked ? 'is-picked' : ''];
+      const tr = el('tr', classes.filter(Boolean).join(' '));
+      tr.setAttribute('data-tf', tf);
+      const button = el('button', 'row-open', tf);
+      button.type = 'button';
+      button.setAttribute('data-focus', 'tf:' + tf);
+      button.setAttribute('aria-pressed', picked ? 'true' : 'false');
+      button.setAttribute('aria-label', tf + ': график энэ интервалд шилжиж ойрын бүсийг тодруулна');
+      const first = cell('analysis-tf', button);
+      if (tf === chart.tf) {
+        first.appendChild(el('span', 'analysis-now', 'графикт'));
+      }
+      if (row.stale === true) {
+        first.appendChild(el('span', 'tag tag-warn', 'хуучирсан'));
+      }
+      let stateNode;
+      if (!row.supported) {
+        stateNode = el('span', 'tag tag-neutral', 'Тооцоогүй');
+      } else {
+        const shown = word || ['Тодорхойгүй', 'tag-neutral'];
+        stateNode = el('span', 'tag ' + shown[1], shown[0]);
+      }
+      const support = row.supported ? row.support : null;
+      const resistance = row.supported ? row.resistance : null;
+      const why = cell('analysis-why', structureBrief(row));
+      why.title = structureReason(row);
+      const priced = row.supported ? isNum(data.price) : null; // a supported row without a price: «ханш алга»
+      tr.append(
+        first,
+        cell('', stateNode),
+        cell('num', zoneCellNode(support, support && support.high, priced)),
+        cell('num', zoneCellNode(resistance, resistance && resistance.low, priced)),
+        why
+      );
+      body.appendChild(tr);
+    }
+    table.append(head, body);
+    return table;
+  }
+
+  /* Whether a target set's window is over: the server says so (expired), or the page's clock has passed its end. */
+  function analysisSetEnded(set, now) {
+    return Boolean(set) && (set.expired === true || (isNum(set.window_end) && isNum(now) && now >= set.window_end));
+  }
+
+  /* Bottom: the targets of the window on show (fixed at their M15 close), or why there are none. */
+  function analysisTargetsNodes(job, data, now) {
+    const words = ANALYSIS_WINDOW_WORDS[job.window];
+    if (!data || data.window !== job.window) {
+      return [el('div', 'empty', job.error ? words + ' цонхны зорилтыг авч чадсангүй.' : 'Ачаалж байна')];
+    }
+    const set = data.targets;
+    // Under "insufficient" / "error" no set is shown, even one sent along (it would look current under that line).
+    if (!set || data.status === 'insufficient' || data.status === 'error') {
+      let why = 'Зорилт хараахан тооцоогүй: ханш хэвийн үед M15 лаа хаагдахад тооцно.';
+      if (data.status === 'insufficient') {
+        why = 'M15 лаа хүрэлцэхгүй тул зорилт тооцоогүй.';
+      } else if (data.status === 'error') {
+        why = 'Шинжилгээ бэлэн биш тул зорилт алга.';
+      }
+      return [el('div', 'empty', why)];
+    }
+    const nodes = [];
+    const when = [];
+    if (isNum(set.computed_at)) {
+      when.push('Тооцсон ' + fmtStampSec(set.computed_at, now));
+    }
+    if (isNum(set.price_at_computation)) {
+      // The set is the one a training example has: the M15 close's price; the feed's price then only beside it.
+      when.push('M15 хаалтын үнэ ' + fmtPrice(set.price_at_computation) + (isNum(set.price_live) ? ' (тэр үеийн ханш ' + fmtPrice(set.price_live) + ')' : ''));
+    }
+    if (isNum(set.window_start) && isNum(set.window_end)) {
+      when.push('цонх ' + fmtStamp(set.window_start, now) + EN_DASH + fmtStamp(set.window_end, now));
+    }
+    nodes.push(el('p', 'analysis-when', when.join(' · ') || DASH));
+    // A set whose window is over (the server says so, or the clock has passed its end): no percentage, said in words.
+    const ended = analysisSetEnded(set, now);
+    if (ended) {
+      nodes.push(el('p', 'analysis-ended', ANALYSIS_WINDOW_ENDED + ': энэ багцын цонх өнгөрсөн тул магадлал харуулахгүй. Дараагийн M15 хаалтад шинэ зорилт гарна.'));
+    }
+    const table = el('table', 'table targets-table is-clickable');
+    const headRow = el('tr');
+    for (const item of [
+      ['Зорилтот үнэ', '', 'Үнээс дээрх, доорх хамгийн ойрын батлагдсан түвшин (M15 оргил, ёроол эсвэл бүсийн зах)'],
+      [
+        'Хүрэх магадлал',
+        '',
+        words + ' цонхны дотор ийм зайтай (ATR-аар) түвшинд хүрсэн түүхэн давтамж: өдрийн бүх цагийн дундаж (сар бүрийг' +
+          ' өмнөх саруудаар сургаж шалгасан). Нью-Йоркийн цагаар 08–10 (АНУ-ын өглөө) ба 18–21 цагт түвшинд үүнээс олон' +
+          ' удаа, 12–17 цагт цөөн удаа хүрдэг байсан. Цонхны дотор хүрвэл хувийн оронд «Хүрсэн HH:MM».',
+      ],
+      ['Үнэ хүртэлх зай', 'num', 'M15 хаалтын үнээс түвшин хүртэлх зай: USD ба үнийн хувиар'],
+      ['Түүхэн жишээний тоо', 'num', 'Энэ зайн бүлгийн (жишээ нь «3 ATR-аас хол») бүх түүхэн тохиолдлын тоо: хувь нь бүлгийн дундаж'],
+    ]) {
+      const th = el('th', item[1], item[0]);
+      th.scope = 'col';
+      th.title = item[2];
+      headRow.appendChild(th);
+    }
+    const head = el('thead');
+    head.appendChild(headRow);
+    const body = el('tbody');
+    for (const side of ANALYSIS_SIDES) {
+      const target = set[side];
+      const tr = el('tr');
+      if (!targetOk(target)) {
+        const none = cell('analysis-none', side === 'up' ? 'Үнээс дээр батлагдсан түвшин алга' : 'Үнээс доор батлагдсан түвшин алга');
+        none.colSpan = 4;
+        tr.appendChild(none);
+        body.appendChild(tr);
+        continue;
+      }
+      const drawn = analysisChart.sides.indexOf(side) !== -1;
+      tr.setAttribute('data-side', side);
+      if (drawn) {
+        tr.className = 'is-picked';
+      }
+      const name = side === 'up' ? 'Дээд' : 'Доод';
+      const priceCell = el('td', 'analysis-target');
+      const label = el('span', 'analysis-side ' + (side === 'up' ? 'tone-up' : 'tone-down'));
+      label.append(icon(side, 14, 2.6), el('span', null, name));
+      const button = el('button', 'row-open analysis-price', fmtPrice(target.price));
+      button.type = 'button';
+      button.setAttribute('data-focus', 'target:' + side);
+      button.setAttribute('aria-pressed', drawn ? 'true' : 'false');
+      button.setAttribute(
+        'aria-label',
+        name + ' зорилт ' + fmtPrice(target.price) + ': график дээр тасархай шугам ' + (drawn ? 'арилгах' : 'зурах')
+      );
+      priceCell.append(label, button);
+      if (typeof target.label_mn === 'string' && target.label_mn) {
+        priceCell.appendChild(el('span', 'analysis-label', target.label_mn));
+      }
+      // Reached inside its window (the server says when): decided, so «Хүрсэн HH:MM» instead of a percentage and no
+      // distance (the price has traded there since the close it is measured from); also once the window is over.
+      const reached = target.reason === 'reached' && isNum(target.reached_at);
+      const prob = ended || reached ? null : targetProb(target);
+      // No percentage: the server's reason in words when it gives one (the market is closed in that window, the
+      // window is over), «…өгөгдөл хүрэлцээгүй» with why when the model is no better than the base rate.
+      let noneText = ANALYSIS_PROB_NONE;
+      if (reached) {
+        noneText = ANALYSIS_REACHED + ' ' + fmtStamp(target.reached_at, now);
+      } else if (ended) {
+        noneText = ANALYSIS_WINDOW_ENDED;
+      } else if (target.reason === 'market_closed' && typeof target.reason_mn === 'string' && target.reason_mn) {
+        noneText = target.reason_mn;
+      } else if (target.why === 'no_skill') {
+        noneText = ANALYSIS_PROB_NONE + ANALYSIS_NO_SKILL;
+      }
+      let probCell;
+      if (prob === null) {
+        probCell = cell(reached ? 'analysis-prob is-none is-reached' : 'analysis-prob is-none', noneText);
+        if (reached && typeof target.reason_mn === 'string' && target.reason_mn) {
+          probCell.title = target.reason_mn;
+        }
+      } else {
+        probCell = cell('analysis-prob', el('strong', null, probText(prob)));
+        if (isNum(target.x) && target.x >= ANALYSIS_FAR_X) {
+          // Far beyond the 3 ATR bin's typical level: it was reached even less often than the bin's average shown.
+          probCell.appendChild(el('span', 'analysis-far', ANALYSIS_FAR_NOTE));
+        }
+      }
+      const distance = el('span', 'analysis-dist');
+      if (reached) {
+        distance.append(el('span', 'analysis-usd', DASH));
+      } else {
+        distance.append(
+          el('span', 'analysis-usd', isNum(target.distance_usd) ? fmtPrice(target.distance_usd) + ' USD' : DASH),
+          el('span', 'analysis-pct', isNum(target.distance_pct) ? 'үнийн ' + target.distance_pct.toFixed(2) + '%' : '')
+        );
+      }
+      const count = Number.isInteger(target.n_examples) && target.n_examples >= 0 ? fmtCount(target.n_examples) : DASH;
+      tr.append(priceCell, probCell, cell('num analysis-distance', distance), cell('num', count));
+      body.appendChild(tr);
+    }
+    table.append(head, body);
+    const wrap = el('div', ended ? 'table-wrap is-ended' : 'table-wrap');
+    wrap.appendChild(table);
+    nodes.push(wrap);
+    return nodes;
+  }
+
+  /* «давуу байдал +0.36 (алдаа энгийн давтамжийнхаас 36%-иар бага)»: a Brier skill in a beginner's words. */
+  function analysisSkillText(skill) {
+    if (skill >= 0) {
+      const pct = Math.round(Number(skill.toFixed(2)) * 100); // the same number as the one shown before it
+      return 'давуу байдал ' + fmtSigned(skill, 2) + ' (алдаа энгийн давтамжийнхаас ' + pct + '%-иар бага)';
+    }
+    return 'давуу байдал ' + fmtSigned(skill, 2) + ' (энгийн давтамжаас муу)';
+  }
+
+  /*
+   * The model's walk-forward record and this server's live record of the window on show: two lines, never blended.
+   * The live line shows the live skill against the model's own base rate beside its count, and says no conclusion is
+   * drawn before the reading rule fixed in advance (record.min_weeks weeks, record.min_scored rows); a note says why
+   * the counts look bigger than the evidence (neighbouring windows overlap).
+   */
+  function analysisRecordNodes(job, data) {
+    if (!data) {
+      return [];
+    }
+    const windowName = job.window;
+    const words = ANALYSIS_WINDOW_WORDS[windowName];
+    const nodes = [];
+    const model = data.model && typeof data.model === 'object' ? data.model : null;
+    if (model && model.available === true) {
+      const m = model.metrics && typeof model.metrics === 'object' ? pick(model.metrics, windowName) : undefined;
+      const facts = [];
+      if (m && isNum(m.skill)) {
+        facts.push(analysisSkillText(m.skill) + (m.skill >= 0 ? '' : ': хувь харуулахгүй'));
+      }
+      if (m && Number.isInteger(m.n_test)) {
+        facts.push('шалгасан жишээ ' + fmtCount(m.n_test));
+      }
+      if (isNum(model.trained_at)) {
+        facts.push('сургасан ' + fmtDate(model.trained_at));
+      }
+      nodes.push(el('p', 'analysis-record', 'Загварын түүхэн шалгалт (' + words + ', сар бүрийг өмнөх саруудаар сургаж шалгасан): ' + (facts.length ? facts.join(' · ') : DASH)));
+    } else {
+      nodes.push(
+        el(
+          'p',
+          'analysis-record',
+          model && model.reason === 'invalid_model'
+            ? 'Магадлалын загварын файл шалгалтад тэнцээгүй: хувь харуулахгүй.'
+            : 'Магадлалын загвар хараахан сургаагүй: хувь харуулахгүй.'
+        )
+      );
+    }
+    const record = data.live_record && typeof data.live_record === 'object' ? pick(data.live_record, windowName) : undefined;
+    // The live record is the current model's own (the server counts only the rows made under it).
+    const whose = record && typeof record === 'object' && isNum(record.model_trained_at) ? 'одоогийн загвар, ' : '';
+    const lead = 'Шууд бүртгэл (энэ сервер, ' + whose + words + '; түүхэн шалгалтаас тусдаа): ';
+    if (record && typeof record === 'object' && Number.isInteger(record.settled)) {
+      const facts = [];
+      if (record.settled > 0) {
+        facts.push(fmtCount(record.settled) + ' шийдэгдсэн');
+        facts.push((Number.isInteger(record.hits) ? fmtCount(record.hits) : DASH) + ' хүрсэн');
+        if (isNum(record.brier)) {
+          facts.push('алдаа (Brier, бага нь сайн) ' + record.brier.toFixed(3) + (Number.isInteger(record.scored) ? ' (' + fmtCount(record.scored) + ' магадлалтай)' : ''));
+        }
+        if (isNum(record.skill)) {
+          let skill = analysisSkillText(record.skill);
+          // The week-block interval only from the reading rule's weeks on (the server gives none before): with
+          // a few weeks it would be no 95% interval at all.
+          const enough = Number.isInteger(record.weeks) && Number.isInteger(record.min_weeks) && record.weeks >= record.min_weeks;
+          if (enough && isNum(record.skill_lo) && isNum(record.skill_hi)) {
+            skill += ', 95% (ойролцоо): ' + fmtSigned(record.skill_lo, 2) + '…' + fmtSigned(record.skill_hi, 2);
+          }
+          facts.push(skill + (Number.isInteger(record.weeks) ? ', ' + record.weeks + ' долоо хоног' : ''));
+        }
+      } else {
+        facts.push('шийдэгдсэн зорилт хараахан алга');
+      }
+      if (Number.isInteger(record.pending) && record.pending > 0) {
+        facts.push('хүлээгдэж буй ' + fmtCount(record.pending));
+      }
+      if (Number.isInteger(record.excluded) && record.excluded > 0) {
+        facts.push('хассан ' + fmtCount(record.excluded));
+      }
+      if (Number.isInteger(record.other_models) && record.other_models > 0) {
+        facts.push('өмнөх загварын ' + fmtCount(record.other_models) + ' зорилтыг энд тооцоогүй');
+      }
+      nodes.push(el('p', 'analysis-record', lead + facts.join(' · ')));
+      if (Number.isInteger(record.min_weeks) && Number.isInteger(record.min_scored)) {
+        // The reading rule's threshold and how far the record is (never «… хүрээгүй», which reads as "targets not hit").
+        const weeks = Number.isInteger(record.weeks) ? record.weeks : 0;
+        const scored = Number.isInteger(record.scored) ? record.scored : 0;
+        let verdict =
+          'Дүгнэлт хараахан хийхгүй: үүнд ' + record.min_weeks + ' долоо хоног, ' + fmtCount(record.min_scored) +
+          ' магадлалтай зорилт хэрэгтэй; одоогоор ' + weeks + ' долоо хоног, ' + fmtCount(scored) + ' зорилт.';
+        if (record.verdict === 'confirmed') {
+          verdict = 'Дүгнэлт: энэ цонхонд загвар энгийн давтамжаас сайн нь батлагдлаа (95% интервал 0-ээс дээш).';
+        } else if (record.verdict === 'not_confirmed') {
+          verdict = 'Дүгнэлт: энэ цонхонд загварын давуу байдал батлагдсангүй.';
+        }
+        nodes.push(
+          el('p', 'panel-note analysis-record-note', verdict + ' Дараалсан зорилтын цонх давхцдаг тул тоо нь бодит нотолгооноос их мэт харагдана.')
+        );
+      }
+    } else {
+      nodes.push(el('p', 'analysis-record', lead + DASH));
+    }
+    return nodes;
+  }
+
+  /* The panel's control that had the keyboard ('tf:M15', 'target:up', 'region:tf'), so the redrawn one gets it back. */
+  function analysisFocusKey() {
+    const active = document.activeElement;
+    return active && typeof active.getAttribute === 'function' ? active.getAttribute('data-focus') : null;
+  }
+
+  function restoreAnalysisFocus(key) {
+    const card = $('analysis');
+    const active = document.activeElement;
+    if (!key || !card || (active && active !== document.body && active.isConnected)) {
+      return; // nothing of the panel had it, or the reader has it somewhere that stays
+    }
+    focusNode(card.querySelector('[data-focus="' + key + '"]')); // our own values: 'tf:' + a timeframe, 'target:' + a side, 'region:tf'
+  }
+
+  /*
+   * What the card's two rebuilt parts show, as view keys (renderAnalysis): never the check's own time (updated_at
+   * moves on every check; only the meta line shows it), last_fresh_at only under "stale" (its status line names it),
+   * the page's last success (okServer) only while the latest request failed (the stale line names it). The body
+   * (status, top, timeframe table) does not show the targets or the records; the targets part shows nothing of the
+   * timeframes or the price (its distances are from the M15 close), so a new price never rebuilds the target rows.
+   */
+  function analysisViewKeys(job, data, now) {
+    const day = now === null ? '' : dayIndex(now);
+    const failed = job.error ? [job.error, data ? job.okServer : null] : null;
+    let body = null;
+    let shown = null;
+    if (data) {
+      body = Object.assign({}, data, { updated_at: null, targets: null, model: null, live_record: null, window: null });
+      if (data.status !== 'stale') {
+        body.last_fresh_at = null;
+      }
+      shown = [data.window, data.status, data.targets, data.model, data.live_record, analysisSetEnded(data.targets, now)];
+    }
+    // Without the window's own answer the targets part says «Ачаалж байна» or that it failed.
+    const waiting = !data || data.window !== job.window ? Boolean(job.error) : null;
+    return {
+      body: JSON.stringify([body, failed, state.offset, day, chart.tf, analysisChart.highlight]),
+      targets: JSON.stringify([shown, waiting, job.window, state.offset, day, analysisChart.sides]),
+    };
+  }
+
+  /* The card from the job: each part drawn again only when what it shows changes (analysisViewKeys). */
+  function renderAnalysis() {
+    const job = analysisJob;
+    const host = $('analysis-body');
+    const targets = $('analysis-targets');
+    if (!host || !targets) {
+      return;
+    }
+    const data = job.data;
+    const now = estimatedNow();
+    const card = $('analysis');
+    if (card) {
+      card.classList.toggle('is-stale', analysisStale());
+    }
+    // The meta line and the click's message follow every answer and click by themselves (no rebuild).
+    setText($('analysis-meta'), data ? analysisMetaText(data, now) : '');
+    setText($('analysis-msg'), job.message);
+    const keys = analysisViewKeys(job, data, now);
+    const bodyDue = keys.body !== job.viewKey;
+    const targetsDue = keys.targets !== job.targetsKey;
+    if (!bodyDue && !targetsDue) {
+      return;
+    }
+    job.viewKey = keys.body;
+    job.targetsKey = keys.targets;
+    const focusKey = analysisFocusKey();
+    if (bodyDue) {
+      renderAnalysisBody(job, host, data, now);
+    }
+    if (targetsDue) {
+      targets.replaceChildren.apply(targets, analysisTargetsNodes(job, data, now).concat(analysisRecordNodes(job, data)));
+    }
+    restoreAnalysisFocus(focusKey);
+  }
+
+  /* #analysis-body: the status line, the top, the timeframe table (its sideways scroll kept), the reason, the conflict. */
+  function renderAnalysisBody(job, host, data, now) {
+    const left = job.wrap && isNum(job.wrap.scrollLeft) ? job.wrap.scrollLeft : 0; // the table's sideways scroll
+    job.wrap = null;
+    const parts = [];
+    const status = analysisStatusNode(job, data, now);
+    if (status) {
+      parts.push(status);
+    }
+    if (!data) {
+      if (!job.error) {
+        parts.push(el('div', 'empty', 'Ачаалж байна'));
+      }
+    } else {
+      parts.push(analysisTopNode(data));
+      if (ANALYSIS_TFS.indexOf(chart.tf) === -1) {
+        parts.push(el('p', 'panel-note', 'График ' + chart.tf + ' дээр бүс зурахгүй: шинжилгээ ' + ANALYSIS_TFS.join(', ') + ' интервалд.'));
+      }
+      parts.push(el('h3', 'analysis-sub', 'Интервал бүрийн бүтэц'));
+      const wrap = el('div', 'table-wrap analysis-wrap');
+      wrap.setAttribute('role', 'region');
+      wrap.setAttribute('aria-label', 'Интервал бүрийн бүтэц');
+      wrap.setAttribute('tabindex', '0');
+      wrap.setAttribute('data-focus', 'region:tf'); // a keyboard reader scrolling it keeps the focus on a redraw
+      wrap.appendChild(analysisTableNode(data));
+      parts.push(wrap);
+      job.wrap = wrap;
+      // The full reason of the chart's interval (of M15 when the chart shows one the server does not analyse).
+      const reasonRow = analysisRowOf(data, chart.tf) || analysisRowOf(data, ANALYSIS_LEVEL_TF);
+      if (reasonRow && structureReason(reasonRow)) {
+        const reason = el('p', 'analysis-reason');
+        reason.append(el('strong', null, reasonRow.tf + ': '), structureReason(reasonRow));
+        parts.push(reason);
+      }
+      if (typeof data.conflict_mn === 'string' && data.conflict_mn) {
+        const conflict = el('div', 'analysis-conflict');
+        conflict.setAttribute('role', 'note');
+        conflict.append(icon('warn', 16, 2.4), el('span', null, data.conflict_mn));
+        parts.push(conflict);
+      }
+    }
+    host.replaceChildren.apply(host, parts);
+    if (job.wrap && left > 0) {
+      job.wrap.scrollLeft = left;
+    }
+  }
+
+  /* «30 мин / 1 цаг / 4 цаг»: which window is on show. */
+  function renderAnalysisWindow() {
+    const group = $('analysis-window');
+    if (!group) {
+      return;
+    }
+    for (const button of group.querySelectorAll('[data-window]')) {
+      button.setAttribute('aria-pressed', button.getAttribute('data-window') === analysisJob.window ? 'true' : 'false');
+    }
+  }
+
+  /* Whether two answers hold the same target set (made together at one M15 close; only the window differs). */
+  function sameTargetSet(a, b) {
+    const one = a && a.targets;
+    const two = b && b.targets;
+    return Boolean(one) && Boolean(two) && isNum(one.computed_at) && one.computed_at === two.computed_at && one.candle_time === two.candle_time;
+  }
+
+  /*
+   * Another window chosen: asked for at once. Meanwhile, when its last answer holds the same target set, that set is
+   * shown at once: the whole kept answer when it is not older than the one on show, else only its targets (and window)
+   * inside the newer answer, so the timeframes, the price, the meta and okServer never go back in time.
+   */
+  function chooseAnalysisWindow(windowName) {
+    const job = analysisJob;
+    if (ANALYSIS_WINDOWS.indexOf(windowName) === -1 || windowName === job.window) {
+      return;
+    }
+    job.window = windowName;
+    writeStore(STORE.analysisWindow, windowName);
+    job.error = null; // the other window's failure is not this one's: «Ачаалж байна» until this one is answered
+    job.retryAt = 0;
+    job.message = '';
+    job.messageFrom = '';
+    job.messageSide = '';
+    const kept = pick(job.byWindow, windowName);
+    if (kept && sameTargetSet(kept.data, job.data)) {
+      if (kept.data.updated_at >= job.data.updated_at) {
+        job.data = kept.data;
+        job.okServer = kept.okServer;
+      } else {
+        job.data = Object.assign({}, job.data, { window: windowName, targets: kept.data.targets });
+      }
+    }
+    safe(renderAnalysisWindow);
+    safe(renderAnalysis);
+    safe(syncAnalysisLines);
+    safe(panelTick);
+  }
+
+  /*
+   * After an answer: when it does not hold the M15 close the ticks showed yet (its M15 as_of is older), it is asked
+   * again in ANALYSIS_CATCHUP_MS, ANALYSIS_CATCHUP_TRIES times at most per close (the server works it out on its
+   * own thread every few seconds).
+   */
+  function planAnalysisCatchup() {
+    const job = analysisJob;
+    const candle = panels.candle;
+    if (candle !== job.catchCandle) {
+      job.catchCandle = candle;
+      job.catchTries = 0;
+    }
+    const m15 = analysisRowOf(job.data, ANALYSIS_LEVEL_TF);
+    const behind = isNum(candle) && (!m15 || !isNum(m15.as_of) || m15.as_of < candle + STEP.M15);
+    if (behind && job.catchTries < ANALYSIS_CATCHUP_TRIES) {
+      job.catchTries += 1;
+      job.catchAt = Date.now() + ANALYSIS_CATCHUP_MS;
+    } else {
+      job.catchAt = 0;
+    }
+  }
+
+  /* From panelTick: GET /api/analysis?window=… when due (runPanelJob: the newest request alone is taken). */
+  function tickAnalysis() {
+    const job = analysisJob;
+    if (!wantsAnalysis()) {
+      return;
+    }
+    const switched = job.asked !== job.window;
+    const catchup = job.catchAt > 0 && Date.now() >= job.catchAt && !job.busy;
+    if (!switched && !catchup && !panelDue(job, ANALYSIS_EVERY_MS)) {
+      return;
+    }
+    const windowName = job.window;
+    job.asked = windowName;
+    job.catchAt = 0;
+    runPanelJob(job, '/api/analysis?window=' + encodeURIComponent(windowName), function (body) {
+      takeAnalysis(body, windowName);
+    }).then(function (taken) {
+      if (taken) {
+        safe(planAnalysisCatchup);
+      }
+      safe(syncAnalysisZones); // first: it follows the highlight to this answer's nearest zones
+      safe(renderAnalysis); // the answer, or the error line
+      safe(syncAnalysisLines);
+    });
+  }
+
+  /* A timeframe row picked (its button, or anywhere on the row). */
+  function onAnalysisRowPick(event) {
+    const target = event.target && event.target.closest ? event.target.closest('tr[data-tf]') : null;
+    if (target) {
+      pickAnalysisRow(target.getAttribute('data-tf'));
+    }
+  }
+
+  /*
+   * A timeframe row: the chart switches to that interval and the row's nearest support and resistance are drawn
+   * stronger (and kept inside the price range). The same row again, on its interval, takes the highlight off.
+   */
+  function pickAnalysisRow(tf) {
+    const job = analysisJob;
+    const row = ANALYSIS_TFS.indexOf(tf) !== -1 ? analysisRowOf(job.data, tf) : null;
+    if (!row) {
+      return;
+    }
+    const hot = analysisChart.highlight;
+    job.messageTf = '';
+    if (hot && hot.tf === tf && chart.tf === tf) {
+      analysisChart.highlight = null;
+      job.message = 'Тодруулгыг арилгалаа.';
+    } else if (chart.tf !== tf && !tfSupported(tf)) {
+      job.message = 'График ' + tf + ' интервалыг энэ эх үүсвэрээр харуулах боломжгүй.';
+    } else {
+      const next = analysisHighlight(tf);
+      analysisChart.highlight = next;
+      const what = analysisRowWhat(row, next, job.data);
+      job.message = (chart.tf === tf ? 'График ' + tf + ' дээр: ' : 'График ' + tf + ' руу шилжлээ: ') + what;
+      job.messageTf = tf; // the next answers keep this message true (analysisRowMessage)
+      job.messageWhat = what;
+      job.messageFrom = 'row'; // before pickTimeframe: it keeps a row's message about its own interval
+      if (chart.tf !== tf) {
+        pickTimeframe(tf);
+      }
+    }
+    job.messageFrom = 'row';
+    announce(job.message);
+    safe(syncAnalysisZones);
+    safe(renderAnalysis);
+  }
+
+  /* What a row's highlight did, in words: which of the row's nearest zones are drawn stronger, or why none is. */
+  function analysisRowWhat(row, next, data) {
+    if (next.sides.length === 2) {
+      return 'ойрын дэмжлэг, эсэргүүцлийг тодруулав.';
+    }
+    if (next.sides.length === 1) {
+      return next.sides[0] === 'bullish' ? 'ойрын дэмжлэгийг тодруулав.' : 'ойрын эсэргүүцлийг тодруулав.';
+    }
+    if (row && row.supported) {
+      return data && isNum(data.price) ? 'энэ интервалд ойрын бүс алга.' : 'одоогийн ' + ANALYSIS_NO_PRICE + ' тул ойрын бүсийг тооцоогүй.';
+    }
+    return 'энэ интервалын бүтцийг тооцоогүй.';
+  }
+
+  /*
+   * A row click's message after the highlight was worked out again for a new answer (syncAnalysisZones): when what
+   * it now draws differs from what the message says (the feed went down and the row has no nearest zones, or they
+   * came back), the message says what is drawn now, as a row click would. A target click's message is left alone.
+   */
+  function analysisRowMessage() {
+    const job = analysisJob;
+    const hot = analysisChart.highlight;
+    if (job.messageFrom !== 'row' || !job.messageTf || !hot || hot.tf !== job.messageTf) {
+      return;
+    }
+    const what = analysisRowWhat(analysisRowOf(job.data, hot.tf), hot, job.data);
+    if (what === job.messageWhat) {
+      return;
+    }
+    job.messageWhat = what;
+    job.message = 'График ' + hot.tf + ' дээр: ' + what;
+    setText($('analysis-msg'), job.message);
+  }
+
+  /* The highlight of a timeframe: its row's nearest support and resistance in the answer on show ({tf, keys, sides,
+     min, max}); worked out again with every answer, so it follows the row. */
+  function analysisHighlight(tf) {
+    const row = analysisRowOf(analysisJob.data, tf);
+    const zones = row && row.supported ? [row.support, row.resistance].filter(zoneOk) : [];
+    return {
+      tf: tf,
+      keys: zones.map(zoneKey),
+      sides: zones.map(function (z) { return z.side; }),
+      min: zones.length ? Math.min.apply(null, zones.map(function (z) { return z.low; })) : null,
+      max: zones.length ? Math.max.apply(null, zones.map(function (z) { return z.high; })) : null,
+    };
+  }
+
+  /*
+   * The chart's interval changed (any control: the interval menu, a row, a signal): a highlight of another interval
+   * goes, with the row's message about it, so the row, its aria-pressed and «analysis-msg» never claim what the
+   * chart no longer shows. A row that moved the chart to its own interval keeps both.
+   */
+  function analysisIntervalChanged(tf) {
+    const hot = analysisChart.highlight;
+    if (hot && hot.tf === tf) {
+      return;
+    }
+    analysisChart.highlight = null;
+    if (analysisJob.messageFrom === 'row') {
+      analysisJob.message = '';
+      analysisJob.messageFrom = '';
+    }
+    updateAnalysisLevels();
+  }
+
+  /* A target row picked (its price button, or anywhere on the row). */
+  function onAnalysisTargetPick(event) {
+    const target = event.target && event.target.closest ? event.target.closest('tr[data-side]') : null;
+    if (target) {
+      pickAnalysisTarget(target.getAttribute('data-side'));
+    }
+  }
+
+  /* A target row: its dashed price line on the chart, or off again. */
+  function pickAnalysisTarget(side) {
+    if (ANALYSIS_SIDES.indexOf(side) === -1) {
+      return;
+    }
+    const job = analysisJob;
+    const set = job.data && job.data.targets && typeof job.data.targets === 'object' ? job.data.targets : null;
+    const name = side === 'up' ? 'Дээд' : 'Доод';
+    const at = analysisChart.sides.indexOf(side);
+    if (at !== -1) {
+      analysisChart.sides.splice(at, 1);
+      job.message = name + ' зорилтын шугамыг арилгалаа.';
+      job.messageSide = '';
+    } else if (set && targetOk(set[side])) {
+      analysisChart.sides.push(side);
+      job.message = analysisLineText(side, set[side].price);
+      job.messageSide = side; // syncAnalysisLines keeps this message true when the next set moves or drops the line
+    } else {
+      return;
+    }
+    job.messageFrom = 'target';
+    announce(job.message);
+    safe(syncAnalysisLines);
+    safe(renderAnalysis);
+  }
+
+  function analysisLineText(side, price) {
+    return (side === 'up' ? 'Дээд' : 'Доод') + ' зорилт ' + fmtPrice(price) + ' график дээр тасархай шугамаар зурагдлаа.';
+  }
+
+  /* {min, max} the chart's price range keeps (allLevels): the highlighted zones on their interval, the target lines. */
+  function updateAnalysisLevels() {
+    let min = Infinity;
+    let max = -Infinity;
+    const hot = analysisChart.highlight;
+    for (const levels of [hot && hot.tf === chart.tf ? hot : null, analysisChart.lineLevels]) {
+      if (levels && isNum(levels.min) && isNum(levels.max)) {
+        min = Math.min(min, levels.min);
+        max = Math.max(max, levels.max);
+      }
+    }
+    analysisChart.levels = min <= max ? { min: min, max: max } : null;
+  }
+
+  /*
+   * The dashed lines of the targets picked, at the prices of the target set on show (one line per side). Only while
+   * the targets table shows that set (the window asked for, not under "insufficient" / "error"): while another window
+   * loads or has failed there is no row to click, so there is no line either; it comes back with the window's answer.
+   * When the drawn lines change with a new set, a target click's message is made true again: the new price, or that
+   * this set has no level on that side.
+   */
+  function syncAnalysisLines() {
+    if (!chart.series) {
+      return;
+    }
+    const job = analysisJob;
+    const data = job.data;
+    const shown = Boolean(data) && data.window === job.window && data.status !== 'insufficient' && data.status !== 'error';
+    const set = shown && data.targets && typeof data.targets === 'object' ? data.targets : null;
+    const wanted = [];
+    for (const side of ANALYSIS_SIDES) {
+      if (analysisChart.sides.indexOf(side) !== -1 && set && targetOk(set[side])) {
+        wanted.push([side, set[side].price]);
+      }
+    }
+    const key = JSON.stringify(wanted);
+    if (key === analysisChart.linesKey) {
+      return;
+    }
+    analysisChart.lines = removeLines(analysisChart.lines);
+    analysisChart.linesKey = key;
+    if (job.messageFrom === 'target' && job.messageSide) {
+      const side = job.messageSide;
+      const drawn = wanted.filter(function (item) { return item[0] === side; })[0];
+      if (drawn) {
+        job.message = analysisLineText(side, drawn[1]);
+      } else if (set) {
+        job.message = (side === 'up' ? 'Дээд' : 'Доод') + ' зорилт: энэ удаагийн багцад түвшин алга.';
+      } else {
+        job.message = '';
+        job.messageFrom = '';
+        job.messageSide = '';
+      }
+      setText($('analysis-msg'), job.message);
+    }
+    const style = window.LightweightCharts.LineStyle;
+    for (const item of wanted) {
+      analysisChart.lines.push(
+        chart.series.createPriceLine({
+          price: item[1],
+          color: item[0] === 'up' ? COLOR.up : COLOR.down,
+          lineStyle: style.Dashed,
+          lineWidth: 1, // thinner than TP / SL (2), and named
+          axisLabelVisible: true,
+          title: item[0] === 'up' ? 'Зорилт ↑' : 'Зорилт ↓',
+        })
+      );
+    }
+    const prices = wanted.map(function (item) { return item[1]; });
+    analysisChart.lineLevels = prices.length ? { min: Math.min.apply(null, prices), max: Math.max.apply(null, prices) } : null;
+    updateAnalysisLevels();
+  }
+
+  /* The zones' series primitive on the candle series: drawn under the candles ('bottom'), from analysisChart.zones. */
+  function initAnalysisZones() {
+    const renderer = {
+      draw: function (target) {
+        drawAnalysisZones(target);
+      },
+    };
+    const views = [
+      {
+        zOrder: function () {
+          return 'bottom';
+        },
+        renderer: function () {
+          return renderer;
+        },
+      },
+    ]; // the same array every time: the library caches by it
+    analysisChart.primitive = {
+      attached: function (param) {
+        analysisChart.series = param.series;
+        analysisChart.redraw = param.requestUpdate;
+      },
+      detached: function () {
+        analysisChart.series = null;
+        analysisChart.redraw = null;
+      },
+      updateAllViews: function () {},
+      paneViews: function () {
+        return views;
+      },
+    };
+    chart.series.attachPrimitive(analysisChart.primitive);
+  }
+
+  /* The zones of the interval on screen from the answer (none while another interval loads), in drawing order. */
+  function syncAnalysisZones() {
+    if (analysisChart.highlight) {
+      analysisChart.highlight = analysisHighlight(analysisChart.highlight.tf); // the row's nearest zones of this answer
+      analysisRowMessage(); // ... and the row click's message says what is drawn now
+    }
+    const hot = analysisChart.highlight;
+    const zones = [];
+    const row = chart.series && chart.loadedTf === chart.tf ? analysisRowOf(analysisJob.data, chart.tf) : null;
+    if (row && row.supported && Array.isArray(row.zones)) {
+      for (const z of row.zones) {
+        if (!zoneOk(z) || (typeof z.tf === 'string' && z.tf !== chart.tf)) {
+          continue;
+        }
+        const broken = z.state === 'broken';
+        if (broken && !isNum(z.state_at)) {
+          continue; // a broken zone is drawn up to the close that broke it, or not at all
+        }
+        zones.push({
+          side: z.side,
+          state: z.state,
+          low: z.low,
+          high: z.high,
+          start: isNum(z.swing_time) && z.swing_time <= z.known_at ? z.swing_time : z.known_at,
+          known: z.known_at,
+          end: broken ? z.state_at : null,
+          hot: Boolean(hot) && hot.tf === chart.tf && hot.keys.indexOf(zoneKey(z)) !== -1,
+        });
+      }
+      // Broken ones first (faint, in the past), then the holding ones, the highlighted on top.
+      zones.sort(function (a, b) {
+        return zoneRank(a) - zoneRank(b);
+      });
+    }
+    updateAnalysisLevels();
+    const dim = analysisStale();
+    const key = JSON.stringify([zones, dim]);
+    if (key === analysisChart.key) {
+      return;
+    }
+    analysisChart.key = key;
+    analysisChart.zones = zones;
+    analysisChart.dim = dim;
+    if (analysisChart.redraw) {
+      analysisChart.redraw();
+    }
+  }
+
+  function zoneRank(z) {
+    if (z.hot) {
+      return 2;
+    }
+    return z.state === 'broken' ? 0 : 1;
+  }
+
+  /*
+   * Where a moment lies on the time axis, as a logical index (a candle of the loaded interval is its position in
+   * chart.bars); between candles (a hole), before the first or after the newest one by the interval's step.
+   */
+  function zoneLogical(t) {
+    const bars = chart.bars;
+    const step = pick(STEP, chart.tf);
+    if (!bars.length || !step || !isNum(t)) {
+      return null;
+    }
+    const at = chart.index.get(t);
+    if (at !== undefined) {
+      return at;
+    }
+    const last = bars.length - 1;
+    if (t < bars[0].time) {
+      return (t - bars[0].time) / step;
+    }
+    if (t > bars[last].time) {
+      return last + (t - bars[last].time) / step;
+    }
+    let lo = 0;
+    let hi = last;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (bars[mid].time < t) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo - 0.5;
+  }
+
+  /* A zone's box in media pixels ({x0: its pivot candle, x1: known_at, x2: its end, top, bottom}), or null. */
+  function zoneBox(z, scale, series, width) {
+    const top = series.priceToCoordinate(z.high);
+    const bottom = series.priceToCoordinate(z.low);
+    const known = zoneLogical(z.known);
+    const start = zoneLogical(z.start);
+    const x1 = known === null ? null : scale.logicalToCoordinate(known);
+    const x0 = start === null ? null : scale.logicalToCoordinate(start);
+    let x2 = width;
+    if (z.end !== null) {
+      const end = zoneLogical(z.end);
+      x2 = end === null ? null : scale.logicalToCoordinate(end);
+    }
+    if (!isNum(top) || !isNum(bottom) || !isNum(x1) || !isNum(x2) || x2 < 0 || x1 > width || x2 < x1) {
+      return null;
+    }
+    return {
+      x0: isNum(x0) ? Math.min(x0, x1) : x1,
+      x1: x1,
+      x2: Math.min(x2, width),
+      top: Math.min(top, bottom),
+      bottom: Math.max(top, bottom),
+    };
+  }
+
+  /* One zone on the canvas (bitmap pixels): the fill, its top and bottom edges, the outline back to its pivot, its words. */
+  function paintZone(ctx, z, box, hr, vr) {
+    const color = ZONE_COLOR[z.side];
+    const left = Math.round(Math.max(box.x1, 0) * hr);
+    const right = Math.max(Math.round(box.x2 * hr), left + 1);
+    const top = Math.round(box.top * vr);
+    const bottom = Math.max(Math.round(box.bottom * vr), top + 1);
+    ctx.fillStyle = z.hot ? color.hot : z.state === 'broken' ? color.faint : color.fill;
+    ctx.fillRect(left, top, right - left, bottom - top);
+    ctx.strokeStyle = color.line;
+    ctx.lineWidth = Math.max(1, Math.round((z.hot ? 2 : 1) * hr));
+    // Untouched (and the row picked): solid edges; tested or broken: dashed.
+    ctx.setLineDash(z.state === 'untouched' || z.hot ? [] : [Math.round(4 * hr), Math.round(3 * hr)]);
+    ctx.beginPath();
+    ctx.moveTo(left, top + 0.5);
+    ctx.lineTo(right, top + 0.5);
+    ctx.moveTo(left, bottom - 0.5);
+    ctx.lineTo(right, bottom - 0.5);
+    ctx.stroke();
+    const start = Math.round(Math.max(box.x0, 0) * hr);
+    if (start < left) {
+      // From the pivot candle to the moment the zone could be known: a thin dotted outline, no fill.
+      ctx.lineWidth = Math.max(1, Math.round(hr));
+      ctx.setLineDash([Math.round(2 * hr), Math.round(3 * hr)]);
+      ctx.strokeRect(start + 0.5, top + 0.5, left - start, Math.max(bottom - top - 1, 1));
+    }
+    ctx.setLineDash([]);
+    if (z.state === 'broken' && !z.hot) {
+      return; // up to 12 broken zones a frame: faint and dashed, without words, so the holding zones' words stay legible
+    }
+    const text = ZONE_SIDE_WORDS[z.side] + ' · ' + ZONE_STATE_WORDS[z.state];
+    const size = Math.round(10 * (chart.fontScale || 1) * vr);
+    const pad = Math.round(4 * hr);
+    ctx.font = (z.hot ? '700 ' : '600 ') + size + 'px ' + MONO;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    if (right - left >= ctx.measureText(text).width + 2 * pad) {
+      ctx.fillStyle = color.text;
+      // Inside the box when it is tall enough, else just over it.
+      ctx.fillText(text, left + pad, bottom - top >= size + 2 ? (top + bottom) / 2 : top - size / 2 - 1);
+    }
+  }
+
+  /* The primitive's drawing: every zone of the interval on screen; a failure costs this frame's zones only. */
+  function drawAnalysisZones(target) {
+    try {
+      const list = analysisChart.zones;
+      const series = analysisChart.series;
+      if (!list.length || !series || !chart.api || !target || typeof target.useBitmapCoordinateSpace !== 'function') {
+        return;
+      }
+      const scale = chart.api.timeScale();
+      target.useBitmapCoordinateSpace(function (scope) {
+        const ctx = scope.context;
+        const hr = scope.horizontalPixelRatio;
+        const vr = scope.verticalPixelRatio;
+        const width = scope.bitmapSize.width / hr;
+        ctx.save();
+        ctx.globalAlpha = analysisChart.dim ? 0.5 : 1; // an older answer: dimmer
+        for (const z of list) {
+          const box = zoneBox(z, scale, series, width);
+          if (box) {
+            paintZone(ctx, z, box, hr, vr);
+          }
+        }
+        ctx.restore();
+      });
+    } catch (error) {
+      /* never the chart: the candles draw on without the zones */
     }
   }
 
@@ -9846,6 +11474,19 @@
     });
 
     safe(function () {
+      // «Зах зээлийн шинжилгээ»: a timeframe row (its interval is a button) moves the chart and highlights its nearest
+      // zones; a target row draws its dashed line; the window («30 мин / 1 цаг / 4 цаг») is apart from the interval.
+      on('analysis-body', 'click', onAnalysisRowPick);
+      on('analysis-targets', 'click', onAnalysisTargetPick);
+      on('analysis-window', 'click', function (event) {
+        const button = event.target.closest('[data-window]');
+        if (button) {
+          chooseAnalysisWindow(button.getAttribute('data-window'));
+        }
+      });
+    });
+
+    safe(function () {
       // «Харах хүрээ»: the visible range only (pickViewRange never loads candles or changes the interval).
       on('range-pick', 'click', function (event) {
         const button = event.target.closest('[data-range]');
@@ -9854,6 +11495,7 @@
         }
       });
       on('forecast-toggle', 'click', toggleForecast);
+      on('ema-toggle', 'click', toggleEma); // «EMA 50 / 100»: lines over the candles, a view only
     });
 
     safe(function () {
@@ -10032,6 +11674,7 @@
     safe(renderNewsDialog);
     safe(renderForecastEval);
     safe(renderDataStatus);
+    safe(renderAnalysis);
   }
 
   function initPanels() {
@@ -10053,6 +11696,7 @@
     safe(renderRecent);
     safe(renderToday);
     safe(syncForecast); // the toggle as this browser left it (off by default)
+    safe(syncEma); // «EMA 50 / 100» as this browser left it (off by default)
     safe(renderOutFilters);
     safe(renderOutcomes);
     safe(renderShadow);
@@ -10065,6 +11709,8 @@
     safe(renderNewsAll);
     safe(renderForecastEval);
     safe(renderSnapStatus);
+    safe(renderAnalysisWindow); // «30 мин / 1 цаг / 4 цаг» as this browser left it (1 цаг by default)
+    safe(renderAnalysis);
   }
 
   // ------------------------------------------------------------ notifications

@@ -543,7 +543,8 @@ class OfficialCalendar(CalendarProvider):
             self._ff_wait_until = None
         read, error = attempt("Forex Factory", lambda: forexfactory.fetch_week(get, self._timeout))
         with self._lock:
-            self._ff_last = read
+            if read is not None:
+                self._ff_last = read  # a failed ask keeps the last good answer for the rest of the hour
             if error is not None and error.kind == "throttled" and error.retry_after is not None and error.retry_after > 0:
                 self._ff_wait_until = now + min(float(error.retry_after), c.MAX_RETRY_AFTER)
         if read is None:

@@ -793,6 +793,22 @@ def test_after_a_failed_forex_factory_request_it_waits_the_hour_without_its_data
     assert result.unsure_kinds == set(p.SOURCE_ORDER)
 
 
+def test_a_failed_forex_factory_request_keeps_its_last_good_answer_for_the_hour():
+    web = world()
+    clock = Clock(NOW)
+    prov = OfficialCalendar(get=web, clock=clock)
+    prov.fetch(*cal.coverage(NOW))  # a good answer
+    clock.now = NOW + 3600
+    web.answers[forexfactory.URL] = CalendarError("nfs.faireconomy.media cannot be reached (timeout)", kind="timeout")
+    failed = prov.fetch(*cal.coverage(NOW))
+    assert (failed.sources[3].ok, failed.sources[3].error_kind) == (False, "timeout")
+    clock.now = NOW + 3600 + 900  # inside the hour after the failed ask: the good answer is used again
+    again = prov.fetch(*cal.coverage(NOW))
+    assert web.urls().count(forexfactory.URL) == 2
+    assert again.sources[3].ok
+    assert "RETAIL:2032-03-23:alt:1400" in by_id(again.events)
+
+
 def test_forex_factory_is_not_asked_again_before_the_retry_after_of_its_429():
     throttled = CalendarError("HTTP 429 from nfs.faireconomy.media: too many requests", kind="throttled", status=429, retry_after=7200.0)
     web = world(ff=throttled)

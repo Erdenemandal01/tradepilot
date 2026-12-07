@@ -25,7 +25,8 @@ Signals only. Full plan: docs/PLAN.md.
 ## Commands
 - Windows dev PC: `python` is the Store stub; use `py -m venv .venv`, then `.venv\Scripts\python`.
 - Install: pip install -r requirements.txt
-- Test: pytest -q
+- Test: pytest -q -n auto (pytest-xdist on every CPU: the full suite in about 1-2 min instead of 4-5;
+  plain pytest -q still works; use it for a single file or when debugging)
 - Collect candles: python -m backend.scripts.collect_candles --hours 24
 - Gap check: python -m backend.scripts.check_candles data/collect_binance_M15.csv
 - Price comparison: python -m backend.scripts.compare_prices (then --report)
@@ -56,6 +57,12 @@ Signals only. Full plan: docs/PLAN.md.
   them); never send a request without the owner's key, never use another key (nor one provider's key for the other),
   keep TRADEPILOT_DIGEST_MAX_REQUESTS_PER_DAY. Tests use FakeDigestProvider or a fake POST with answers in the
   documented shape; never call OpenAI or Google from a test.
+- Level-hit model (the «Зах зээлийн шинжилгээ» panel): python -m backend.scripts.train_levelprob --lookback 1500
+  --workers 8 (reads the two Binance history CSVs read-only, writes data/levelprob_model.json whole or not at all and
+  docs/reports/<date>-levelprob-research.md). The server accepts a model only when its version, level rule, hours
+  label, lookback (= min(1500, TRADEPILOT_HISTORY_CANDLES)) and feed match; it re-reads the file, no restart needed.
+- EMA 50 / 100 overlay on the chart: view only (page toggle), never part of the signal rule; research
+  docs/reports/2026-12-07-ema50-100-research.md (no configuration passed).
 - Worker: python -m backend.app.worker (from Phase 6)
 
 ## Conventions
@@ -137,6 +144,19 @@ Signals only. Full plan: docs/PLAN.md.
   server-side checks, data/news_digests.db), core/grade.py (pure). Grades are fixed at the decision and stored in
   the journal (schema 4; older rows B "before_phase8"); grades are measured only from now on (/api/stats by_grade).
   Not done: a real digest with the owner's key. Do not start Phase 6 unasked.
+- Market-analysis panel (2026-12-07, owner's request, experimental; backend/app/analysis.py, core/structure.py,
+  core/levelprob.py, GET /api/analysis, docs/WEB.md "Market analysis"): per-timeframe structure from confirmed swings
+  (HH/HL, LH/LL), bullish/bearish zones (untouched / tested / broken), and level-hit probabilities for 30 min / 1 h /
+  4 h. It never creates, flips, blocks or grades a signal. Rules: closed candles and confirmed swings only (a swing
+  counts from confirmed_at, a zone from known_at); targets = the nearest untaken M15 swing (k = 2) or non-broken zone
+  edge, one set per M15 close, never replaced, equal to the trainer's example at that close (price = the M15 close,
+  window [close, close + window)); windows touching closed market hours (core.sessions) get no percentage; a reached
+  target shows «Хүрсэн HH:MM»; an ended window shows as expired. The model is one number per distance bin pooled over
+  all hours: its skill over the base rate (0.38 / 0.36 / 0.29) comes from the distance alone, and its calibration
+  depends on the New York hour (1 h window: about +13 points at 08-10, -9 at 12-17, +10 at 18-21). The level rule was
+  chosen after seeing the test months and is not owner-approved. A richer model (v2, research/2026-12-07-levelprob-v2)
+  passed its pre-registered rule with a 1-2% Brier gain but was not adopted (fresh 2 weeks inconclusive). Nothing is
+  concluded from data/level_predictions.db before 8 weeks and 2,000 scored rows per window.
 - Brought into the web app on 2026-11-24 at the owner's request: the signal journal
   (data/signals.db, backend/app/journal.py) with simulated outcomes («Симуляц», estimated cost
   TRADEPILOT_OUTCOME_COST_USD) and the old reference touch kept apart; /api/outcomes, /api/swing,

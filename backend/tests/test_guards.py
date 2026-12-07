@@ -35,7 +35,7 @@ FORBIDDEN_TRADING_TOKENS = (
 # Third-party libraries the shipped code may import. A new one (an exchange
 # client, for instance) needs a deliberate edit here and in REQUIREMENTS.
 ALLOWED_THIRD_PARTY = {"fastapi", "pydantic", "pydantic_settings", "pandas", "numpy", "backend"}
-REQUIREMENTS = {"fastapi", "uvicorn", "pandas", "numpy", "pydantic-settings", "pytest", "httpx"}
+REQUIREMENTS = {"fastapi", "uvicorn", "pandas", "numpy", "pydantic-settings", "pytest", "httpx", "pytest-xdist"}
 
 # Rule: core/ is pure calculation: no files, no network, no clocks, no databases.
 ALLOWED_CORE_IMPORTS = {"__future__", "dataclasses", "math", "typing", "numpy", "pandas", "backend"}

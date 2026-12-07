@@ -251,6 +251,7 @@ no server than a half-read build); a missing page answers 404.
 | `GET /api/outcomes?period=today\|7d\|30d\|all&side=BUY\|SELL\|all&origin=announced\|all&limit=1..200&before=<signal_time>:<id>` | the signal journal's simulated outcomes, see "Signal outcomes"; 422 for another period, side, origin or limit (`origin` defaults to `all`; no `limit`: every row, as before 2026-12-04); 400 `{"detail": {"code": "bad_cursor"}}` for a `before` that is not `<signal_time>:<id>` (see "Pages of rows") |
 | `GET /api/swing` | the next-swing view, see "Next swing" |
 | `GET /api/backtest` | the Phase 4 backtest summary, see "Backtest" |
+| `GET /api/analysis?window=30m\|1h\|4h` | the «Зах зээлийн шинжилгээ» panel: structure per timeframe, zones, the M15 targets with their hit probabilities, see "Market analysis"; `window` defaults to `1h`, 422 for another; 503 `{"detail": {"code": "analysis_unavailable"}}` with `Retry-After: 10` while no analysis has succeeded yet |
 | `POST /api/mt5-check` | compares MT5 prices typed by hand with the source's bid / ask, see "MT5 price check" |
 | `GET /api/mt5-checks` | the recent readings and the progress toward 20 readings in 6 hours |
 
@@ -1665,6 +1666,297 @@ false}` without a readable file.
 }
 ```
 
+## Market analysis (`GET /api/analysis?window=30m|1h|4h`, 2026-12-07)
+
+The «Зах зээлийн шинжилгээ» panel beside the chart (backend/app/analysis.py over core/structure.py
+and core/levelprob.py). It never creates, flips, blocks or grades a signal.
+
+- Candles: the server's own candle stores (the chart's, "Chart timeframes"): M1, M5, M15, M30, H1,
+  H4, D1 as far as the source gives or builds them. Closed candles only (the forming candle and a
+  candle whose final values are not confirmed yet are left out), and only those after the newest
+  hole (never across one; the same window `train_levelprob` builds its levels from). A timeframe
+  with fewer than 100 of them, or one the source cannot give, is listed with `supported: false` and
+  the reason.
+- Structure from confirmed swings (k = 2): a swing counts from the close of the k-th candle after
+  it (`confirmed_at`), a zone from its `known_at`; nothing is used before it was knowable.
+- Worked out on a thread of its own while the live feed runs (a check every 5 s; a timeframe is
+  asked again only when its next candle is due, worked out again only when its closed candles
+  changed); a request only reads the last answer. A candle that is due by the clock but not listed
+  as closed yet (the feed polls every 2 s; a stream-closed bar waits for REST) is asked for on every
+  check for 60 s (`GRACE_SECONDS`), only then less often (a quarter of the timeframe, 5 s to 300 s);
+  a timeframe whose next candle is still missing 60 s after it closed is marked `stale`. Never inside
+  the feed's loop: /api/candles, /api/state and the streams never wait for it, and its failure never
+  reaches them.
+- Targets: the nearest untaken confirmed swing high or non-broken bearish-zone low strictly above
+  the price (`up`) and the nearest untaken swing low or non-broken bullish-zone high strictly below it
+  (`down`), from M15 swings and zones (a swing that a closed candle reached after its confirmation is
+  no target). A set is made once per closed M15 candle, only while the feed is `ok` and at most 60 s
+  after the candle closed (`TARGET_MAX_AGE`); later, the candle gets no set of its own and the last
+  one stays, with its own `computed_at`. A set is the one a training example has for that close
+  (review 2026-12-07, round 2): levels known at the close (`levels_as_of`), the price is that M15
+  candle's close (`price_at_computation`, which also gives the distances and x; the feed's price when
+  the set was made is `price_live`, for display only), and the window is `[levels_as_of,
+  levels_as_of + window)` with the market-hours test on that window: the same minutes, price and
+  population as `train_levelprob`'s example at t = levels_as_of. The set is made a few seconds after
+  the close, so its first seconds may have traded already, exactly as in training. Until this fix the
+  window started at the first whole minute after the computation (a review measured on history: the
+  model's Brier 3.2% / 1.7% / 1.0% worse for 30 min / 1 h / 4 h against those labels, and about 245
+  trained decisions, some 480 examples, per window length marked market-closed live). A set's levels,
+  price and window are never changed afterwards; the next M15 close makes the next set (so the set on
+  show is replaced every 15 minutes, for every window). A side whose outcome is decided shows no
+  percentage (review round 3): on every check, the one that makes the set included, a side is
+  `reached` once a closed M1 candle that opened in `[window_start, now)` traded at or beyond it
+  (`levelprob.first_reach`: the rule of the settlement and of `levelprob.hit`, on the minutes so far),
+  or once the feed's fresh price (`ok`; its time is the check's less the tick's `age`, and only inside
+  the window) was at or beyond it; such a touch is kept for the set when the price comes back. Then
+  `prob` is null, `shown` false, `reason` / `why` "reached", `reached_at` the open time of that M1
+  candle (or the price's time), `reason_mn` «Үнэ энэ түвшинд хүрсэн: үр дүн тодорхой болсон тул
+  магадлал харуулахгүй»; every other side has `reached_at` null. The logged prediction rows stay exactly
+  as made at the close (they are scored from the close). A review measured on the history that about
+  23% of the targets shown were reached within the 15 minutes a set is on show, and their percentage had
+  stayed up for two thirds of that time. Once its window has ended, a set still on show is `expired` and
+  every side not reached has no percentage (`reason` "window_ended", «Цонх дууссан: энэ магадлал
+  хуучирсан»): its outcome is decided. Under status "error" or "insufficient" no set is shown (`targets`
+  null). While
+  the live feed runs every set is kept as shown (table `target_sets`, 7 days), market-closed windows
+  too, so after a restart within the same M15 candle the kept set of every window is shown again,
+  never a new one.
+- Probabilities: only from the fitted model file `data/levelprob_model.json`
+  (`TRADEPILOT_LEVELPROB_MODEL_PATH`, written by `python -m backend.scripts.train_levelprob --lookback
+  1500`, re-read when it changes; a file that fails `levelprob.check_model` (model version 2), or was
+  fitted under another level rule (`level_rule` must be `levelprob.LEVEL_RULE`: untaken swings, windows
+  the market is open through), under other market hours (`hours` must be `core.sessions.HOURS_LABEL`: the
+  examples are the windows open under those assumed hours, and the server marks `market_open`, hides
+  percentages and logs live rows by its own; a change of core/sessions.py changes that label and needs a
+  retraining), on levels of another timeframe, another k, another window of candles or another feed, is
+  not used). The window is the one the server builds its levels from:
+  `min(1500, TRADEPILOT_HISTORY_CANDLES)` (the feed keeps that many M15 candles; `model.lookback`). The
+  trainer's `--lookback` defaults to 1500 and never reads .env; with fewer history candles, train with
+  `--lookback` equal to them, else the file is refused (`invalid_model`). A probability is shown only where its distance
+  bin (x = distance / ATR14(M15)) had at least 200 training examples AND the window's walk-forward
+  Brier skill is at least 0; otherwise `prob` is null, `reason` "insufficient" and `reason_mn`
+  «Магадлал тооцоход өгөгдөл хүрэлцээгүй» (`why` says which part failed: no_model, no_skill,
+  few_examples, side_required, ...; `reason` and `why` are "market_closed" for a window the market is
+  closed in, "window_ended" for an expired set). `up` and `down` are separate probabilities: they need
+  not add up to 100%. No AI confidence is used anywhere.
+- Live record: while the live feed runs, each set whose window the market is open through is written
+  once per M15 candle and window to `data/level_predictions.db` (`TRADEPILOT_LEVEL_PREDICTIONS_PATH`,
+  its own SQLite file, table `predictions`: one row per side with computed_at, window, target, the
+  probability shown or NULL, x, model_trained_at, then hit / miss). A row is
+  settled after its window from the M1 candles of the same feed that open in
+  `[window_start, window_end)` (`window_start` = `levels_as_of`, the trainer's t, and `price` = the
+  M15 close: the same label as a training example). A window with a missing minute is `excluded` (gap), one whose M1
+  candles are no longer kept, or never came within a day, `excluded` (no_m1): nothing is guessed. The
+  live record is reported apart from the model's backtest record, counts this feed's rows only, and
+  only the rows made under the current model file (`model_trained_at`): a retrained model starts a
+  record of its own; `other_models` says how many settled rows of other models are not counted.
+  Beside the raw Brier score it gives the live skill against the current model's own base rate
+  (`brier_reference`: that window's `climatology` given to every scored row, as the walk-forward
+  record's reference; `skill` = 1 - brier / brier_reference) with a 95% interval from resampling whole
+  UTC weeks (Monday-based, by window start; 2000 draws, seed 0), because neighbouring rows overlap (a
+  4 h window spans 16 sets, two sides each) and the counts overstate the evidence. The interval
+  (`skill_lo`, `skill_hi`) is given only from 8 weeks on (null before: with 2 to 7 week blocks a
+  percentile bootstrap is no 95% interval; with 2 it only spans the two weekly skills) and is
+  approximate even then (a block bootstrap tends to be too narrow with few blocks). Reading rule, fixed
+  on 2026-12-07 before any live row existed (`levelprob.LIVE_MIN_WEEKS` 8, `LIVE_MIN_SCORED` 2000): a
+  window's live record is read only once it has scored rows in at least 8 different weeks and at least
+  2000 scored rows; then `verdict` is "confirmed" when the interval's lower end is above 0, else
+  "not_confirmed". Before that `verdict` is null: no conclusion.
+
+```
+{
+  "status": "ready" | "stale" | "insufficient" | "error",
+  "window": "30m" | "1h" | "4h",
+  "updated_at": int,                       # when the answer was made (the feed's clock; moves on every check)
+  "last_fresh_at": int | null,             # the last check with the feed ok and the newest M15 candle in time
+  "source": {"source", "symbol"},
+  "price": float | null,                   # the feed's price at updated_at (null while the feed is down)
+  "feed": "ok" | "late" | "down" | "starting",
+  "level_timeframe": "M15", "k": 2,
+  "timeframes": [{
+    "tf": "M1" | "M5" | "M15" | "M30" | "H1" | "H4" | "D1",
+    "supported": bool,
+    "reason": null | "not_available" | "unavailable" | "too_few_candles" | "hole" | "error",
+    "reason_mn": str | null,
+    "candles": int,                        # closed candles used: those after the newest hole
+    "as_of": int | null,                   # close time of the newest closed candle
+    "gaps": int,                           # breaks among all closed candles the store gave
+    "stale": bool,                         # the newest request failed, or the newest candle is overdue (60 s)
+    "structure": {"state": "up" | "down" | "sideways" | "insufficient", "reason", "reason_mn",
+                  "last_highs": [swing], "last_lows": [swing]},
+    "support": zone | null, "resistance": zone | null,   # core.structure.nearest at "price"
+    "zones": [zone]                        # up to 24: the newest 12 holding (untouched / tested) and 12 broken
+  }],
+  "higher": {"H1": state | null, "H4": state | null, "D1": state | null},
+  "conflict_mn": str | null,               # e.g. «H1 өсөх бүтэцтэй, M5 дээр богино хугацааны бууралт үргэлжилж байна»
+  "targets": null | {                      # null under "error" / "insufficient"
+    "window", "computed_at", "candle_time", "levels_as_of",
+    "price_at_computation",                # the M15 close at levels_as_of (the trainer's price)
+    "price_live": float | null,            # the feed's price at computed_at, display only
+    "atr", "window_start", "window_end",   # window_start = levels_as_of
+    "model_trained_at", "logged": bool, "market_open": bool,
+    "expired": bool,                       # the window has ended: no percentage on either side
+    "up": target | null, "down": target | null
+  },
+  "model": {"available": bool, "reason": null | "no_model" | "invalid_model", "trained_at", "data_range",
+            "tf_for_levels": "M15", "k": 2, "level_rule": str, "hours": str, "lookback": int,
+            "display_rule": {"min_bin_n": 200, "min_skill": 0.0},
+            "metrics": {"30m" | "1h" | "4h": {"n_test", "n_folds", "folds_with_skill", "purge_s", "brier",
+                        "brier_climatology", "skill", "base_rate_test", "eligible", "climatology",
+                        "sides": "pooled" | "split", "bins_shown"}},
+            "reliability": {"30m" | "1h" | "4h": [{"lo", "hi", "mean_predicted", "observed", "count"}]}},
+  "live_record": {"30m" | "1h" | "4h": {"settled", "hits", "brier", "scored", "pending", "excluded", "since",
+                                        "model_trained_at", "other_models", "brier_reference", "skill",
+                                        "skill_lo", "skill_hi", "weeks", "min_weeks", "min_scored",
+                                        "verdict": null | "confirmed" | "not_confirmed"}}
+}
+swing  = {"kind": "high" | "low", "time", "price", "confirmed_at"}
+zone   = {"side": "bullish" | "bearish", "tf", "low", "high", "swing_time", "known_at", "reason_mn",
+          "invalidation", "state": "untouched" | "tested" | "broken", "state_at"}
+target = {"price", "kind": "swing_high" | "swing_low" | "zone", "label_mn", "known_at", "distance_usd",
+          "distance_pct", "x", "prob": float | null, "n_examples", "shown": bool,
+          "reason": null | "insufficient" | "market_closed" | "window_ended" | "reached", "why", "reason_mn",
+          "reached_at": int | null}       # when the price reached it inside the window (reason "reached")
+```
+
+`status`: "error" while there are no M15 candles to work on; "insufficient" with fewer than 100
+closed M15 candles after the newest hole (no targets); "stale" when the feed is not `ok`, the newest request for M15
+candles or the last check failed (the last good answer is shown), the next M15 candle is still not
+listed 60 s after it closed, or the last check is older than 60 s; else "ready". `market_open` false:
+the window touches hours spot gold is closed under the assumed hours (`core.sessions`), so its sides
+show no probability (`reason` "market_closed", «Энэ цонх зах зээл хаалттай байж болох цагтай давхцаж
+байгаа тул (ойролцоо цагийн хуваарь) магадлал харуулахгүй»: "may be closed", as the hours are an estimate
+and one closed minute is enough) and the set is not logged (`logged` false). `targets` may belong to an earlier M15 candle while the feed was not `ok` at the
+newest close (see its `computed_at`); once its window is over it is `expired`. `live_record.brier`
+covers the settled rows whose probability was shown (`scored`); null without any. Bytes are made
+once per check, window and status.
+
+### The panel on the page (`frontend/static/app.js` "«Зах зээлийн шинжилгээ»", 2026-12-07)
+
+One card «Зах зээлийн шинжилгээ» («Туршилтын») on «Шууд самбар»: in the right column under the signal card on a
+desktop, with «Дараагийн мэдээ» and «Сүүлийн дохио» (`.live-lower`) in the left column right under the chart. The
+signal card and this card share one grid item (`.live-right`) spanning both rows (the workspace grid: "chart right"
+/ "lower right", rows auto 1fr), so the chart's row is the chart's height and the lower cards start right under it
+however tall the right column grows (review round 2: the earlier three-row grid opened 313 px under the chart at
+1920x1080 and 502 px with a stale box). Up to 1100 px, phones included, one column in the page order: chart, signal card, this card, the lower cards
+(the visual order is the DOM order, so keyboard and screen-reader order match the screen; the signal card stays
+right under the chart). No nested menus. The page works out no structure, zone or probability of its own: everything
+comes from the answer, checked first (`status`, `window` = the one asked for, `updated_at`, `timeframes` rows
+with `tf` and `supported`, `targets` null or an object); another shape is a failure, never empty.
+
+- Under the title: «Шинэчилсэн HH:MM · үнэ 4203.10 · Binance XAUUSDT» (`updated_at`, `price`, `source`); for a
+  "stale" answer «Сүүлд амжилттай HH:MM» instead (`last_fresh_at`, else the M15 row's `as_of`), never the time of
+  a check that found the feed down.
+- Top: «Том зураг» with H1 / H4 / D1 (`higher`: «Өсөх», «Буурах», «Хажуу», «—» when not worked out) and «Ойрын
+  бүс (M15)»: the nearer of the row's support and resistance to the price, its range, state and distance («үнэ
+  бүсийн дотор», «үнээс 9.30 доор / дээр») and the zone's `reason_mn`. The timeframe is the chart's interval
+  when the server analyses it, else M15. Without a current price (the feed down: `price` null, every support and
+  resistance null) it says «одоогийн ханш алга тул тооцоогүй», the cells «ханш алга» and a row click «…: одоогийн
+  ханш алга тул ойрын бүсийг тооцоогүй.»; «алга» only when there is a price and no holding zone on that side.
+- Middle: «Интервал бүрийн бүтэц», one row per timeframe M1 … D1: «Интервал | Бүтэц | Ойрын дэмжлэг | Ойрын
+  эсэргүүцэл | Товч үндэслэл» (the chart's interval; «Хугацааны цонх» below is the targets' window). A support shows its top edge, a resistance its bottom edge (the price where it
+  begins), each with its state («Хүрээгүй», «Шалгасан», «Эвдэрсэн», class `analysis-zone-state`, never the signal
+  card's `zone-state`; the full range in the cell's title). «Бүтэц»
+  is «Тооцоогүй» for `supported: false` and «Хүрэлцээгүй» for too few swings; both rows are dimmed. «Товч
+  үндэслэл» is short so the table fits the 380 px column: the structure codes in words («оргил ↑, ёроол ↑»,
+  `eh` / `el` as «=»), the swings confirmed against the two needed («оргил 1/2, ёроол 2/2»), or why there is
+  none («лаа 42/100», «тасалдал · лаа 60/100», «эх сурвалжид алга», «лаа ирээгүй», «тооцоолох алдаа»); the
+  server's full sentence is the cell's title, and the line under the table gives it for the chart's interval
+  («M15: Өсөх бүтэц: …»). The chart's interval is marked «графикт», a row whose newest candle request failed
+  «хуучирсан». Then `conflict_mn` in a warning box.
+- A row (its interval is a real button with `aria-pressed`; the row takes clicks too) switches the chart to that
+  interval and highlights the row's nearest support and resistance on it (drawn stronger, and kept inside the
+  price range), saying so in a status line («График H1 руу шилжлээ: ойрын дэмжлэг, эсэргүүцлийг тодруулав.»).
+  The same row again, on its interval, takes the highlight off. An interval the chart cannot show for this
+  source is refused in words. The highlight follows the row's nearest zones in each new answer, and so does
+  the row's message (`analysisRowMessage`): when the feed goes down and the row has no nearest zones it says
+  «График M15 дээр: одоогийн ханш алга тул ойрын бүсийг тооцоогүй.», and again «…ойрын дэмжлэг, эсэргүүцлийг
+  тодруулав.» when they come back. Another interval
+  from any other control (the interval menu, a signal) takes the highlight and the row's message away
+  (`analysisIntervalChanged`), so a row is pressed only while the chart shows its interval. The table's scroll
+  region (role region, tabindex 0) keeps the keyboard focus and its sideways scroll when the card is drawn again.
+- Bottom: «Зорилт ба хүрэх магадлал» with the window «30 мин / 1 цаг / 4 цаг» (apart from the chart's interval;
+  remembered in this browser as `tradepilot.analysis.window`, 1 цаг by default), «Тооцсон 16:30:05 · M15
+  хаалтын үнэ … (тэр үеийн ханш …) · цонх 16:30–17:30», and the targets «Зорилтот үнэ | Хүрэх магадлал | Үнэ хүртэлх зай | Түүхэн
+  жишээний тоо», one row up («Дээд») and one down («Доод»). A probability only where `shown` is true and `prob`
+  is a number from 0 to 1, in whole percent and never «0%» or «100%» («<1%», «>99%»); else «Магадлал тооцоход
+  өгөгдөл хүрэлцээгүй» (with «(энэ цонхонд загвар энгийн давтамжаас сайн биш)» when `why` is no_skill), the
+  market-closed words, «Хүрсэн HH:MM» for a side the price reached inside its window (`reason` "reached",
+  `reached_at`; its distance column shows «—», the server's `reason_mn` is the cell's title; also once the
+  window is over), or «Цонх дууссан» for the other sides of a set whose window is over (`expired`, or the
+  page's clock past `window_end`; a line says so and the table is dimmed). Under "insufficient" or "error" no
+  table is shown even when a set comes along. Up and down are separate numbers. The distance («12.40 USD»,
+  «үнийн 0.29%») is a column of its own, small and muted with a rule before it, never in the probability's
+  style. A side without a level: «Үнээс дээр (доор) батлагдсан түвшин алга». A level 5 ATR or more away (`x`
+  ≥ 5, always in the open-ended 3+ ATR bin) gets «маш хол түвшин: ийм зайд түүхэнд үүнээс ч цөөн удаа хүрсэн»
+  under its percentage: on the walk-forward test rows such levels were reached less often than the bin's
+  average in every window (docs/reports/2026-12-07-level-probability.md). The probability's column title
+  says the number is the whole day's average (New York 08–10 and 18–21 more often, 12–17 less often) and the
+  count's title that it is the whole bin's count.
+- A target row (its price is a button with `aria-pressed`) draws a dashed price line at the target («Зорилт ↑» /
+  «Зорилт ↓», width 1, the candles' teal / rose, its price on the axis, kept inside the price range); the same row
+  again removes it. The line follows that side to the next M15 set, and so does the click's message (the new
+  price, or «Дээд зорилт: энэ удаагийн багцад түвшин алга.»); a side without a level has none. While
+  another window loads or has failed (no target row to click) no line is drawn; it comes back with that window's
+  answer, still picked.
+- Two record lines, never blended (illustrative numbers): «Загварын түүхэн шалгалт (1 цаг, сар бүрийг өмнөх
+  саруудаар сургаж шалгасан): давуу байдал +0.36 (алдаа энгийн давтамжийнхаас 36%-иар бага) · шалгасан жишээ … ·
+  сургасан …» from `model.metrics` (a negative skill: «(энгийн давтамжаас муу): хувь харуулахгүй»; or «Магадлалын
+  загвар хараахан сургаагүй: хувь харуулахгүй.» / the invalid-file words) and «Шууд бүртгэл (энэ сервер, одоогийн
+  загвар, 1 цаг; түүхэн шалгалтаас тусдаа): 12 шийдэгдсэн · 7 хүрсэн · алдаа (Brier, бага нь сайн) 0.180 (12
+  магадлалтай) · давуу байдал +0.12 (…), 3 долоо хоног · хүлээгдэж буй 3 · хассан 1 · өмнөх загварын 5
+  зорилтыг энд тооцоогүй» from `live_record` (the current model's rows only; «одоогийн загвар» when
+  `model_trained_at` is set, the last part when `other_models` > 0). The week-block interval is shown only
+  from `min_weeks` weeks on, as «…, 95% (ойролцоо): +0.04…+0.21, 9 долоо хоног» (the server gives none before;
+  a stray one sent along with fewer weeks is not shown). Under it the reading rule in words, with how far the
+  record is: «Дүгнэлт хараахан хийхгүй: үүнд 8 долоо хоног, 2,000 магадлалтай зорилт хэрэгтэй; одоогоор 3
+  долоо хоног, 1,840 зорилт.» (`weeks`, `scored`; never «… зорилт хүрээгүй», which reads as "targets not hit"
+  right under «7 хүрсэн») until `verdict` is set, then «Дүгнэлт: … батлагдлаа» / «… батлагдсангүй», always with
+  «Дараалсан зорилтын цонх давхцдаг тул тоо нь бодит нотолгооноос их мэт харагдана.»
+- Visible notes (not in a tooltip): the probability is a walk-forward-checked frequency, not an AI confidence;
+  up and down need not add up to 100%; it is the whole day's average (New York 08–10 and 18–21 more often,
+  12–17 less often: the reports' "By time of day"); closed candles and confirmed swings only; a new set at every
+  M15 close, and a set once shown is never changed; a level reached inside its window shows «Хүрсэн HH:MM»
+  instead of a percentage; not a signal, not advice. The chart legend's target line: «Зорилт ↑ / ↓:
+  шинжилгээний зорилтын мөр дээр дарахад тасархай шугам» with a teal and a rose swatch (a timeframe row draws
+  no line).
+- States: «Ачаалж байна» before the first answer; never answered and a failure: an error line with «Дахин
+  оролдох» (503 `analysis_unavailable`: «Сервер шинжилгээг хараахан гаргаж амжаагүй байна (503).»); an earlier
+  answer and a failure: it stays, dimmed, under «Хуучирсан · сүүлд амжилттай HH:MM» (the page's last success);
+  `status` "stale": «Хуучирсан · сүүлд амжилттай HH:MM» with `last_fresh_at` (else the M15 `as_of`) and why (the
+  feed late / down / starting, else «Сервер шинжилгээг шинэчилж амжаагүй.»), dimmed; "error": «Шинжилгээ бэлэн
+  биш (M15): <the M15 row's reason_mn>. Зорилт, магадлал тооцоогүй.»; "insufficient": «M15 дээр (тасалдлаас хойш)
+  хаагдсан лаа 100-аас цөөн (19/100) тул зорилт, магадлал тооцоогүй.» by the M15 row's reason (hole or too few);
+  each with «Дахин оролдох».
+- On the chart, the zones of the interval on screen (M1, M5, M15, M30, H1, H4, D1; none on another interval, and
+  none while an interval loads) as translucent ranges under the candles, drawn by a series primitive on the
+  candle series (zOrder "bottom", canvas only: no element, no inline style): filled from `known_at`, the moment
+  the zone could be known, with a thin dotted outline back to its pivot candle (`swing_time`); to the right edge
+  while it holds, to the close that broke it (`state_at`) once broken, fainter. Untouched zones have solid edges,
+  tested and broken ones dashed; the state is written on each holding zone («Өсөх бүс · Шалгасан»), never on a
+  broken one (up to 12 of them a frame would write over the holding zones' words). Broken zones are drawn
+  first, the highlighted on top; an older answer draws them at half strength. The drawing runs under try / catch,
+  so a failure costs that frame's zones and never the candles. The chart legend names the zones and the target
+  line.
+- Requests: GET `/api/analysis?window=…` through `runPanelJob` while «Шууд самбар» shows: every 60 s, 5 s after
+  each M15 close, again every 10 s (6 times at most per close) while the answer's M15 `as_of` does not hold the
+  close the ticks showed, and at once for another window (also while an older request is on its way; only the
+  newest request's answer is taken, so a late answer never wins). The last answer of each window is kept:
+  choosing a window again shows its targets at once when it holds the same target set (`computed_at`,
+  `candle_time`) while the new one comes: the whole kept answer when it is not older than the one on show, else
+  only its targets inside the newer answer (timeframes, price, meta and the last-success time never go back).
+  The card's two parts are each drawn again only when what they show changes (`analysisViewKeys`): the status
+  line, the top and the timeframe table (`#analysis-body`) by the answer without `updated_at` (and without
+  `last_fresh_at` unless "stale"), the page's last success only while the latest request failed; the targets
+  and the records (`#analysis-targets`) by the set, the window, the status, the records and whether the set's
+  window is over by the page's clock (so «Цонх дууссан» comes in time also while the requests fail or the
+  server's thread serves one cached body). A poll that changes only the check's time redraws nothing, so a
+  reader's selection of a target price, a tooltip or a screen reader's place stays; a new price redraws the
+  body (the nearest zone's distance), never the target rows (their distances are from the M15 close). The meta
+  line and the status message are set on their own. The zones' list is made once per answer or interval
+  and the primitive maps up to 24 boxes per frame (12 holding, 12 broken). A failure is this panel's only:
+  the chart, the candles and the streams never wait for it.
+
 ## MT5 price check (`POST /api/mt5-check`, `GET /api/mt5-checks`)
 
 The owner reads XAUUSD's bid and ask in the MOT Capital MT5 terminal and
@@ -1897,6 +2189,64 @@ On the chart:
   candles again.
 - Signal markers sit on the candle that holds the signal's time, on every
   timeframe. The forecast exists on M15 only; another timeframe clears it.
+- «Зах зээлийн шинжилгээ» (2026-12-07): the zones of the interval on screen as
+  translucent ranges under the candles (a series primitive), filled from the
+  moment each became knowable, with its state in words, and the dashed line of a
+  target picked in the panel ("Market analysis", "The panel on the page").
+- «EMA 50 / 100» (2026-12-07, the owner's idea from his MT5 chart, XAUUSD
+  M10): a toggle beside «Туршилтын таамаг», off by default and remembered in
+  this browser (`tradepilot.chart.ema`). On, it draws two exponential moving
+  averages of the close over the candles of whatever interval is on screen:
+  EMA 50 in red #e53935 and EMA 100 in blue #4d7cff, solid, width 2 (the red
+  is deeper and more saturated than the down candles' rose #f47787: contrast
+  1.58:1 against it, 4.31:1 against the background; blue is apart from the
+  purple forecast). A view only: computed in the page from the candles
+  already loaded (no request); it never creates, flips, blocks or grades a
+  signal, and the live rule (M15 with the H1 filter, which already scores
+  close vs EMA200 and EMA20 vs EMA50) is unchanged. Whether a fast / slow EMA
+  rule helps is measured apart, and only the owner decides about the rule.
+  - The formula is the engine's (`backend/app/core/indicators.ema`): alpha
+    = 2 / (period + 1), seeded with the first close (not an SMA of the
+    first N), no value for the first period - 1 candles, so EMA 50 starts at
+    the 50th loaded candle and EMA 100 at the 100th. The seed is the oldest
+    loaded candle (the history is 1500 candles), so the oldest part of a line
+    depends on where the loaded history starts; the difference fades (after
+    300 candles EMA 100 keeps under 0.3% of it). The node tests compare the
+    page's sum with a plain reference loop and with `indicators.ema`.
+  - The newest point includes the forming candle, as MT5 draws it, and moves
+    with it until that candle closes. While only the newest candle moves, or
+    the next one opens, just the newest one or two points go through the
+    library's `update()`; a reload, an older candle's final values or another
+    display zone redraw the lines. An interval switch clears them at once and
+    the new interval's candles bring their own.
+  - With fewer than 101 candles loaded (`chart.bars`, not the candles in
+    view; W1 or the month intervals on a short history) neither line is drawn
+    and the note says so: «EMA 50 / 100 зурагдаагүй: W1 дээр <n> лаа байна,
+    дор хаяж 101 хэрэгтэй». 101 so that EMA 100 has at least two points (one
+    point alone draws nothing).
+  - No price label, no price line, no crosshair dot and no part in the price
+    scale: the candles alone decide the range in view, so turning the lines on
+    or off never moves the candles. In a strong trend or on a short «Харах
+    хүрээ» part of a line (most often EMA 100) can sit outside the range in
+    view; zooming out shows it. Letting the lines take part in the price scale,
+    as TradingView does, is a one-line change left to the owner. The volume
+    bars are added before the lines, so a line that reaches down into the
+    volume strip draws over the bars. EMA 100 is added first and EMA 50 over
+    it; the forecast's series come after, so the purple forecast draws over
+    both.
+  - The note beside the toggle («EMA 50 / 100 нуугдсан», «EMA 50 / 100 · H1
+    лааны хаалтаар», or why there is no line) and, while the lines are drawn,
+    a legend line for a beginner: the two colour keys and «Улаан EMA 50 цэнхэр
+    EMA 100-гаас дээгүүр байвал өсөх хандлага, доогуур байвал буурах хандлага.
+    Хоёр шугам хоёулаа хаалтын ханшийн экспоненциал дундаж (EMA): худалдан
+    авагч, худалдагчийг тусад нь хэмждэггүй. Огтлолцол ханшаас хоцорч гардаг:
+    ханш эргэсний дараа л харагдана. Зөвхөн харах зориулалттай: дохионы дүрэмд
+    нөлөөлөхгүй.» The words «Өсөх» / «Буурах» are the swing panel's. The
+    buyers / sellers clause is visible (not only in the toggle's tooltip, which
+    a phone never shows), because the owner reads red as buyers and blue as
+    sellers. Both sit in the chart's control row; full screen keeps the note
+    and the two colour keys and hides the long sentence (room for the chart on
+    a narrow window).
 
 The timeframe menu keeps its 18 timeframes, groups, stars and quick buttons.
 A timeframe this source cannot show stays in the menu, disabled, and says why
@@ -1929,7 +2279,7 @@ words; a horizontal scrolling row under 860 px) links the screens:
 
 | Hash | Screen | What it holds |
 | --- | --- | --- |
-| `#live` (default) | «Шууд самбар» | chart, signal card / swing tabs, «Дараагийн мэдээ», «Сүүлийн дохио», tiles |
+| `#live` (default) | «Шууд самбар» | chart, signal card / swing tabs, «Зах зээлийн шинжилгээ», «Дараагийн мэдээ», «Сүүлийн дохио», tiles |
 | `#history` | «Дохионы түүх» | the journal's simulated outcomes, the row dialog, the reference log fold |
 | `#research` | «Судалгаа» | backtest, E1, grades, the forecast's record |
 | `#calendar` | «Календарь» | the economic calendar, the event dialog, the AI digest fold |
@@ -1957,10 +2307,13 @@ across an interval change), the note «График H1 · дохио M15 дүр�
 interval is not the signal's, «Шууд ханш руу», full screen (Esc, the window
 fallback) and «Туршилтын таамаг» (off by default, remembered: a purple dashed
 overlay, M15 only, «давуу тал батлагдаагүй» when `better_than_baseline` is
-false, else «баталгаа биш» after the name «Туршилтын таамаг»). The right column: «Одоогийн дохио»
+false, else «баталгаа биш» after the name «Туршилтын таамаг»), with «EMA 50 / 100»
+beside it (off by default, remembered: two lines over the candles of any
+interval, a view only; "The page and the chart" below). The right column: «Одоогийн дохио»
 (what, why in one line, when it is checked again; the score, five conditions, H1
 score, RSI / ATR and the filter only in the closed «Үндэслэл» fold, remembered)
-and «Дараагийн swing». Under them «Дараагийн мэдээ» (with «Дэлгэрэнгүй», the
+and «Дараагийн swing», and under them «Зах зээлийн шинжилгээ» ("Market analysis" above, "The panel on the
+page"). Under the chart (in one column: after the analysis card) «Дараагийн мэдээ» (with «Дэлгэрэнгүй», the
 event's dialog, and «Календарь нээх →»), «Сүүлийн дохио»
 (`/api/outcomes?origin=announced&limit=3`, «Симуляц», «Бүх дохионы түүх →»; a
 row, or its time button, moves the chart to that signal unless its feed differs,
@@ -1968,7 +2321,8 @@ said in words) and the tiles (price, «Өнөөдрийн дохио» from the 
 and announced only, rule status). Chart colours (the canvas cannot read the CSS
 variables, so app.js repeats them): up candles #32c8ac, down #f47787, the
 forecast purple dashed, an old signal's focus lines lime (never purple), the
-current entry zone white.
+current entry zone white, «EMA 50 / 100» red #e53935 (EMA 50) and blue #4d7cff
+(EMA 100), both solid (app.js `EMA_COLOR`, styles.css `--ema-fast` / `--ema-slow`).
 
 «Дохионы түүх». Filters with visible names «Хугацаа», «Чиглэл», «Дохионы гарал»
 («Зөвхөн зарласан» by default). The counts always come from the server's `stats`
@@ -2045,7 +2399,8 @@ shows), the marker groups (`/api/outcomes?period=7d&side=all&origin=all`, every
 120 s), «Сүүлийн дохио» and today's count (every 60 s), `/api/swing` (every 120 s,
 after each M15 close and when the card's signal changes), `/api/news` (every 60 s
 and when the snapshot's news summary changes), `/api/stats` and E1 (every 120 s
-while «Судалгаа» shows), `/api/backtest` (once, then every 30 min). The MT5
+while «Судалгаа» shows), `/api/backtest` (once, then every 30 min), `/api/analysis` (while «Шууд
+самбар» shows: every 60 s, after each M15 close, at once for another window). The MT5
 readings list (`/api/mt5-checks`) is numbered too: «Тохиргоо» opening asks at
 most every 10 s, and a check that was saved (or perhaps saved, or answered with a
 body the page cannot read) asks again at once even while an older request is on

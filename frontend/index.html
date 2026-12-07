@@ -153,13 +153,21 @@
 </div>
 <div class="tool-group">
 <span id="forecast-label" class="tool-label">Туршилтын давхарга</span>
+<div class="layer-row">
 <button type="button" id="forecast-toggle" class="tool-btn forecast-toggle" aria-pressed="false" aria-describedby="forecast-note" title="M15 дээр дараагийн 4 лааны хаалтын туршилтын таамгийг нил ягаан тасархай шугамаар зурна. Дохио биш, зөвлөгөө биш.">
 <span class="swatch swatch-forecast" aria-hidden="true"></span>
 <span>Туршилтын таамаг</span>
 </button>
+<button type="button" id="ema-toggle" class="tool-btn ema-toggle" aria-pressed="false" aria-describedby="ema-note" title="Харагдаж буй интервалын лааны хаалтаас EMA 50 (улаан), EMA 100 (цэнхэр) шугамыг тооцож зурна. Сүүлийн цэг нь бүрэлдэж буй лаатай хамт хөдөлж, лаа хаагдахад тогтоно. Шугам нь хаалтын ханшийн дундаж: худалдан авагч, худалдагчийг тусад нь хэмждэггүй. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
+<span class="swatch swatch-ema" aria-hidden="true"></span>
+<span>EMA 50 / 100</span>
+</button>
+</div>
 </div>
 <p id="range-note" class="tool-note" hidden></p>
 <p id="forecast-note" class="tool-note">Туршилтын таамаг нуугдсан</p>
+<p id="ema-note" class="tool-note">EMA 50 / 100 нуугдсан</p>
+<p id="ema-legend" class="ema-legend" hidden><span class="key"><span class="swatch swatch-ema-fast" aria-hidden="true"></span><span>EMA 50</span></span><span class="key"><span class="swatch swatch-ema-slow" aria-hidden="true"></span><span>EMA 100</span></span><span class="ema-legend-text">Улаан EMA 50 цэнхэр EMA 100-гаас дээгүүр байвал өсөх хандлага, доогуур байвал буурах хандлага. Хоёр шугам хоёулаа хаалтын ханшийн экспоненциал дундаж (EMA): худалдан авагч, худалдагчийг тусад нь хэмждэггүй. Огтлолцол ханшаас хоцорч гардаг: ханш эргэсний дараа л харагдана. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.</span></p>
 </div>
 
 <div id="chart-notes" class="chart-notes" hidden></div>
@@ -196,6 +204,8 @@
 <span class="key"><span class="swatch swatch-zone" aria-hidden="true"></span><span>Орох бүс, хүчинтэй хугацаанд</span></span>
 <span class="key"><span class="swatch swatch-tp" aria-hidden="true"></span><span>TP</span></span>
 <span class="key"><span class="swatch swatch-sl" aria-hidden="true"></span><span>SL</span></span>
+<span class="key"><span class="swatch swatch-zone-bull" aria-hidden="true"></span><span class="swatch swatch-zone-bear" aria-hidden="true"></span><span>Өсөх / буурах бүс (шинжилгээ): Хүрээгүй, Шалгасан, Эвдэрсэн; бүс мэдэгдсэн мөчөөс эхэлж будагдана</span></span>
+<span class="key"><span class="swatch swatch-target" aria-hidden="true"></span><span class="swatch swatch-target-down" aria-hidden="true"></span><span>Зорилт ↑ / ↓: шинжилгээний зорилтын мөр дээр дарахад тасархай шугам</span></span>
 <span class="key"><span class="swatch swatch-forming" aria-hidden="true"></span><span>Бүрэлдэж буй лаа</span></span>
 <span class="key"><span class="swatch swatch-volume" aria-hidden="true"></span><span>Хэмжээ</span></span>
 <span class="key"><span class="swatch swatch-last" aria-hidden="true"></span><span>Үнийн тэнхлэг дээр: сүүлийн лааны хаалт · хаагдах хүртэл үлдсэн хугацаа (Bid / Ask биш; нарийн дэлгэц дээр хугацаа нь O H L C мөрөнд)</span></span>
@@ -205,6 +215,9 @@
 </div>
 </section>
 
+<!-- The right column on a desktop: the signal card, then «Зах зээлийн шинжилгээ» under it. One grid item, so its height never
+     sets the height of a row in the chart's column (the lower cards start right under the chart). -->
+<div class="live-right">
 <aside id="side" class="card side-card" aria-label="Дохио ба дараагийн swing">
 <div class="tabs" role="tablist" aria-label="Баруун талын самбар">
 <button type="button" role="tab" id="tab-signal" class="tab" data-tab="signal" aria-controls="signal" aria-selected="true">Одоогийн дохио<span id="tab-signal-dot" class="tab-dot" aria-hidden="true" hidden></span></button>
@@ -253,8 +266,35 @@
 </section>
 </aside>
 
+<!-- «Зах зээлийн шинжилгээ» (GET /api/analysis): the right column under the signal card; under the signal card in one column up to 1100 px. -->
+<section id="analysis" class="card panel analysis-card" aria-labelledby="analysis-title">
+<div class="panel-head">
+<h2 id="analysis-title" class="label">Зах зээлийн шинжилгээ</h2>
+<span class="tag tag-warn" title="Батлагдсан оргил, ёроол, бүс ба түүхэн давтамж: дохио биш, зөвлөгөө биш">Туршилтын</span>
+</div>
+<p id="analysis-meta" class="panel-note analysis-meta"></p>
+<div id="analysis-body" class="analysis-body">
+<div class="empty">Ачаалж байна</div>
+</div>
+<p id="analysis-msg" class="result" role="status"></p>
+<h3 class="analysis-sub">Зорилт ба хүрэх магадлал</h3>
+<div class="analysis-window-row">
+<span id="analysis-window-label" class="filter-label">Хугацааны цонх (графикийн интервалаас тусдаа)</span>
+<div id="analysis-window" class="segmented seg-small" role="group" aria-labelledby="analysis-window-label">
+<button type="button" data-window="30m" aria-pressed="false">30 мин</button>
+<button type="button" data-window="1h" aria-pressed="true">1 цаг</button>
+<button type="button" data-window="4h" aria-pressed="false">4 цаг</button>
+</div>
+</div>
+<div id="analysis-targets" class="analysis-targets">
+<div class="empty">Ачаалж байна</div>
+</div>
+<p class="panel-note">Магадлал: ижил зайтай (ATR-аар) түүхэн тохиолдолд цонхны дотор хүрсэн давтамж, walk-forward шалгалттай (сар бүрийг өмнөх саруудаар сургаж шалгасан); AI-ийн итгэл биш. Зай, магадлал нь M15 хаалтын үнээс. Дээд, доод магадлал тус тусдаа: нийлбэр нь 100% байх албагүй. Магадлал нь өдрийн бүх цагийн дундаж: Нью-Йоркийн цагаар 08–10 (АНУ-ын өглөө) ба 18–21 цагт түвшинд үүнээс олон удаа, 12–17 цагт цөөн удаа хүрдэг байсан. Зөвхөн хаагдсан лаа, батлагдсан оргил, ёроол ашиглана; M15 лаа хаагдах бүрт шинэ зорилт гарна, гарсан зорилтыг дараа нь өөрчлөхгүй. Цонхны дотор үнэ түвшинд хүрвэл хувийн оронд «Хүрсэн HH:MM» гэж бичнэ. Дохио биш, зөвлөгөө биш.</p>
+<p class="panel-note">Интервалын мөр: график тэр интервалд шилжиж ойрын бүсийг тодруулна. Зорилтын мөр: график дээр тасархай шугам; дахин дарвал арилгана.</p>
+</section>
 </div>
 
+<!-- Under the chart, in its column on a desktop: the next news and the newest signals. -->
 <div class="live-lower">
 <section id="news-tile" class="card tile news-card" aria-labelledby="news-tile-title">
 <h2 id="news-tile-title" class="tile-label">Дараагийн мэдээ</h2>
@@ -280,6 +320,8 @@
 <p class="panel-note">Сервер тэр даруй зарласан сүүлийн 3 дохио (журналаас), симуляцын төлөвтэй: бодит арилжаа биш. Мөр дээр дарвал график тэр дохионы цаг руу очиж орох бүс, TP, SL-ийг зурна.</p>
 <a class="card-link" href="#history">Бүх дохионы түүх →</a>
 </section>
+</div>
+
 </div>
 
 <section class="tiles" aria-label="Гол үзүүлэлтүүд">

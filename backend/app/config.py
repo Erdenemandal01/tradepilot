@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     # No file: no forecast is shown.
     forecast_model_path: str = "data/forecast_model.json"
 
+    # The «Зах зээлийн шинжилгээ» panel (GET /api/analysis, backend/app/analysis.py). The level-hit model
+    # written by `python -m backend.scripts.train_levelprob` (no file: no percentages, re-read when it
+    # changes) and the live prediction log (SQLite, its own file; written only while the live feed runs).
+    # Neither is in git (data/ is ignored).
+    levelprob_model_path: str = "data/levelprob_model.json"
+    level_predictions_path: str = "data/level_predictions.db"
+
     # The signal journal (SQLite, standard library): one row per sent signal with its simulated
     # outcome ("Симуляц"). It survives a restart. Not in git (data/ is ignored).
     journal_path: str = "data/signals.db"

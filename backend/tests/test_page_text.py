@@ -2141,7 +2141,7 @@ def test_the_keyboard_stays_near_a_button_that_goes_away_in_node(tmp_path):
     tree_retries = [n for n in TREE.nodes if n["tag"] == "button" and n["text"].strip() == "Дахин оролдох"]
     assert tree_retries and all("retry-btn" in n["attrs"].get("class", "").split() for n in tree_retries)
     built = re.findall(r"el\('button', '([^']*)', 'Дахин оролдох'\)", APP)
-    assert len(built) == 4 and all("retry-btn" in c.split() for c in built)
+    assert len(built) == 5 and all("retry-btn" in c.split() for c in built)  # 5: «Зах зээлийн шинжилгээ» (analysisBox)
     assert "document.addEventListener('click', onRetryClick, true);" in APP
     # «Цааш» is never disabled (that drops the focus): aria-disabled while it loads; the first new row takes the focus.
     render = js_part("renderOutcomes")

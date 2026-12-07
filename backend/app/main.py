@@ -38,6 +38,7 @@ from pydantic import BaseModel, StrictBool, StrictFloat, StrictInt, StrictStr
 from backend.app import __version__, auth
 from backend.app import journal as jr
 from backend.app import mt5check
+from backend.app.analysis import WINDOW_SECONDS, AnalysisService, level_window
 from backend.app.chart import ChartCandles, ChartUnavailable
 from backend.app.config import Settings, get_settings
 from backend.app.datasource import DataSource, DataSourceError, make_source
@@ -462,6 +463,20 @@ def create_app(
         # The chart's own live stream. The feed never reads it: signals stay on REST polling.
         stream=settings.chart_stream,
     )
+    # The «Зах зээлийн шинжилгээ» panel: worked out on its own thread from the chart's candle stores, never
+    # inside the feed's loop; predictions are written and settled only while the live feed runs.
+    analysis = AnalysisService(
+        chart.candles,
+        chart.timeframes,
+        feed.tick,
+        feed.now,
+        source=(price_source.name, price_source.symbol),
+        model_path=settings.levelprob_model_path,
+        log_path=settings.level_predictions_path,
+        live=lambda: feed.running,
+        # The M15 candles the levels come from (the feed keeps history_candles): a model fitted on another window is refused.
+        level_window=level_window(settings.history_candles),
+    )
     throttle = auth.Throttle()
     login_lock = threading.Lock()
     secret = settings.session_secret.get_secret_value()
@@ -493,9 +508,12 @@ def create_app(
             digest_threads.append(threading.Thread(target=digest.run, args=(stop,), name="digest", daemon=True))
             for worker in digest_threads:
                 worker.start()
+        analysis_thread = None
         if feed_on:
             thread = threading.Thread(target=feed.run, args=(stop,), name="live-feed", daemon=True)
             thread.start()
+            analysis_thread = threading.Thread(target=analysis.run, args=(stop,), name="analysis", daemon=True)
+            analysis_thread.start()
         undo = end_streams_on_exit(feed, chart)
         try:
             yield
@@ -506,6 +524,9 @@ def create_app(
             feed.close()
             if thread is not None:
                 thread.join(timeout=5)
+            if analysis_thread is not None:
+                analysis_thread.join(timeout=2)  # a candle request in flight ends by its own timeout (daemon thread)
+            analysis.close()
             if calendar_thread is not None:
                 calendar_thread.join(timeout=2)  # a request in flight ends by its own timeout (daemon thread)
             for worker in digest_threads:
@@ -535,6 +556,7 @@ def create_app(
     app.state.news = news_filter
     app.state.digest = digest
     app.state.headlines = headlines
+    app.state.analysis = analysis
     app.state.build = frontend.build
 
     @app.exception_handler(RequestValidationError)
@@ -873,6 +895,23 @@ def create_app(
     def backtest() -> dict[str, Any]:
         """The Phase 4 backtest summary for the dashboard, or {available: false}."""
         return backtest_view.block()
+
+    @api.get("/analysis")
+    def market_analysis(window: str = "1h") -> Response:
+        """The «Зах зээлийн шинжилгээ» panel (docs/WEB.md "Market analysis"). It never changes a signal.
+
+        Read from the answer the analysis thread made last (strict JSON bytes); a failure here costs this
+        route only: 503 analysis_unavailable while no analysis has succeeded yet."""
+        if window not in WINDOW_SECONDS:
+            raise HTTPException(status_code=422, detail="window 30m, 1h or 4h")
+        try:
+            body = analysis.payload(window)
+        except Exception as error:  # noqa: BLE001 - never another route's problem
+            log.warning("analysis: not available: %s", type(error).__name__)
+            raise HTTPException(
+                status_code=503, detail={"code": "analysis_unavailable"}, headers={"Retry-After": "10"}
+            ) from None
+        return Response(body, media_type="application/json")
 
     @api.post("/mt5-check")
     def mt5_check(body: Mt5CheckBody, request: Request) -> Any:
