@@ -147,7 +147,10 @@ Signals only. Full plan: docs/PLAN.md.
   (Fed / BLS RSS, data/news_headlines.db), backend/app/news/digest.py (hourly slot, Gemini adapter from the docs,
   server-side checks, data/news_digests.db), core/grade.py (pure). Grades are fixed at the decision and stored in
   the journal (schema 4; older rows B "before_phase8"); grades are measured only from now on (/api/stats by_grade).
-  Not done: a real digest with the owner's key. Do not start Phase 6 unasked.
+  First real digests with the owner's OpenAI key: 2026-12-07, 5 slots ready (05, 06, 07, 11, 12 UTC; gpt-6-luna; all
+  neutral, each from one BLS headline); the other slots logged to 2026-12-09 were no_evidence (no request sent), no
+  errors. Not done: Phase 8's acceptance (an hourly digest while the server runs without gaps) and any measure of
+  whether grades relate to outcomes. Do not start Phase 6 unasked.
 - Market-analysis panel (2026-12-07, owner's request, experimental; backend/app/analysis.py, core/structure.py,
   core/levelprob.py, GET /api/analysis, docs/WEB.md "Market analysis"): per-timeframe structure from confirmed swings
   (HH/HL, LH/LL), bullish/bearish zones (untouched / tested / broken), and level-hit probabilities for 30 min / 1 h /

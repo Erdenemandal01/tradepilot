@@ -423,18 +423,22 @@ project" (the key is recognised; that Google project needs billing). The same
 day, at the owner's request, a second provider was added: OpenAI's Responses
 API with strict Structured Outputs (`OpenAIDigestProvider`, default model
 `gpt-6-luna`, `store` false, reasoning effort low, no temperature, built from
-OpenAI's docs read 2026-12-04; tested only against answers in the documented
-shape: NO request was ever sent to OpenAI). `TRADEPILOT_DIGEST_PROVIDER=auto`
+OpenAI's docs read 2026-12-04; its tests use answers in the documented shape
+only, never OpenAI). `TRADEPILOT_DIGEST_PROVIDER=auto`
 (default) uses OpenAI when `TRADEPILOT_OPENAI_API_KEY` is set, else Gemini; a
 provider never uses the other's key; the daily cap, slots, checks and grades are
-unchanged. Still open for Phase 8's acceptance: a real hourly digest with the
-owner's key (OpenAI).
+unchanged. The owner added his OpenAI key; the first real digests came on
+2026-12-07: 5 slots ready (gpt-6-luna, all neutral, each from one BLS headline),
+the other slots logged to 2026-12-09 no_evidence (no request sent), no errors.
+Still open for Phase 8's acceptance: an hourly digest while the server runs
+without gaps (it runs only while the owner's PC is on and he is logged in).
 
 Status: Phases 0, 1, 2 and 4 are done (Phase 4 on 2026-11-24, waiting for the
 owner's review of the gate); Phase 5 is built, server and page (above), with a
 real run of a calendar provider (official) on the server and the H1 backtest
 still open; Phase 8 is built
-with fakes (above): Gemini refused the owner's key (403, billing), OpenAI added 2026-12-04, its key pending. Phase 3 code is done (2026-11-11); its
+with fakes (above): Gemini refused the owner's key (403, billing); OpenAI added 2026-12-04 with the owner's key,
+first real digests 2026-12-07. Phase 3 code is done (2026-11-11); its
 acceptance checks wait on the owner: a 24-hour collection run
 (`collect_candles` then `check_candles`) and 20 MT5 readings
 (`compare_prices`, then `--report`). Then a source is chosen.
