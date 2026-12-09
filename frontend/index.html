@@ -163,11 +163,47 @@
 <span>EMA 50 / 100</span>
 </button>
 </div>
+<div id="chart-layers" class="layer-row layer-toggles" role="group" aria-label="Шинжилгээний давхарга: график дээр асаах, унтраах (зөвхөн харах)">
+<button type="button" id="layer-zones" class="tool-btn layer-toggle" data-layer="zones" aria-pressed="true" aria-describedby="layer-note" title="«Зах зээлийн шинжилгээ»-ний өсөх, буурах бүсийг график дээр зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
+<span class="swatch swatch-layer-zones" aria-hidden="true"></span>
+<span>Бүс</span>
+</button>
+<button type="button" id="layer-ob" class="tool-btn layer-toggle" data-layer="ob" aria-pressed="false" aria-describedby="layer-note" title="Захиалгын блок (Order block, OB): бүтэц эвдэхээс өмнөх сүүлийн эсрэг лааны мужийг зураасласан хайрцгаар зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
+<span class="swatch swatch-layer-ob" aria-hidden="true"></span>
+<span>Захиалгын блок (OB)</span>
+</button>
+<button type="button" id="layer-fvg" class="tool-btn layer-toggle" data-layer="fvg" aria-pressed="false" aria-describedby="layer-note" title="Үнийн цоорхой (Fair value gap, FVG): гурван лааны дунд үлдсэн цоорхойг нимгэн хайрцгаар зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
+<span class="swatch swatch-layer-fvg" aria-hidden="true"></span>
+<span>Үнийн цоорхой (FVG)</span>
+</button>
+<button type="button" id="layer-structure" class="tool-btn layer-toggle" data-layer="structure" aria-pressed="false" aria-describedby="layer-note" title="Бүтэц (BOS / CHoCH): лаа өмнөх оргил, ёроолоос цааш хаагдсан түвшинг богино шугамаар зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
+<span class="swatch swatch-layer-structure" aria-hidden="true"></span>
+<span>Бүтэц (BOS&nbsp;/&nbsp;CHoCH)</span>
+</button>
+<button type="button" id="layer-liquidity" class="tool-btn layer-toggle" data-layer="liquidity" aria-pressed="false" aria-describedby="layer-note" title="Хөрвөх чадвар (Liquidity): тэнцүү оргил, ёроол, өмнөх өдрийн болон Азийн сессийн оргил, ёроолыг цэгэн шугамаар, давж буцсан лааг жижиг тэмдгээр зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
+<span class="swatch swatch-layer-liquidity" aria-hidden="true"></span>
+<span>Хөрвөх чадвар (Liquidity)</span>
+</button>
+<button type="button" id="layer-killzones" class="tool-btn layer-toggle" data-layer="killzones" aria-pressed="false" aria-describedby="layer-note" title="Идэвхтэй цаг (Kill zone): Азийн, Лондонгийн, Нью-Йоркийн идэвхтэй цагийг бүдэг босоо зурвасаар зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
+<span class="swatch swatch-layer-killzones" aria-hidden="true"></span>
+<span>Идэвхтэй цаг (Kill&nbsp;zone)</span>
+</button>
+</div>
 </div>
 <p id="range-note" class="tool-note" hidden></p>
 <p id="forecast-note" class="tool-note">Туршилтын таамаг нуугдсан</p>
 <p id="ema-note" class="tool-note">EMA 50 / 100 нуугдсан</p>
 <p id="ema-legend" class="ema-legend" hidden><span class="key"><span class="swatch swatch-ema-fast" aria-hidden="true"></span><span>EMA 50</span></span><span class="key"><span class="swatch swatch-ema-slow" aria-hidden="true"></span><span>EMA 100</span></span><span class="ema-legend-text">Улаан EMA 50 цэнхэр EMA 100-гаас дээгүүр байвал өсөх хандлага, доогуур байвал буурах хандлага. Хоёр шугам хоёулаа хаалтын ханшийн экспоненциал дундаж (EMA): худалдан авагч, худалдагчийг тусад нь хэмждэггүй. Огтлолцол ханшаас хоцорч гардаг: ханш эргэсний дараа л харагдана. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.</span></p>
+<p id="layer-note" class="tool-note">Давхарга: шинжилгээ ачаалж байна</p>
+<div id="layer-legend" class="layer-legend">
+<p id="layer-legend-zones" class="layer-legend-line"><span class="swatch swatch-layer-zones" aria-hidden="true"></span><span class="layer-legend-key">Бүс</span><span class="layer-legend-text">: ханш өмнө нь эргэж байсан үнийн муж (өсөх / буурах). Ханш энд дахин зогсож магадгүй, заавал биш. Зөвхөн харах, дохио биш.</span></p>
+<p id="layer-legend-ob" class="layer-legend-line" hidden><span class="swatch swatch-layer-ob" aria-hidden="true"></span><span class="layer-legend-key">Захиалгын блок (OB)</span><span class="layer-legend-text">: бүтэц эвдэхийн өмнөх сүүлийн эсрэг лаа, зураасласан хайрцаг (цэнхэр ↑, ягаан ↓). Ханш энд буцаж ирж магадгүй гэж үздэг; эвдэрсэн нь бүдэг. Зөвхөн харах, дохио биш.</span></p>
+<p id="layer-legend-fvg" class="layer-legend-line" hidden><span class="swatch swatch-layer-fvg" aria-hidden="true"></span><span class="layer-legend-key">Үнийн цоорхой (FVG)</span><span class="layer-legend-text">: гурван лааны дунд ханш хурдан өнгөрч, арилжаа бага болсон муж. Ханш түүнийг нөхөж магадгүй гэж үздэг; нөхөгдсөн нь бүдэг. Зөвхөн харах, дохио биш.</span></p>
+<p id="layer-legend-structure" class="layer-legend-line" hidden><span class="swatch swatch-layer-structure" aria-hidden="true"></span><span class="layer-legend-key">Бүтэц (BOS / CHoCH)</span><span class="layer-legend-text">: лаа өмнөх оргил эсвэл ёроолоос цааш хаагдсан түвшин. BOS: чиг үргэлжилсэн; CHoCH (тасархай): эсрэг чиглэлийн анхны эвдрэл, чиг эргэж болзошгүй. Зөвхөн харах, дохио биш.</span></p>
+<p id="layer-legend-liquidity" class="layer-legend-line" hidden><span class="swatch swatch-layer-liquidity" aria-hidden="true"></span><span class="layer-legend-key">Хөрвөх чадвар (Liquidity)</span><span class="layer-legend-text">: stop-loss олноор хуримтлагддаг гэж үздэг түвшин (BSL / SSL: тэнцүү оргил / ёроол; PDH / PDL: өмнөх өдрийн оргил / ёроол; Азийн оргил / ёроол: Азийн сессийн). ✕: ханш давсан цэг; ▼ ▲: давж буцсан лаа (түвшнийг давчихаад буцаж хаагдсан; sweep, stop hunt). Зөвхөн харах, дохио биш.</span></p>
+<p id="layer-legend-killzones" class="layer-legend-line" hidden><span class="swatch swatch-layer-killzones" aria-hidden="true"></span><span class="layer-legend-key">Идэвхтэй цаг (Kill zone)</span><span class="layer-legend-text">: Нью-Йоркийн цагаар Ази 20:00–00:00, Лондон 02:00–05:00, Нью-Йорк 07:00–10:00; ихэвчлэн хөдөлгөөн идэвхждэг цаг. H1 ба түүнээс богино интервал дээр. Зөвхөн харах, дохио биш.</span></p>
+<p id="layer-legend-smc" class="layer-legend-line layer-legend-text" hidden>Захиалгын блок, үнийн цоорхой, бүтэц, хөрвөх чадвар, идэвхтэй цаг нь Smart Money Concepts (SMC)-ийн ойлголт: түгээмэл боловч ашиг өгдөг нь нотлогдоогүй. Дохиог үүсгэхгүй, өөрчлөхгүй.</p>
+</div>
 </div>
 
 <div id="chart-notes" class="chart-notes" hidden></div>

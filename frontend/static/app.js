@@ -87,6 +87,9 @@
     range: 'tradepilot.chart.range', // «Харах хүрээ»: '6h' | '1d' | '2d' | '5d' | 'all'; none: the default zoom
     forecast: 'tradepilot.chart.forecast', // '1': «Туршилтын таамаг» is drawn (off by default)
     ema: 'tradepilot.chart.ema', // '1': «EMA 50 / 100» is drawn over the candles (off by default)
+    // + a chart layer's name (LAYERS: 'zones', 'ob', 'fvg', 'structure', 'liquidity', 'killzones'): '1' drawn, '0'
+    // hidden; none kept: the layer's default («Бүс» on, the rest off)
+    layer: 'tradepilot.chart.layer.',
     reasons: 'tradepilot.side.reasons', // '1': «Үндэслэл» under the signal card is open (closed by default)
     tab: 'tradepilot.side.tab', // 'swing' | 'signal': the right panel's open tab
     swingLines: 'tradepilot.swing.lines', // '1': the swing levels are drawn on the chart
@@ -2746,6 +2749,7 @@
       });
       safe(initPriceLabel);
       safe(initAnalysisZones); // «Зах зээлийн шинжилгээ»: the interval's zones under the candles (a series primitive)
+      safe(initSmcLayers); // the chart layers «Захиалгын блок (OB)» .. «Идэвхтэй цаг (Kill zone)», off until turned on
       safe(function () {
         // Whether the newest candle is in view decides the «Шууд ханш руу» button.
         chart.api.timeScale().subscribeVisibleLogicalRangeChange(function () {
@@ -8005,7 +8009,8 @@
    *   series primitive, drawn on the canvas: no element, no inline style): filled from known_at (the moment the
    *   zone could be known; a thin dotted outline back to its pivot candle), to the right edge while it holds, to
    *   the close that broke it once broken; the holding ones with their state in words («Хүрээгүй», «Шалгасан»), the
-   *   broken ones faint and dashed without words (up to 12 holding and 12 broken zones a frame).
+   *   broken ones faint and dashed without words (up to 12 holding and 12 broken zones a frame). Only while the
+   *   «Бүс» layer toggle is on (on by default; the chart layers below drawAnalysisZones).
    * - Asked for while «Шууд самбар» shows: every 60 s, 5 s after each M15 close (panelDue), again every 10 s (6 times
    *   at most) while the answer does not hold that close yet, and at once for another window. Only the newest
    *   request's answer is taken (runPanelJob), so a late answer never wins. The last answer of each window is kept:
@@ -8103,6 +8108,8 @@
     linesKey: '',
     lineLevels: null, // {min, max} of those lines
     levels: null, // {min, max} kept inside the chart's price range (allLevels): the highlight and the lines
+    zonesOn: true, // the «Бүс» layer toggle (syncLayers): off, no zone is drawn and a row click says so
+    afterSync: null, // run after every syncAnalysisZones: the other chart layers of the same answer (syncSmcLayers)
   };
 
   function wantsAnalysis() {
@@ -8988,6 +8995,9 @@
 
   /* What a row's highlight did, in words: which of the row's nearest zones are drawn stronger, or why none is. */
   function analysisRowWhat(row, next, data) {
+    if (next.sides.length && !analysisChart.zonesOn) {
+      return 'ойрын бүс байгаа ч «Бүс» давхарга унтраалттай тул зурагдаагүй.';
+    }
     if (next.sides.length === 2) {
       return 'ойрын дэмжлэг, эсэргүүцлийг тодруулав.';
     }
@@ -9095,7 +9105,7 @@
     let min = Infinity;
     let max = -Infinity;
     const hot = analysisChart.highlight;
-    for (const levels of [hot && hot.tf === chart.tf ? hot : null, analysisChart.lineLevels]) {
+    for (const levels of [hot && hot.tf === chart.tf && analysisChart.zonesOn ? hot : null, analysisChart.lineLevels]) {
       if (levels && isNum(levels.min) && isNum(levels.max)) {
         min = Math.min(min, levels.min);
         max = Math.max(max, levels.max);
@@ -9199,49 +9209,59 @@
 
   /* The zones of the interval on screen from the answer (none while another interval loads), in drawing order. */
   function syncAnalysisZones() {
-    if (analysisChart.highlight) {
-      analysisChart.highlight = analysisHighlight(analysisChart.highlight.tf); // the row's nearest zones of this answer
-      analysisRowMessage(); // ... and the row click's message says what is drawn now
-    }
-    const hot = analysisChart.highlight;
-    const zones = [];
-    const row = chart.series && chart.loadedTf === chart.tf ? analysisRowOf(analysisJob.data, chart.tf) : null;
-    if (row && row.supported && Array.isArray(row.zones)) {
-      for (const z of row.zones) {
-        if (!zoneOk(z) || (typeof z.tf === 'string' && z.tf !== chart.tf)) {
-          continue;
-        }
-        const broken = z.state === 'broken';
-        if (broken && !isNum(z.state_at)) {
-          continue; // a broken zone is drawn up to the close that broke it, or not at all
-        }
-        zones.push({
-          side: z.side,
-          state: z.state,
-          low: z.low,
-          high: z.high,
-          start: isNum(z.swing_time) && z.swing_time <= z.known_at ? z.swing_time : z.known_at,
-          known: z.known_at,
-          end: broken ? z.state_at : null,
-          hot: Boolean(hot) && hot.tf === chart.tf && hot.keys.indexOf(zoneKey(z)) !== -1,
+    try {
+      if (analysisChart.highlight) {
+        // A failure here costs the highlight only, never this interval's zones or the layers below.
+        safe(function () {
+          analysisChart.highlight = analysisHighlight(analysisChart.highlight.tf); // the row's nearest zones of this answer
+          analysisRowMessage(); // ... and the row click's message says what is drawn now
         });
       }
-      // Broken ones first (faint, in the past), then the holding ones, the highlighted on top.
-      zones.sort(function (a, b) {
-        return zoneRank(a) - zoneRank(b);
-      });
-    }
-    updateAnalysisLevels();
-    const dim = analysisStale();
-    const key = JSON.stringify([zones, dim]);
-    if (key === analysisChart.key) {
-      return;
-    }
-    analysisChart.key = key;
-    analysisChart.zones = zones;
-    analysisChart.dim = dim;
-    if (analysisChart.redraw) {
-      analysisChart.redraw();
+      const hot = analysisChart.highlight;
+      const zones = [];
+      const row = chart.series && chart.loadedTf === chart.tf ? analysisRowOf(analysisJob.data, chart.tf) : null;
+      if (row && row.supported && Array.isArray(row.zones) && analysisChart.zonesOn) {
+        for (const z of row.zones) {
+          if (!zoneOk(z) || (typeof z.tf === 'string' && z.tf !== chart.tf)) {
+            continue;
+          }
+          const broken = z.state === 'broken';
+          if (broken && !isNum(z.state_at)) {
+            continue; // a broken zone is drawn up to the close that broke it, or not at all
+          }
+          zones.push({
+            side: z.side,
+            state: z.state,
+            low: z.low,
+            high: z.high,
+            start: isNum(z.swing_time) && z.swing_time <= z.known_at ? z.swing_time : z.known_at,
+            known: z.known_at,
+            end: broken ? z.state_at : null,
+            hot: Boolean(hot) && hot.tf === chart.tf && hot.keys.indexOf(zoneKey(z)) !== -1,
+          });
+        }
+        // Broken ones first (faint, in the past), then the holding ones, the highlighted on top.
+        zones.sort(function (a, b) {
+          return zoneRank(a) - zoneRank(b);
+        });
+      }
+      updateAnalysisLevels();
+      const dim = analysisStale();
+      const key = JSON.stringify([zones, dim]);
+      if (key !== analysisChart.key) {
+        analysisChart.key = key;
+        analysisChart.zones = zones;
+        analysisChart.dim = dim;
+        if (analysisChart.redraw) {
+          analysisChart.redraw();
+        }
+      }
+    } finally {
+      // The other chart layers follow the same answer and interval (syncSmcLayers), even when a step above failed
+      // (the highlight, the row message, the levels): never the old interval's items at the new interval's places.
+      if (analysisChart.afterSync) {
+        safe(analysisChart.afterSync);
+      }
     }
   }
 
@@ -9288,16 +9308,27 @@
 
   /* A zone's box in media pixels ({x0: its pivot candle, x1: known_at, x2: its end, top, bottom}), or null. */
   function zoneBox(z, scale, series, width) {
+    // The library places whole logical indexes only (a fraction gives 0): a moment between two candles (zoneLogical
+    // in a hole, e.g. a close before the weekend) goes between their two places, as logicalX does for the layers.
+    const toX = function (at) {
+      if (at === null) {
+        return null;
+      }
+      const base = Math.floor(at);
+      const x = scale.logicalToCoordinate(base);
+      if (at === base || !isNum(x)) {
+        return x;
+      }
+      const next = scale.logicalToCoordinate(base + 1);
+      return isNum(next) ? x + (at - base) * (next - x) : null;
+    };
     const top = series.priceToCoordinate(z.high);
     const bottom = series.priceToCoordinate(z.low);
-    const known = zoneLogical(z.known);
-    const start = zoneLogical(z.start);
-    const x1 = known === null ? null : scale.logicalToCoordinate(known);
-    const x0 = start === null ? null : scale.logicalToCoordinate(start);
+    const x1 = toX(zoneLogical(z.known));
+    const x0 = toX(zoneLogical(z.start));
     let x2 = width;
     if (z.end !== null) {
-      const end = zoneLogical(z.end);
-      x2 = end === null ? null : scale.logicalToCoordinate(end);
+      x2 = toX(zoneLogical(z.end));
     }
     if (!isNum(top) || !isNum(bottom) || !isNum(x1) || !isNum(x2) || x2 < 0 || x1 > width || x2 < x1) {
       return null;
@@ -9380,6 +9411,753 @@
       });
     } catch (error) {
       /* never the chart: the candles draw on without the zones */
+    }
+  }
+
+  /*
+   * The chart layers (the owner's request of 2026-12-08, from a "9 Smart Money Concepts" roadmap): one row of on / off
+   * buttons in «Туршилтын давхарга» («Бүс», «Захиалгын блок (OB)», «Үнийн цоорхой (FVG)», «Бүтэц (BOS / CHoCH)»,
+   * «Хөрвөх чадвар (Liquidity)», «Идэвхтэй цаг (Kill zone)»: Mongolian words, the SMC term in brackets), each one
+   * remembered in this browser (STORE.layer + its name), with a short legend line per layer that is on and a note
+   * beside the row that says what is drawn now. The page's own words only: the server's label / reason_mn strings
+   * are never read, so the layers do not depend on them.
+   *
+   * Rules kept here:
+   * - A way of looking and nothing else. Nothing here touches the signal card, the rule, SL / TP, a notification, the
+   *   journal or the tab title. Smart Money Concepts are popular but unproven: whether a rule built on them helps is
+   *   measured apart (pre-registered, research/2026-12-08-smc), and only the owner decides about the live rule.
+   * - «Бүс» is the zones of «Зах зээлийн шинжилгээ» (on by default, as before the row): off, the zones primitive draws
+   *   none (analysisChart.zonesOn) and a row click says that the layer is off.
+   * - The other five (off by default) draw from the same GET /api/analysis answer the panel takes, never a request of
+   *   their own: the row of the interval on screen, its "smc" {breaks, order_blocks, fvgs, liquidity, sweeps}, and the
+   *   answer's "kill_zones". The page works out no structure of its own. Until the server sends them nothing is drawn
+   *   and the note says «серверээс ирээгүй»; a failed request is never shown as none (no answer: «шинжилгээг авч
+   *   чадсангүй»; an older answer: drawn dimmer, «хуучирсан хариу»); 0 only after a successful answer.
+   * - Only what was knowable by the row's as_of (known_at <= as_of) and of the interval on screen (the server's
+   *   promise, kept here too). Kill zones are a timetable (also the next hours) and are drawn on intervals up to H1
+   *   only: on longer candles a 3 or 4 hour window is less than a candle.
+   * - One series primitive draws them on the canvas (no element, no inline style): kill zones, FVGs and order blocks
+   *   under the candles; BOS / CHoCH lines, liquidity lines and sweep marks over them. Colours of their own, apart
+   *   from the candles (teal / rose), the analysis zones, the purple forecast, EMA red / blue, lime and the swing
+   *   lines' amber by a perceptual distance (SMC_COLOR); order blocks are hatched and outlined, never a flat fill like
+   *   the zones'. Up to SMC_MAX of each kind a frame, the newest by known_at.
+   * - A failure costs the layers only: every part runs under safe(), the primitive draws under try / catch.
+   */
+  const LAYERS = [
+    ['zones', 'Бүс', true],
+    ['ob', 'Захиалгын блок (OB)', false],
+    ['fvg', 'Үнийн цоорхой (FVG)', false],
+    ['structure', 'Бүтэц (BOS / CHoCH)', false],
+    ['liquidity', 'Хөрвөх чадвар (Liquidity)', false],
+    ['killzones', 'Идэвхтэй цаг (Kill zone)', false],
+  ];
+  const SMC_MAX = 20;
+  const SMC_NOT_SENT = 'серверээс ирээгүй'; // the answer has no such list (a server without the SMC layers)
+  const KILL_ZONE_MAX_STEP = 3600; // kill zones on intervals up to H1 only
+  // The answer sends the timetable from 63 days back (the H1 chart's 1,500 candles) to 2 days ahead, about 141 zones;
+  // this cap only guards against a runaway list.
+  const KILL_ZONE_MAX = 240;
+  const SMC_BREAK_WORDS = { bos: 'BOS', choch: 'CHoCH' };
+  const SMC_FVG_STATES = { open: 'Нээлттэй', partly_filled: 'Хэсэгчлэн нөхөгдсөн', filled: 'Нөхөгдсөн' };
+  const SMC_POOL_SIDES = { buy: 'BSL', sell: 'SSL' };
+  // A pool's label: equal highs / lows are the buy-side / sell-side liquidity (BSL / SSL) above / below them; the
+  // short codes stay (the legend says what they mean), the Asian range's high / low in words.
+  const SMC_POOL_WORDS = {
+    equal_highs: 'BSL', equal_lows: 'SSL', pdh: 'PDH', pdl: 'PDL', asian_high: 'Азийн оргил', asian_low: 'Азийн ёроол',
+  };
+  const KILL_ZONE_WORDS = { asian: 'Ази', london: 'Лондон', new_york: 'Нью-Йорк' };
+  // The layers on the canvas. Sky blue and magenta for bullish / bearish (order blocks, BOS / CHoCH): at least 15 apart
+  // in CIEDE2000 from the candles' teal / rose and the analysis zones in them, the history TP / SL lines, EMA red /
+  // blue, the purple forecast, lime, amber, orange and white, measured as drawn over the page background
+  // (test_page_smc). An order block is hatched (hatch) and outlined (line), never a flat fill like a zone's; broken,
+  // both faint. Grey tints for the gaps, sand for liquidity, a faint grey for the kill zones.
+  const SMC_COLOR = {
+    bullish: {
+      hatch: 'rgba(51, 204, 255, 0.45)',
+      faint: 'rgba(51, 204, 255, 0.2)',
+      line: 'rgba(51, 204, 255, 0.85)',
+      text: '#33ccff',
+    },
+    bearish: {
+      hatch: 'rgba(240, 64, 208, 0.45)',
+      faint: 'rgba(240, 64, 208, 0.2)',
+      line: 'rgba(240, 64, 208, 0.85)',
+      text: '#f040d0',
+    },
+    fvgBullish: {
+      fill: 'rgba(144, 164, 174, 0.14)',
+      faint: 'rgba(144, 164, 174, 0.05)',
+      line: 'rgba(144, 164, 174, 0.55)',
+      text: '#90a4ae',
+    },
+    fvgBearish: {
+      fill: 'rgba(188, 170, 164, 0.14)',
+      faint: 'rgba(188, 170, 164, 0.05)',
+      line: 'rgba(188, 170, 164, 0.55)',
+      text: '#bcaaa4',
+    },
+    liquidity: '#e2c07d',
+    kill: 'rgba(207, 216, 220, 0.06)',
+    killText: '#9fb3ad',
+  };
+  const layerPref = storedLayers();
+
+  // What the layers draw on the chart.
+  const smcChart = {
+    primitive: null, // the series primitive (initSmcLayers)
+    series: null, // the candle series it is attached to, and its redraw request
+    redraw: null,
+    items: null, // {kill, fvg, ob, breaks, pools, sweeps}: what is drawn now (syncSmcLayers)
+    key: '',
+    dim: false, // the panel shows an older answer: drawn dimmer
+  };
+
+  /* Each layer's on / off as this browser left it; none kept (or anything else): the layer's default. */
+  function storedLayers() {
+    const out = {};
+    for (const item of LAYERS) {
+      const kept = readStore(STORE.layer + item[0]);
+      out[item[0]] = kept === '1' ? true : kept === '0' ? false : item[2];
+    }
+    return out;
+  }
+
+  function toggleLayer(name) {
+    if (!Object.prototype.hasOwnProperty.call(layerPref, name)) {
+      return;
+    }
+    layerPref[name] = !layerPref[name];
+    writeStore(STORE.layer + name, layerPref[name] ? '1' : '0');
+    safe(syncLayers);
+  }
+
+  /* The buttons, the legend lines and the drawings, all from layerPref. */
+  function syncLayers() {
+    analysisChart.zonesOn = layerPref.zones;
+    analysisChart.afterSync = syncSmcLayers;
+    let any = false;
+    let smc = false;
+    for (const item of LAYERS) {
+      const on = layerPref[item[0]];
+      const button = $('layer-' + item[0]);
+      if (button) {
+        button.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+      show($('layer-legend-' + item[0]), on);
+      any = any || on;
+      smc = smc || (on && item[0] !== 'zones');
+    }
+    show($('layer-legend-smc'), smc); // «SMC: popular, unproven», once, while one of its layers is on
+    show($('layer-legend'), any);
+    safe(syncAnalysisZones); // the zones as «Бүс» says; it runs syncSmcLayers after them (afterSync)
+  }
+
+  /* The row's list of one kind ("smc" of the interval's row), or null when the server did not send it. */
+  function smcList(row, key) {
+    const smc = row && row.smc && typeof row.smc === 'object' && !Array.isArray(row.smc) ? row.smc : null;
+    return smc && Array.isArray(smc[key]) ? smc[key] : null;
+  }
+
+  /* Knowable by the row's as_of and of the interval on screen (no tf, or an empty one: the row's own). */
+  function smcKnown(x, row) {
+    const tf = typeof x.tf === 'string' && x.tf ? x.tf : chart.tf;
+    return isNum(x.known_at) && tf === chart.tf && (!isNum(row.as_of) || x.known_at <= row.as_of);
+  }
+
+  function smcObject(x) {
+    return Boolean(x) && typeof x === 'object';
+  }
+
+  /* The newest SMC_MAX by the moment they were known, oldest first (the newest drawn on top). */
+  function smcNewest(list) {
+    return list
+      .slice()
+      .sort(function (a, b) {
+        return a.known - b.known;
+      })
+      .slice(-SMC_MAX);
+  }
+
+  /* Order blocks: a box from the candle to the right edge (or the close that broke it), hatched from known_at. */
+  function smcOrderBlocks(list, row) {
+    const out = [];
+    for (const o of list) {
+      if (!smcObject(o) || pick(ZONE_SIDE_WORDS, o.direction) === undefined || pick(ZONE_STATE_WORDS, o.state) === undefined ||
+        !isNum(o.low) || !isNum(o.high) || o.low > o.high || !smcKnown(o, row)) {
+        continue;
+      }
+      const broken = o.state === 'broken';
+      if (broken && !isNum(o.state_at)) {
+        continue; // drawn up to the close that broke it, or not at all
+      }
+      out.push({
+        side: o.direction,
+        state: o.state,
+        low: o.low,
+        high: o.high,
+        start: isNum(o.candle_time) && o.candle_time <= o.known_at ? o.candle_time : o.known_at,
+        known: o.known_at,
+        end: broken ? o.state_at : null,
+      });
+    }
+    return smcNewest(out);
+  }
+
+  /* Fair value gaps: a box from the middle candle, filled from the third candle's close, to its fill or the right edge. */
+  function smcGaps(list, row) {
+    const out = [];
+    for (const f of list) {
+      if (!smcObject(f) || pick(ZONE_SIDE_WORDS, f.direction) === undefined || pick(SMC_FVG_STATES, f.state) === undefined ||
+        !isNum(f.low) || !isNum(f.high) || f.low > f.high || !smcKnown(f, row)) {
+        continue;
+      }
+      const filled = f.state === 'filled';
+      if (filled && !isNum(f.state_at)) {
+        continue;
+      }
+      out.push({
+        side: f.direction,
+        state: f.state,
+        low: f.low,
+        high: f.high,
+        start: isNum(f.time) && f.time <= f.known_at ? f.time : f.known_at,
+        known: f.known_at,
+        end: filled ? f.state_at : null,
+      });
+    }
+    return smcNewest(out);
+  }
+
+  /* BOS / CHoCH: a short line at the broken level, from the swing to the candle that closed beyond it. */
+  function smcBreaks(list, row) {
+    const out = [];
+    for (const b of list) {
+      if (!smcObject(b) || pick(SMC_BREAK_WORDS, b.kind) === undefined || pick(ZONE_SIDE_WORDS, b.direction) === undefined ||
+        !isNum(b.level) || !isNum(b.time) || !smcKnown(b, row)) {
+        continue;
+      }
+      out.push({
+        kind: b.kind,
+        side: b.direction,
+        level: b.level,
+        from: isNum(b.swing_time) && b.swing_time <= b.time ? b.swing_time : b.time,
+        to: b.time,
+        known: b.known_at,
+      });
+    }
+    return smcNewest(out);
+  }
+
+  /* Liquidity pools: a dotted line from known_at to the candle that swept it (or the right edge). */
+  function smcPools(list, row) {
+    const out = [];
+    for (const p of list) {
+      if (!smcObject(p) || pick(SMC_POOL_SIDES, p.side) === undefined || pick(SMC_POOL_WORDS, p.kind) === undefined ||
+        !isNum(p.price) || !smcKnown(p, row)) {
+        continue;
+      }
+      const swept = isNum(p.swept_at) && p.swept_at > p.known_at && (!isNum(row.as_of) || p.swept_at <= row.as_of);
+      out.push({ side: p.side, kind: p.kind, price: p.price, from: p.known_at, swept: swept ? p.swept_at : null, known: p.known_at });
+    }
+    return smcNewest(out);
+  }
+
+  /* Sweeps (a stop hunt / false breakout): a small mark at the wick's extreme, beyond the pool's level. */
+  function smcSweeps(list, row) {
+    const out = [];
+    for (const s of list) {
+      if (!smcObject(s) || pick(SMC_POOL_SIDES, s.side) === undefined || !isNum(s.level) || !isNum(s.extreme) ||
+        !isNum(s.time) || s.extreme === s.level || !smcKnown(s, row)) {
+        continue;
+      }
+      out.push({ above: s.extreme > s.level, level: s.level, extreme: s.extreme, time: s.time, known: s.known_at });
+    }
+    return smcNewest(out);
+  }
+
+  /* Kill zones: the answer's timetable (UTC), in order of time. */
+  function smcKillZones(list) {
+    const out = [];
+    for (const k of list) {
+      if (smcObject(k) && pick(KILL_ZONE_WORDS, k.name) !== undefined && isNum(k.start) && isNum(k.end) && k.start < k.end) {
+        out.push({ name: k.name, start: k.start, end: k.end });
+      }
+    }
+    out.sort(function (a, b) {
+      return a.start - b.start;
+    });
+    return out.slice(-KILL_ZONE_MAX);
+  }
+
+  /* One layer's part of the note: {n} what it draws, or {why} it draws nothing. Fills `items` with what to draw. */
+  function smcLayerPart(id, row, rowWhy, data, items) {
+    if (id === 'killzones') {
+      const step = pick(STEP, chart.tf);
+      if (!step || step > KILL_ZONE_MAX_STEP) {
+        return { why: 'H1' + ablative('H1') + ' урт интервалд зурахгүй' };
+      }
+      if (!Array.isArray(data.kill_zones)) {
+        return { why: SMC_NOT_SENT };
+      }
+      items.kill = smcKillZones(data.kill_zones);
+      return { n: String(items.kill.length) };
+    }
+    if (rowWhy) {
+      return { why: rowWhy };
+    }
+    if (id === 'zones') {
+      return { n: String(analysisChart.zones.length) };
+    }
+    if (id === 'liquidity') {
+      const pools = smcList(row, 'liquidity');
+      const sweeps = smcList(row, 'sweeps');
+      if (!pools && !sweeps) {
+        return { why: SMC_NOT_SENT };
+      }
+      items.pools = pools ? smcPools(pools, row) : [];
+      items.sweeps = sweeps ? smcSweeps(sweeps, row) : [];
+      // The sweeps (▼ ▲) in the legend's own words, «давж буцсан лаа».
+      return { n: items.pools.length + ', давж буцсан лаа ' + items.sweeps.length };
+    }
+    const kinds = {
+      ob: ['order_blocks', 'ob', smcOrderBlocks],
+      fvg: ['fvgs', 'fvg', smcGaps],
+      structure: ['breaks', 'breaks', smcBreaks],
+    };
+    const kind = pick(kinds, id);
+    const list = kind ? smcList(row, kind[0]) : null;
+    if (!list) {
+      return { why: SMC_NOT_SENT };
+    }
+    items[kind[1]] = kind[2](list, row);
+    return { n: String(items[kind[1]].length) };
+  }
+
+  /* «Бүс 3 · Захиалгын блок (OB) 2 · Үнийн цоорхой (FVG), Хөрвөх чадвар (Liquidity): серверээс ирээгүй»: the same reason
+   * is said once for its layers. */
+  function smcPartsText(parts) {
+    const groups = [];
+    for (const part of parts) {
+      const same = part[1].why === undefined ? null : groups.filter(function (g) { return g.why === part[1].why; })[0];
+      if (same) {
+        same.names.push(part[0]);
+      } else {
+        groups.push({ names: [part[0]], why: part[1].why, n: part[1].n });
+      }
+    }
+    return groups
+      .map(function (g) {
+        return g.why === undefined ? g.names[0] + ' ' + g.n : g.names.join(', ') + ': ' + g.why;
+      })
+      .join(' · ');
+  }
+
+  /* What the layers draw now and the note that says it ({items, words}). */
+  function smcView() {
+    const items = { kill: [], fvg: [], ob: [], breaks: [], pools: [], sweeps: [] };
+    const on = LAYERS.filter(function (item) {
+      return layerPref[item[0]];
+    });
+    if (!on.length) {
+      return { items: items, words: 'Шинжилгээний давхарга бүгд унтраалттай' };
+    }
+    const tf = chart.tf;
+    const data = analysisJob.data;
+    let why = '';
+    if (!chart.series) {
+      why = 'график ачаалагдсангүй';
+    } else if (chart.loadedTf !== tf) {
+      why = 'лаа ачаалж байна';
+    } else if (!data) {
+      why = analysisJob.error ? 'шинжилгээг авч чадсангүй' : 'шинжилгээ ачаалж байна';
+    }
+    if (why) {
+      return { items: items, words: 'Давхарга: ' + why };
+    }
+    const row = ANALYSIS_TFS.indexOf(tf) !== -1 ? analysisRowOf(data, tf) : null;
+    let rowWhy = '';
+    if (!row) {
+      rowWhy = tf + ' интервалд шинжилгээ алга (' + ANALYSIS_TFS.join(', ') + ' дээр л)';
+    } else if (!row.supported) {
+      rowWhy = tf + ' дээр шинжилгээ тооцоогүй';
+    }
+    const parts = on.map(function (item) {
+      return [item[1], smcLayerPart(item[0], row, rowWhy, data, items)];
+    });
+    return {
+      items: items,
+      words: 'Давхарга (' + tf + '): ' + smcPartsText(parts) + (analysisStale() ? ' · хуучирсан хариу' : ''),
+    };
+  }
+
+  /* The layers of the interval on screen from the answer, and the note; redrawn only when what they draw changes. */
+  function syncSmcLayers() {
+    const view = smcView();
+    setText($('layer-note'), view.words);
+    const dim = analysisStale();
+    const key = JSON.stringify([view.items, dim]);
+    if (key === smcChart.key) {
+      return;
+    }
+    smcChart.key = key;
+    smcChart.items = view.items;
+    smcChart.dim = dim;
+    if (smcChart.redraw) {
+      smcChart.redraw();
+    }
+  }
+
+  /* The layers' series primitive: boxes and bands under the candles ('bottom'), lines and marks over them ('normal'). */
+  function initSmcLayers() {
+    const below = {
+      draw: function (target) {
+        drawSmcLayers(target, true);
+      },
+    };
+    const above = {
+      draw: function (target) {
+        drawSmcLayers(target, false);
+      },
+    };
+    const views = [
+      {
+        zOrder: function () {
+          return 'bottom';
+        },
+        renderer: function () {
+          return below;
+        },
+      },
+      {
+        zOrder: function () {
+          return 'normal';
+        },
+        renderer: function () {
+          return above;
+        },
+      },
+    ]; // the same array every time: the library caches by it
+    smcChart.primitive = {
+      attached: function (param) {
+        smcChart.series = param.series;
+        smcChart.redraw = param.requestUpdate;
+      },
+      detached: function () {
+        smcChart.series = null;
+        smcChart.redraw = null;
+      },
+      updateAllViews: function () {},
+      paneViews: function () {
+        return views;
+      },
+    };
+    chart.series.attachPrimitive(smcChart.primitive);
+  }
+
+  /*
+   * Where a moment (a kill zone's start or end) lies on the time axis as an edge, a logical position: candle i's slot
+   * is i - 0.5 .. i + 0.5 for [its open, its open + step).
+   */
+  function smcEdge(t) {
+    const at = zoneLogical(t);
+    if (at === null) {
+      return null;
+    }
+    const bars = chart.bars;
+    // A candle's own time, or a moment before the first / after the newest candle: half a slot back to its left
+    // edge.
+    if (chart.index.has(t) || t < bars[0].time || t > bars[bars.length - 1].time) {
+      return at - 0.5;
+    }
+    // Between two candles' opens (zoneLogical gives the left edge of the later one, at): inside the earlier candle's
+    // slot (on M45 a whole hour can fall inside a candle) by its share of the slot; in a hole (closed market), that
+    // edge.
+    const i = at - 0.5;
+    const into = t - bars[i].time;
+    const step = pick(STEP, chart.tf);
+    return into < step ? i - 0.5 + into / step : at;
+  }
+
+  /*
+   * A logical position's x in media pixels, or null. Lightweight Charts places whole logical indexes only (a fraction
+   * gives 0), so a position between two slots (a slot's edge, a moment in a hole) is put between their two places.
+   */
+  function logicalX(scale, at) {
+    if (at === null || !isNum(at)) {
+      return null;
+    }
+    const base = Math.floor(at);
+    const x = scale.logicalToCoordinate(base);
+    if (!isNum(x)) {
+      return null;
+    }
+    if (at === base) {
+      return x;
+    }
+    const next = scale.logicalToCoordinate(base + 1);
+    return isNum(next) ? x + (at - base) * (next - x) : null;
+  }
+
+  /* A moment's x in media pixels (zoneLogical), or null. */
+  function smcX(paint, t) {
+    return logicalX(paint.scale, zoneLogical(t));
+  }
+
+  /* A kill zone: a faint band over the whole height, its name at the top. */
+  function paintKillZone(paint, k) {
+    const x0 = logicalX(paint.scale, smcEdge(k.start));
+    const x1 = logicalX(paint.scale, smcEdge(k.end));
+    if (!isNum(x0) || !isNum(x1) || x1 <= 0 || x0 >= paint.width || x1 - x0 < 1) {
+      return; // off screen, or a window that falls in a hole (closed market): no band
+    }
+    const ctx = paint.ctx;
+    const left = Math.round(Math.max(x0, 0) * paint.hr);
+    const right = Math.round(Math.min(x1, paint.width) * paint.hr);
+    if (right <= left) {
+      return;
+    }
+    ctx.fillStyle = SMC_COLOR.kill;
+    ctx.fillRect(left, 0, right - left, Math.round(paint.height * paint.vr));
+    const text = KILL_ZONE_WORDS[k.name];
+    const pad = Math.round(4 * paint.hr);
+    ctx.font = '600 ' + paint.size + 'px ' + MONO;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    if (right - left >= ctx.measureText(text).width + 2 * pad) {
+      ctx.fillStyle = SMC_COLOR.killText;
+      ctx.fillText(text, left + pad, pad);
+    }
+  }
+
+  /* Thin diagonal lines (/) every `gap` bitmap pixels inside a box, on a grid fixed to the canvas: one path, one stroke. */
+  function paintHatch(ctx, box, gap, color, hr) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1, Math.round(hr));
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    for (let k = Math.ceil((box.left + box.top) / gap) * gap; k <= box.right + box.bottom; k += gap) {
+      const x0 = Math.max(box.left, k - box.bottom);
+      const x1 = Math.min(box.right, k - box.top);
+      if (x1 > x0) {
+        ctx.moveTo(x0, k - x0);
+        ctx.lineTo(x1, k - x1);
+      }
+    }
+    ctx.stroke();
+  }
+
+  /*
+   * An order block or a fair value gap from known_at, a dotted outline back to its candle. A gap: a thin flat fill with
+   * its top and bottom edges. An order block: hatched inside a closed outline (its left side at known_at, its right side
+   * at the close that broke it), so it never reads as one of the zones' flat bands, even where the two overlap.
+   */
+  function paintSmcBox(paint, z, isOb) {
+    const box = zoneBox(z, paint.scale, paint.series, paint.width);
+    if (!box) {
+      return;
+    }
+    const ctx = paint.ctx;
+    const hr = paint.hr;
+    const vr = paint.vr;
+    const color = isOb ? SMC_COLOR[z.side] : SMC_COLOR[z.side === 'bullish' ? 'fvgBullish' : 'fvgBearish'];
+    const done = isOb ? z.state === 'broken' : z.state === 'filled';
+    const left = Math.round(Math.max(box.x1, 0) * hr);
+    const right = Math.max(Math.round(box.x2 * hr), left + 1);
+    const top = Math.round(box.top * vr);
+    const bottom = Math.max(Math.round(box.bottom * vr), top + 1);
+    if (isOb) {
+      paintHatch(ctx, { left: left, right: right, top: top, bottom: bottom }, Math.max(4, Math.round(7 * hr)),
+        done ? color.faint : color.hatch, hr);
+    } else {
+      ctx.fillStyle = done ? color.faint : color.fill;
+      ctx.fillRect(left, top, right - left, bottom - top);
+    }
+    ctx.strokeStyle = isOb && done ? color.faint : color.line;
+    ctx.lineWidth = Math.max(1, Math.round(hr));
+    // Untouched / open: solid edges; tested / partly filled, broken / filled: dashed.
+    ctx.setLineDash(z.state === 'untouched' || z.state === 'open' ? [] : [Math.round(4 * hr), Math.round(3 * hr)]);
+    ctx.beginPath();
+    ctx.moveTo(left, top + 0.5);
+    ctx.lineTo(right, top + 0.5);
+    ctx.moveTo(left, bottom - 0.5);
+    ctx.lineTo(right, bottom - 0.5);
+    if (isOb && box.x1 >= 0) {
+      ctx.moveTo(left + 0.5, top);
+      ctx.lineTo(left + 0.5, bottom);
+    }
+    if (isOb && z.end !== null && box.x2 < paint.width) {
+      ctx.moveTo(right - 0.5, top);
+      ctx.lineTo(right - 0.5, bottom);
+    }
+    ctx.stroke();
+    const start = Math.round(Math.max(box.x0, 0) * hr);
+    if (start < left) {
+      // From its candle to the moment it could be known: a thin dotted outline, no fill.
+      ctx.setLineDash([Math.round(2 * hr), Math.round(3 * hr)]);
+      ctx.strokeRect(start + 0.5, top + 0.5, left - start, Math.max(bottom - top - 1, 1));
+    }
+    ctx.setLineDash([]);
+    if (done) {
+      return; // broken / filled: faint, without words
+    }
+    // The name at the box's right end (the analysis zones write theirs at the left): «OB ↑», «FVG ↓».
+    const text = (isOb ? 'OB' : 'FVG') + (z.side === 'bullish' ? ' ↑' : ' ↓');
+    const pad = Math.round(4 * hr);
+    ctx.font = '600 ' + paint.size + 'px ' + MONO;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    if (right - left >= ctx.measureText(text).width + 2 * pad) {
+      ctx.fillStyle = color.text;
+      ctx.fillText(text, right - pad, bottom - top >= paint.size + 2 ? (top + bottom) / 2 : top - paint.size / 2 - 1);
+    }
+  }
+
+  /* A BOS / CHoCH: a short line at the broken level (BOS solid, CHoCH dashed), its name over (bullish) or under it. */
+  function paintBreak(paint, b) {
+    const y = paint.series.priceToCoordinate(b.level);
+    const x0 = smcX(paint, b.from);
+    const x1 = smcX(paint, b.to);
+    if (!isNum(y) || x0 === null || x1 === null || x1 < 0 || x0 > paint.width || x1 < x0) {
+      return;
+    }
+    const ctx = paint.ctx;
+    const hr = paint.hr;
+    const left = Math.round(Math.max(x0, 0) * hr);
+    const right = Math.max(Math.round(Math.min(x1, paint.width) * hr), left + 1);
+    const yy = Math.round(y * paint.vr) + 0.5;
+    const color = SMC_COLOR[b.side].text;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1, Math.round(hr));
+    ctx.setLineDash(b.kind === 'choch' ? [Math.round(4 * hr), Math.round(3 * hr)] : []);
+    ctx.beginPath();
+    ctx.moveTo(left, yy);
+    ctx.lineTo(right, yy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const up = b.side === 'bullish';
+    ctx.font = '700 ' + paint.small + 'px ' + MONO;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = up ? 'bottom' : 'top';
+    ctx.fillStyle = color;
+    ctx.fillText(SMC_BREAK_WORDS[b.kind], (left + right) / 2, up ? yy - 2 * paint.vr : yy + 2 * paint.vr);
+  }
+
+  /* A liquidity pool: a dotted line, its name at the start (over a buy-side, under a sell-side one), ✕ where swept. */
+  function paintPool(paint, q) {
+    const y = paint.series.priceToCoordinate(q.price);
+    const x0 = smcX(paint, q.from);
+    let x1 = paint.width;
+    if (q.swept !== null) {
+      x1 = smcX(paint, q.swept - (pick(STEP, chart.tf) || 0)); // the candle that swept it (swept_at is its close)
+    }
+    if (!isNum(y) || x0 === null || x1 === null || x1 < 0 || x0 > paint.width || x1 < x0) {
+      return;
+    }
+    const ctx = paint.ctx;
+    const hr = paint.hr;
+    const vr = paint.vr;
+    const left = Math.round(Math.max(x0, 0) * hr);
+    const right = Math.max(Math.round(Math.min(x1, paint.width) * hr), left + 1);
+    const yy = Math.round(y * vr) + 0.5;
+    ctx.strokeStyle = SMC_COLOR.liquidity;
+    ctx.lineWidth = Math.max(1, Math.round(hr));
+    ctx.setLineDash([Math.round(2 * hr), Math.round(3 * hr)]);
+    ctx.beginPath();
+    ctx.moveTo(left, yy);
+    ctx.lineTo(right, yy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (q.swept !== null && x1 <= paint.width) {
+      const r = Math.max(2, Math.round(3 * hr));
+      ctx.beginPath();
+      ctx.moveTo(right - r, yy - r);
+      ctx.lineTo(right + r, yy + r);
+      ctx.moveTo(right - r, yy + r);
+      ctx.lineTo(right + r, yy - r);
+      ctx.stroke();
+    }
+    const text = SMC_POOL_WORDS[q.kind];
+    const pad = Math.round(4 * hr);
+    const buy = q.side === 'buy';
+    ctx.font = '600 ' + paint.small + 'px ' + MONO;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = buy ? 'bottom' : 'top';
+    if (right - left >= ctx.measureText(text).width + 2 * pad) {
+      ctx.fillStyle = SMC_COLOR.liquidity;
+      ctx.fillText(text, left + pad, buy ? yy - 2 * vr : yy + 2 * vr);
+    }
+  }
+
+  /* A sweep: a small triangle pointing at the wick that went past the pool (▼ over a high, ▲ under a low). */
+  function paintSweep(paint, s) {
+    const x = smcX(paint, s.time);
+    const y = paint.series.priceToCoordinate(s.extreme);
+    if (x === null || !isNum(y) || x < 0 || x > paint.width) {
+      return;
+    }
+    const ctx = paint.ctx;
+    const cx = Math.round(x * paint.hr);
+    const half = Math.max(3, Math.round(4 * paint.hr));
+    const tall = Math.max(5, Math.round(6 * paint.vr));
+    const gap = Math.round(3 * paint.vr);
+    const yy = Math.round(y * paint.vr);
+    const tip = s.above ? yy - gap : yy + gap;
+    const base = s.above ? tip - tall : tip + tall;
+    ctx.fillStyle = SMC_COLOR.liquidity;
+    ctx.beginPath();
+    ctx.moveTo(cx - half, base);
+    ctx.lineTo(cx + half, base);
+    ctx.lineTo(cx, tip);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  /* The primitive's drawing (below: kill zones, gaps, order blocks; above: lines and marks); a failure costs this frame. */
+  function drawSmcLayers(target, below) {
+    try {
+      const items = smcChart.items;
+      const series = smcChart.series;
+      if (!items || !series || !chart.api || !target || typeof target.useBitmapCoordinateSpace !== 'function') {
+        return;
+      }
+      const lists = below ? [items.kill, items.fvg, items.ob] : [items.breaks, items.pools, items.sweeps];
+      if (!lists.some(function (list) { return list.length > 0; })) {
+        return;
+      }
+      const scale = chart.api.timeScale();
+      target.useBitmapCoordinateSpace(function (scope) {
+        const ctx = scope.context;
+        const hr = scope.horizontalPixelRatio;
+        const vr = scope.verticalPixelRatio;
+        const paint = {
+          ctx: ctx,
+          hr: hr,
+          vr: vr,
+          width: scope.bitmapSize.width / hr,
+          height: scope.bitmapSize.height / vr,
+          scale: scale,
+          series: series,
+          size: Math.round(10 * (chart.fontScale || 1) * vr),
+          small: Math.round(9 * (chart.fontScale || 1) * vr),
+        };
+        ctx.save();
+        try {
+          ctx.globalAlpha = smcChart.dim ? 0.5 : 1; // an older answer: dimmer
+          if (below) {
+            items.kill.forEach(function (k) { paintKillZone(paint, k); });
+            items.fvg.forEach(function (f) { paintSmcBox(paint, f, false); });
+            items.ob.forEach(function (o) { paintSmcBox(paint, o, true); });
+          } else {
+            items.breaks.forEach(function (b) { paintBreak(paint, b); });
+            items.pools.forEach(function (q) { paintPool(paint, q); });
+            items.sweeps.forEach(function (s) { paintSweep(paint, s); });
+          }
+        } finally {
+          ctx.restore();
+        }
+      });
+    } catch (error) {
+      /* never the chart: the candles draw on without the layers */
     }
   }
 
@@ -11496,6 +12274,13 @@
       });
       on('forecast-toggle', 'click', toggleForecast);
       on('ema-toggle', 'click', toggleEma); // «EMA 50 / 100»: lines over the candles, a view only
+      // The chart layers «Бүс» .. «Идэвхтэй цаг (Kill zone)»: each button turns its layer on or off (a view only).
+      on('chart-layers', 'click', function (event) {
+        const button = event.target.closest('[data-layer]');
+        if (button) {
+          toggleLayer(button.getAttribute('data-layer'));
+        }
+      });
     });
 
     safe(function () {
@@ -11697,6 +12482,7 @@
     safe(renderToday);
     safe(syncForecast); // the toggle as this browser left it (off by default)
     safe(syncEma); // «EMA 50 / 100» as this browser left it (off by default)
+    safe(syncLayers); // the chart layers as this browser left them («Бүс» on, the rest off by default)
     safe(renderOutFilters);
     safe(renderOutcomes);
     safe(renderShadow);

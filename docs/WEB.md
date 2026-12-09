@@ -251,7 +251,7 @@ no server than a half-read build); a missing page answers 404.
 | `GET /api/outcomes?period=today\|7d\|30d\|all&side=BUY\|SELL\|all&origin=announced\|all&limit=1..200&before=<signal_time>:<id>` | the signal journal's simulated outcomes, see "Signal outcomes"; 422 for another period, side, origin or limit (`origin` defaults to `all`; no `limit`: every row, as before 2026-12-04); 400 `{"detail": {"code": "bad_cursor"}}` for a `before` that is not `<signal_time>:<id>` (see "Pages of rows") |
 | `GET /api/swing` | the next-swing view, see "Next swing" |
 | `GET /api/backtest` | the Phase 4 backtest summary, see "Backtest" |
-| `GET /api/analysis?window=30m\|1h\|4h` | the «Зах зээлийн шинжилгээ» panel: structure per timeframe, zones, the M15 targets with their hit probabilities, see "Market analysis"; `window` defaults to `1h`, 422 for another; 503 `{"detail": {"code": "analysis_unavailable"}}` with `Retry-After: 10` while no analysis has succeeded yet |
+| `GET /api/analysis?window=30m\|1h\|4h` | the «Зах зээлийн шинжилгээ» panel: structure per timeframe, zones, the SMC layers (`smc`, `kill_zones`; view only), the M15 targets with their hit probabilities, see "Market analysis"; `window` defaults to `1h`, 422 for another; 503 `{"detail": {"code": "analysis_unavailable"}}` with `Retry-After: 10` while no analysis has succeeded yet |
 | `POST /api/mt5-check` | compares MT5 prices typed by hand with the source's bid / ask, see "MT5 price check" |
 | `GET /api/mt5-checks` | the recent readings and the progress toward 20 readings in 6 hours |
 
@@ -1762,6 +1762,54 @@ and core/levelprob.py). It never creates, flips, blocks or grades a signal.
   window's live record is read only once it has scored rows in at least 8 different weeks and at least
   2000 scored rows; then `verdict` is "confirmed" when the interval's lower end is above 0, else
   "not_confirmed". Before that `verdict` is null: no conclusion.
+- Smart Money Concepts layers (2026-12-08, the owner's request; view only, core/smc.py): every supported
+  timeframe row has `smc`, the newest few objects of each kind knowable by the row's `as_of`: `breaks`
+  (BOS / CHoCH, newest 10), `order_blocks` (the newest 10 holding ones plus at most 10 broken ones met before
+  the 10th holding one, as core.smc's `max_items`; up to 20), `fvgs` (fair value gaps: the same rule with not
+  filled / filled; up to 20), `liquidity` (pools: equal highs / lows, the previous New York day's high / low,
+  the Asian range high / low; up to 20, see below) and `sweeps` (stop-loss hunts / false breakouts; newest
+  10), each list oldest first by `known_at`. They are worked out with the structure: on the same closed
+  candles after the newest hole, with the same confirmed swings (k = 2) and ATR14 and the same `as_of`, only
+  when the closed candles changed, never with the forming candle; nothing with a `known_at` after `as_of` is
+  ever shown (core.smc never makes one; the service drops it as a last guard), and a later state (`state_at`,
+  `swept_at`) is never after `as_of`.
+  The view's own rules (analysis.smc_block; core.smc's definitions stay as research/2026-12-08-smc measured
+  them, its extra options are off by default):
+  - Broker hours. The feed trades 24/7, the MT5 broker does not (core.sessions: the weekend and the 17:00-18:00
+    New York break). An object is left out when a candle that decides it opened while the broker is closed: a
+    break by its breaking candle, an order block by its break's candle and its own candle, a gap by its three
+    candles, a sweep by its sweeping candle and the one that closed back, an equal highs / lows pool by its
+    confirming candle and its first pivot. This happens before the newest few are picked. Such candles also
+    neither make a day / Asian range nor sweep a level (core.smc `broker_hours`), so a Friday PDH is not
+    "swept" by weekend trading. BOS / CHoCH names still follow core's sequence of every break.
+  - PDH / PDL only of the newest New York day ended by `as_of` (the previous day); older days' are left out.
+    M1 takes them from the M5 row's candles (1,500 M1 candles cover only 25 h) and H4 from H1's (UTC-aligned
+    H4 candles straddle the day's 17:00 New York bounds and make no day levels; core.smc `day_candles`); their
+    `swept_at` comes from the row's own candles, and from the other row's for the time the row's candles do
+    not cover. The source row is worked out first in a check; without it (not supported) the row's own candles.
+  - One pool per level: pools of the same side, price and `swept_at` are listed once, the PDH / PDL before an
+    Asian level before equal highs / lows, the others' kinds in `also_kinds` (e.g. a day's high made in its
+    Asian session: `pdh` with `also_kinds` `["asian_high"]`); one sweep per side, level and candle.
+  - The liquidity list: the previous day's PDH / PDL (swept or not), the nearest holding (not swept) pool on
+    each side (the lowest buy-side, the highest sell-side one: a holding pool lies beyond every price since it
+    was known), then the newest holding pools up to 12 in all and the newest swept ones up to 8 in all; pools
+    known at one moment (a day's PDH and PDL, an Asian high and low) go in together or not at all.
+  - Fields the page never reads are not sent: `reason_mn`, `label`, `label_mn` and `tf` (the row has `tf`; the
+    page names kinds itself).
+  The answer's `kill_zones` are the ICT kill zones in New York time with US daylight saving time
+  (core.sessions): Asian 20:00-00:00, London 02:00-05:00, New York 07:00-10:00, in UTC seconds, each
+  {name, start, end}, from 63 UTC days before today's start (the H1 chart's 1,500 candles) to two days after
+  it (the next 24 h), made once per UTC day; a schedule, not data, so future zones are no look-ahead. None of
+  it creates, flips, blocks or grades a signal or touches the targets; SMC is popular but unproven (the
+  measured rules: docs/reports/2026-12-08-smc-research.md, from research/2026-12-08-smc). An SMC failure costs these layers only: the row's `smc` is null
+  (all or nothing per timeframe) or `kill_zones` is null, logged, and the structure, zones, targets, status
+  and the chart are unchanged; without core/smc.py at all both are null. `smc` is also null on a row that is
+  not supported. Null is never "none found": an empty list is.
+  Size (measured 2026-12-08 on 1,500 real Binance candles per timeframe): about 127 KB in all instead of
+  55 KB without the layers: about 6-11 KB per supported row (65 KB for the seven rows) plus about 8 KB of
+  kill zones (141); with the tests' synthetic candles 97 KB instead of 54 KB. There is no compression. The
+  page asks for it every 60 s and after candle closes; working the layers out takes about 2-11 ms per
+  timeframe.
 
 ```
 {
@@ -1785,10 +1833,15 @@ and core/levelprob.py). It never creates, flips, blocks or grades a signal.
     "structure": {"state": "up" | "down" | "sideways" | "insufficient", "reason", "reason_mn",
                   "last_highs": [swing], "last_lows": [swing]},
     "support": zone | null, "resistance": zone | null,   # core.structure.nearest at "price"
-    "zones": [zone]                        # up to 24: the newest 12 holding (untouched / tested) and 12 broken
+    "zones": [zone],                       # up to 24: the newest 12 holding (untouched / tested) and 12 broken
+    "smc": null | {                        # view only; null: not supported, the SMC layers failed, or no core/smc.py
+      "as_of": int,                        # = the row's as_of: everything below was knowable by then
+      "breaks": [break], "order_blocks": [order_block], "fvgs": [fvg], "liquidity": [pool], "sweeps": [sweep]
+    }
   }],
   "higher": {"H1": state | null, "H4": state | null, "D1": state | null},
   "conflict_mn": str | null,               # e.g. «H1 өсөх бүтэцтэй, M5 дээр богино хугацааны бууралт үргэлжилж байна»
+  "kill_zones": null | [kill_zone],        # 63 UTC days back to two ahead, oldest first; null when they failed
   "targets": null | {                      # null under "error" / "insufficient"
     "window", "computed_at", "candle_time", "levels_as_of",
     "price_at_computation",                # the M15 close at levels_as_of (the trainer's price)
@@ -1817,6 +1870,22 @@ target = {"price", "kind": "swing_high" | "swing_low" | "zone", "label_mn", "kno
           "distance_pct", "x", "prob": float | null, "n_examples", "shown": bool,
           "reason": null | "insufficient" | "market_closed" | "window_ended" | "reached", "why", "reason_mn",
           "reached_at": int | null}       # when the price reached it inside the window (reason "reached")
+# The SMC objects (core/smc.py to_dict without reason_mn, label, label_mn and tf; its module text has the exact
+# rules; times UTC seconds, known_at = the close of the candle that made it knowable):
+break       = {"kind": "bos" | "choch", "direction": "bullish" | "bearish", "level",   # the swing price broken by a CLOSE
+               "swing_time", "time", "known_at"}                                    # time: the breaking candle
+order_block = {"direction": "bullish" | "bearish", "low", "high", "candle_time",       # the last opposite candle before the leg
+               "known_at", "state": "untouched" | "tested" | "broken", "state_at"}   # known_at = its break's
+fvg         = {"direction": "bullish" | "bearish", "low", "high", "time",              # time: the middle candle
+               "known_at", "state": "open" | "partly_filled" | "filled", "state_at"} # known_at: the third candle's close
+pool        = {"side": "buy" | "sell", "price", "known_at", "swept_at": int | null,    # swept_at: close of the first wick through
+               "kind": "equal_highs" | "equal_lows" | "pdh" | "pdl" | "asian_high" | "asian_low",
+               "start_time": int | null, "count",                  # start_time: the (first) candle that made the level
+               "also_kinds": [kind]}                               # other pools at the same level, merged into this one
+sweep       = {"side": "buy" | "sell", "pool_kind", "level", "extreme", "time",        # time: the candle whose wick passed
+               "known_at", "direction": "bearish" | "bullish"}                      # known_at: the close back inside
+kill_zone   = {"name": "asian" | "london" | "new_york", "start", "end"}                # only when the assumed hours have
+                                                                                    # the market open at its start
 ```
 
 `status`: "error" while there are no M15 candles to work on; "insufficient" with fewer than 100
@@ -2248,6 +2317,34 @@ On the chart:
     and the two colour keys and hides the long sentence (room for the chart on
     a narrow window).
 
+- Chart layers (2026-12-08, the owner's request from a "9 Smart Money Concepts" roadmap): one row of on / off
+  buttons, `#chart-layers` in «Туршилтын давхарга»: «Бүс» (the analysis zones, on by default as before the row),
+  «Захиалгын блок (OB)», «Үнийн цоорхой (FVG)», «Бүтэц (BOS / CHoCH)», «Хөрвөх чадвар (Liquidity)» and «Идэвхтэй
+  цаг (Kill zone)» (off by default). Each button has `aria-pressed` and its choice is kept in this browser as
+  '1' / '0' under `tradepilot.chart.layer.<zones|ob|fvg|structure|liquidity|killzones>`; on a phone the buttons
+  sit two to a row. A view only: nothing here touches the signal card, the rule, SL / TP, a notification, the
+  journal or the tab title; SMC is popular but unproven (docs/reports/2026-12-08-smc-research.md: no SMC rule
+  passed).
+  - The layers draw only from the GET /api/analysis answer the panel already takes (no request of their own):
+    the row of the interval on screen (its `smc`) and the answer's `kill_zones`. Only items with `known_at` <=
+    the row's `as_of` and of that interval are drawn; the page works out no structure of its own. Kill zones are
+    drawn on intervals up to H1 only (on longer candles a 3 or 4 hour window is less than a candle), the whole
+    timetable the answer sends (63 days back to 2 days ahead).
+  - With «Бүс» off the analysis zones and a row click's highlight are not drawn, and a row click says the layer
+    is off. The target lines of the panel stay.
+  - One series primitive draws the layers on the canvas (no element, no inline style): kill zones, gaps and order
+    blocks under the candles, BOS / CHoCH lines, liquidity lines and sweep marks over them. Order blocks are
+    hatched and outlined (bullish #33ccff, bearish #f040d0; broken ones faint), gaps thin grey boxes, BOS a solid
+    and CHoCH a dashed short line at the broken level, liquidity a dotted sand line (#e2c07d) with its short code
+    (BSL / SSL / PDH / PDL, the Asian range in words) and ✕ where swept, a sweep a small triangle at the wick, a
+    kill zone a faint band with «Ази» / «Лондон» / «Нью-Йорк». A merged level (`also_kinds`) is labelled by its
+    first kind.
+  - The note `#layer-note` says what is drawn per layer that is on («Давхарга (M15): Бүс 3 · Захиалгын блок (OB)
+    2 …»), or why not: «серверээс ирээгүй» (the answer has no such list or it is null), «шинжилгээг авч чадсангүй»
+    (no answer yet and the request failed), «хуучирсан хариу» (an older answer, drawn dimmer); 0 only after a
+    successful answer. The legend `#layer-legend` has one plain line per layer that is on and, while any SMC
+    layer is on, the line that SMC is unproven and makes no signal. Full screen keeps only the colour keys.
+
 The timeframe menu keeps its 18 timeframes, groups, stars and quick buttons.
 A timeframe this source cannot show stays in the menu, disabled, and says why
 in its row (from `chart.missing`): for an M15-only source (CSV, a test
@@ -2322,7 +2419,9 @@ and announced only, rule status). Chart colours (the canvas cannot read the CSS
 variables, so app.js repeats them): up candles #32c8ac, down #f47787, the
 forecast purple dashed, an old signal's focus lines lime (never purple), the
 current entry zone white, «EMA 50 / 100» red #e53935 (EMA 50) and blue #4d7cff
-(EMA 100), both solid (app.js `EMA_COLOR`, styles.css `--ema-fast` / `--ema-slow`).
+(EMA 100), both solid (app.js `EMA_COLOR`, styles.css `--ema-fast` / `--ema-slow`); the chart layers (app.js `SMC_COLOR`, styles.css `--smc-*`): order
+blocks / BOS / CHoCH bullish #33ccff and bearish #f040d0, gaps #90a4ae / #bcaaa4, liquidity #e2c07d, kill zones
+rgba(207, 216, 220, 0.06).
 
 «Дохионы түүх». Filters with visible names «Хугацаа», «Чиглэл», «Дохионы гарал»
 («Зөвхөн зарласан» by default). The counts always come from the server's `stats`

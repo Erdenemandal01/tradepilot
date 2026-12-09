@@ -63,6 +63,10 @@ Signals only. Full plan: docs/PLAN.md.
   label, lookback (= min(1500, TRADEPILOT_HISTORY_CANDLES)) and feed match; it re-reads the file, no restart needed.
 - EMA 50 / 100 overlay on the chart: view only (page toggle), never part of the signal rule; research
   docs/reports/2026-12-07-ema50-100-research.md (no configuration passed).
+- Chart layers «Бүс», OB, FVG, BOS / CHoCH, Liquidity, Kill zone (2026-12-08): view only (page toggles), from the
+  "smc" / "kill_zones" fields of GET /api/analysis (core/smc.py, pure; the service drops objects from broker-closed
+  hours). Never part of the signal rule; research docs/reports/2026-12-08-smc-research.md (K1 / K2 / K3: none passed).
+  core/smc.py's default definitions are the ones the research froze; new options stay off by default.
 - Worker: python -m backend.app.worker (from Phase 6)
 
 ## Conventions

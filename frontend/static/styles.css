@@ -39,6 +39,13 @@
   --history: var(--lime); /* an old signal's focus lines (app.js COLOR.history): never purple */
   --ema-fast: #e53935; /* «EMA 50 / 100»: EMA 50 (app.js EMA_COLOR.fast), deeper than the down candles' rose */
   --ema-slow: #4d7cff; /* EMA 100 (app.js EMA_COLOR.slow), apart from the purple forecast */
+  /* The chart layers (app.js SMC_COLOR): bullish / bearish order blocks and BOS / CHoCH (sky blue / magenta, apart
+     from the candles' teal / rose and the zones), the gaps, liquidity. */
+  --smc-bull: #33ccff;
+  --smc-bear: #f040d0;
+  --smc-fvg-bull: #90a4ae;
+  --smc-fvg-bear: #bcaaa4;
+  --smc-liquidity: #e2c07d;
 
   --accent-fill: rgba(186, 249, 26, 0.12);
   --up-fill: rgba(50, 200, 172, 0.12);
@@ -1859,6 +1866,100 @@ button {
   color: var(--muted);
 }
 
+/* The chart layers' toggles («Бүс» .. «Идэвхтэй цаг (Kill zone)»): six in a row that wraps, lower than the other tool
+   buttons (two classes: the phone rule for .tool-btn does not make them taller again); a label too long for a narrow
+   screen goes on two lines inside its button rather than past the card; a key per button in the canvas colours
+   (app.js SMC_COLOR). */
+.tool-btn.layer-toggle {
+  height: auto;
+  min-height: 40px;
+  max-width: 100%;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  line-height: 1.2;
+  text-align: left;
+}
+
+/* A phone: the six toggles two by two (three rows, not five); a long label goes on two lines inside its button. */
+@media (max-width: 560px) {
+  .layer-toggles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.swatch-layer-zones,
+.swatch-layer-ob,
+.swatch-layer-fvg {
+  width: 14px;
+  height: 9px;
+  border-top: 1px solid rgba(50, 200, 172, 0.65);
+  border-bottom: 1px solid rgba(244, 119, 135, 0.65);
+  background: linear-gradient(90deg, rgba(50, 200, 172, 0.3) 50%, rgba(244, 119, 135, 0.3) 50%);
+}
+
+/* An order block: hatched and outlined, as on the canvas (never the zones' flat fill). */
+.swatch-layer-ob {
+  border: 1px solid var(--smc-bull);
+  border-right-color: var(--smc-bear);
+  border-bottom-color: var(--smc-bear);
+  background:
+    repeating-linear-gradient(135deg, rgba(51, 204, 255, 0.75) 0 1px, transparent 1px 4px) left / 50% 100% no-repeat,
+    repeating-linear-gradient(135deg, rgba(240, 64, 208, 0.75) 0 1px, transparent 1px 4px) right / 50% 100% no-repeat;
+}
+
+.swatch-layer-fvg {
+  height: 6px;
+  border-top-color: var(--smc-fvg-bull);
+  border-bottom-color: var(--smc-fvg-bear);
+  background: linear-gradient(90deg, rgba(144, 164, 174, 0.35) 50%, rgba(188, 170, 164, 0.35) 50%);
+}
+
+.swatch-layer-structure {
+  width: 16px;
+  height: 6px;
+  border-top: 2px solid var(--smc-bull);
+  border-bottom: 2px dashed var(--smc-bear);
+}
+
+.swatch-layer-liquidity {
+  width: 16px;
+  border-top: 2px dotted var(--smc-liquidity);
+}
+
+.swatch-layer-killzones {
+  width: 10px;
+  height: 14px;
+  border-left: 1px solid rgba(207, 216, 220, 0.4);
+  border-right: 1px solid rgba(207, 216, 220, 0.4);
+  background: rgba(207, 216, 220, 0.16);
+}
+
+/* What each layer that is on means, one short line each (full screen keeps the keys only, side by side). */
+.layer-legend {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 2px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.layer-legend-line {
+  margin: 0;
+}
+
+.layer-legend-line .swatch {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.layer-legend-key {
+  font-weight: 700;
+  color: var(--text);
+}
+
 /* «График H1 · дохио M15 дүрмээр»: the interval is a view, the rule stays on M15. */
 .tf-note {
   display: inline-flex;
@@ -2893,6 +2994,17 @@ html.chart-max body {
 
 /* «EMA 50 / 100» in full screen: the two colour keys stay, the long sentence goes (room for the chart). */
 .chart-card.is-full .ema-legend-text {
+  display: none;
+}
+
+/* The chart layers in full screen: the keys of the layers that are on, side by side; the sentences go. */
+.chart-card.is-full .layer-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.chart-card.is-full .layer-legend-text {
   display: none;
 }
 

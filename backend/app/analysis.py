@@ -61,6 +61,20 @@ Rules kept here:
   construction.
 - An error costs this panel only: the last good answer stays (status "stale"), and with none the
   route answers 503 analysis_unavailable.
+- Smart Money Concepts layers (2026-12-08, view only; core/smc.py): per supported timeframe ``smc``
+  holds the newest few breaks (BOS / CHoCH), order blocks, fair value gaps, liquidity pools and sweeps,
+  worked out with the structure (same run of closed candles after the newest hole, same swings and
+  ATR, same ``as_of``, only when the closed candles changed) and never anything with ``known_at`` after
+  ``as_of``; the answer's ``kill_zones`` lists the ICT kill zones (core.smc.kill_zones) from
+  KILL_ZONE_DAYS_BACK UTC days back to two ahead, made once per UTC day. They never create, flip, block
+  or grade a signal. An SMC failure (or no core/smc.py at all) costs only these layers: ``smc`` /
+  ``kill_zones`` null, the structure, zones, targets and the chart unchanged. The view's own rules (core.smc's
+  definitions stay as the research measured them; ``smc_block``): the feed trades 24/7, the broker does not, so
+  an object made by a candle that opened while core.sessions has the market closed is left out, and such
+  candles neither make nor sweep a day / Asian level (core's ``broker_hours``); PDH / PDL only of the newest
+  ended New York day; one pool per level (same side, price and sweep: kept once, ``also_kinds``); the newest
+  holding pools plus the nearest one on each side, then a few swept ones; M1 and H4 take their day levels
+  from M5 and H1 (SMC_DAY_LEVELS_FROM); the sentences and labels the page never reads are not sent.
 """
 
 from __future__ import annotations
@@ -85,7 +99,17 @@ from backend.app.core import levelprob as lp
 from backend.app.core import sessions
 from backend.app.core import structure as st
 
+try:  # the SMC layers are view only: without core/smc.py, or with a broken one, the panel works as before
+    from backend.app.core import smc
+except Exception as _error:  # noqa: BLE001 - never this panel's (or the app's) failure
+    smc = None  # type: ignore[assignment]
+    _SMC_IMPORT_ERROR: str | None = f"{type(_error).__name__}: {_error}"
+else:
+    _SMC_IMPORT_ERROR = None
+
 log = logging.getLogger("tradepilot.analysis")
+if _SMC_IMPORT_ERROR is not None:
+    log.warning("analysis: core.smc cannot be imported, the SMC layers stay off: %s", _SMC_IMPORT_ERROR)
 
 WINDOW_SECONDS: dict[str, int] = dict(lp.WINDOWS)  # "30m" 1800, "1h" 3600, "4h" 14400
 DEFAULT_WINDOW = "1h"
@@ -109,6 +133,28 @@ GIVE_UP_SECONDS = 86400  # a window without its M1 candles this long after its e
 DUE_ROWS = 500  # pending predictions settled per check at most
 FEED_OK = "ok"
 PRICED = ("ok", "late")  # feed states whose price is shown against the zones
+
+# Smart Money Concepts layers (view only, core/smc.py): the newest few of each kind per timeframe.
+SMC_MAX_ITEMS = 10  # order blocks / gaps: the newest 10 holding (not broken / filled) plus at most 10 broken / filled
+SMC_POOLS_HOLDING = 12  # liquidity: the newest 12 pools not swept (the nearest one on each side always among them) ...
+SMC_POOLS_SWEPT = 8  # ... plus at most the newest 8 swept ones
+SMC_SHOWN = {"breaks": 10, "order_blocks": 2 * SMC_MAX_ITEMS, "fvgs": 2 * SMC_MAX_ITEMS,
+             "liquidity": SMC_POOLS_HOLDING + SMC_POOLS_SWEPT, "sweeps": 10}  # fmt: skip  (at most, per list)
+SMC_KEYS = tuple(SMC_SHOWN)  # the "smc" block's lists, in this order
+SMC_LEFT_OUT = ("reason_mn", "label", "label_mn", "tf")  # core.smc fields the page never reads: not sent (size)
+# Rows whose own candles hold no whole New York day take their PDH / PDL from another row's candles: 1500 M1
+# candles cover 25 h, and UTC-aligned H4 candles straddle the day's 17:00 New York bounds.
+SMC_DAY_LEVELS_FROM = {"M1": "M5", "H4": "H1"}
+# The order the rows are asked for and worked out in a check: the rows SMC_DAY_LEVELS_FROM names first.
+UPDATE_ORDER = tuple(sorted(TIMEFRAMES, key=lambda tf: tf not in SMC_DAY_LEVELS_FROM.values()))
+DAY = 86400
+KILL_ZONE_DAYS_BACK = 63  # the answer's kill zones: from this many UTC days before today's start (the H1 chart) ...
+KILL_ZONE_DAYS_AHEAD = 2  # ... to this many days after it (always past now + 24 h); made once per UTC day
+SMC_LOG_SECONDS = 300.0  # an SMC failure is logged at most this often per timeframe
+_BROKEN, _FILLED = "broken", "filled"  # core.smc's states of an order block / a gap that is done
+_EQUAL_KINDS = ("equal_highs", "equal_lows")
+_DAY_KINDS = ("pdh", "pdl")
+_KIND_RANK = {"pdh": 0, "pdl": 0, "asian_high": 1, "asian_low": 1, "equal_highs": 2, "equal_lows": 2}  # merged pools
 
 # Why a timeframe is not supported (``reason``), and the same for the page.
 NOT_AVAILABLE = "not_available"  # the source can neither give nor build this length
@@ -277,6 +323,180 @@ def _side(
         "why": None if shown else detail.get("why"),
         "reason_mn": None if shown else (MARKET_CLOSED_MN if detail.get("reason") == MARKET_CLOSED else PROB_MN),
     }
+
+
+# --- Smart Money Concepts layers (view only) -------------------------------------------------------------
+
+
+def _traded(open_time: int) -> bool:
+    """Whether a candle that opened at ``open_time`` traded at the broker (core.sessions' assumed hours)."""
+    return sessions.is_open(open_time)
+
+
+def _out(item: Any) -> dict[str, Any]:
+    """A core.smc object as JSON, without the fields the page never reads (SMC_LEFT_OUT)."""
+    shown = plain(item)
+    return {key: value for key, value in shown.items() if key not in SMC_LEFT_OUT} if isinstance(shown, dict) else shown
+
+
+def _newest(items: Iterable[Any], as_of: int, count: int) -> list[dict[str, Any]]:
+    """The newest ``count`` items knowable by ``as_of`` (by known_at; core's order kept on ties), oldest first, as JSON.
+
+    Anything with a ``known_at`` after ``as_of`` is left out: core.smc never makes one, this is the last guard.
+    """
+    shown = [_out(item) for item in items]  # each core.smc object through its to_dict()
+    known = [item for item in shown if isinstance(item, dict) and isinstance(item.get("known_at"), int)
+             and item["known_at"] <= as_of]  # fmt: skip
+    known.sort(key=lambda item: item["known_at"])  # stable
+    return known[-count:] if count > 0 else []
+
+
+def _active_first(items: list[Any], done: Callable[[Any], bool], count: int = SMC_MAX_ITEMS) -> list[Any]:
+    """core.smc's ``max_items`` rule on a list in time order: from the newest back, the newest ``count`` items not
+    ``done`` (holding) plus at most ``count`` done ones met before the last of those; oldest first."""
+    kept: list[Any] = []
+    active = finished = 0
+    for item in reversed(items):
+        if active >= count:
+            break
+        if done(item):
+            if finished >= count:
+                continue
+            finished += 1
+        else:
+            active += 1
+        kept.append(item)
+    kept.reverse()
+    return kept
+
+
+def _view_pools(pools: list[Any], step: int) -> list[tuple[Any, list[str]]]:
+    """The pools the chart shows, each with the other kinds merged into it (``also_kinds``), in core's order.
+
+    Equal highs / lows made by a candle the broker did not trade (the confirming one, ``known_at - step``, or the
+    first pivot, ``start_time``) are left out; PDH / PDL only of the newest ended day ("the previous day"); pools of
+    the same side, price and sweep (a day's high made in its Asian session: PDH = Asian H) are one, the PDH / PDL
+    kept before an Asian level and an Asian level before equal highs / lows.
+    """
+    kept = [p for p in pools if p.kind not in _EQUAL_KINDS
+            or (_traded(p.known_at - step) and (p.start_time is None or _traded(p.start_time)))]  # fmt: skip
+    ends = [p.known_at for p in kept if p.kind in _DAY_KINDS]
+    if ends:
+        kept = [p for p in kept if p.kind not in _DAY_KINDS or p.known_at == max(ends)]
+    groups: dict[tuple[Any, ...], list[Any]] = {}
+    for p in kept:
+        groups.setdefault((p.side, p.price, p.swept_at), []).append(p)
+    merged: list[tuple[Any, list[str]]] = []
+    for p in kept:
+        group = groups[(p.side, p.price, p.swept_at)]
+        lead = min(group, key=lambda q: (_KIND_RANK.get(q.kind, 3), q.known_at))
+        if p is lead:
+            merged.append((p, sorted({q.kind for q in group if q is not p} - {p.kind})))
+    return merged
+
+
+def _take_newest(indexes: list[int], pools: list[Any], limit: int, chosen: set[int]) -> None:
+    """Add the newest of ``indexes`` (by known_at) to ``chosen`` while at most ``limit`` of them are chosen. Pools
+    known at one moment (a day's PDH and PDL, an Asian range's high and low) go in together or not at all."""
+    count = sum(1 for i in indexes if i in chosen)
+    moments: dict[int, list[int]] = {}
+    for i in indexes:
+        if i not in chosen:
+            moments.setdefault(int(pools[i].known_at), []).append(i)
+    for moment in sorted(moments, reverse=True):
+        group = moments[moment]
+        if count + len(group) > limit:
+            break
+        chosen.update(group)
+        count += len(group)
+
+
+def _pools_out(items: list[tuple[Any, list[str]]], as_of: int) -> list[dict[str, Any]]:
+    """The liquidity list: the previous day's PDH / PDL (swept or not) and the nearest holding (not swept) pool on
+    each side, then the newest holding ones up to SMC_POOLS_HOLDING in all and the newest swept ones up to
+    SMC_POOLS_SWEPT in all; oldest first by known_at, as JSON.
+
+    A holding buy-side pool lies above every high since it was known (else it would be swept), so the nearest one
+    to the price is the lowest; the nearest sell-side one the highest.
+    """
+    items = [(p, also) for p, also in items if p.known_at <= as_of]
+    pools = [p for p, _ in items]
+    holding = [i for i, p in enumerate(pools) if p.swept_at is None or p.swept_at > as_of]
+    swept = [i for i, p in enumerate(pools) if not (p.swept_at is None or p.swept_at > as_of)]
+    chosen = {i for i, p in enumerate(pools) if p.kind in _DAY_KINDS}  # only the newest day's (_view_pools)
+    for side, nearest in (("buy", min), ("sell", max)):
+        own = [i for i in holding if pools[i].side == side]
+        if own:
+            chosen.add(nearest(own, key=lambda i: (pools[i].price, pools[i].known_at)))
+    _take_newest(holding, pools, SMC_POOLS_HOLDING, chosen)
+    _take_newest(swept, pools, SMC_POOLS_SWEPT, chosen)
+    shown = [{**_out(items[i][0]), "also_kinds": items[i][1]} for i in sorted(chosen)]
+    shown.sort(key=lambda item: item["known_at"])  # stable: core's order on ties
+    return shown
+
+
+def smc_block(
+    candles: pd.DataFrame,
+    swings: list[st.Swing],
+    atr: pd.Series,
+    as_of: int,
+    tf: str,
+    step: int,
+    *,
+    day_candles: pd.DataFrame | None = None,
+    day_step: int | None = None,
+) -> dict[str, Any] | None:
+    """One timeframe's SMC layers at ``as_of`` (core.smc on the closed candles analysed), or None without core.smc.
+
+    ``candles`` are the closed candles after the newest hole, ``swings`` their confirmed swings (k = 2) and
+    ``atr`` their ATR14, row by row: the structure's own inputs. ``day_candles`` / ``day_step``: another row's
+    closed candles the PDH / PDL come from (SMC_DAY_LEVELS_FROM), or None. The view's rules (module text): an
+    object whose deciding candle the broker did not trade is left out, before the newest few are picked: a break
+    by its breaking candle, an order block by its break's candle and its own, a gap by its three candles, a sweep
+    by its sweeping candle and the one that closed back. Raises what core.smc raises (the caller isolates it).
+    """
+    if smc is None:
+        return None
+    breaks = [b for b in smc.breaks(candles, swings, as_of, tf, step) if _traded(b.known_at - step)]
+    blocks = smc.order_blocks(candles, breaks, atr, as_of, tf, step, max_items=None)
+    blocks = [o for o in blocks if o.known_at <= as_of and _traded(o.known_at - step) and _traded(o.candle_time)]
+    blocks = _active_first(blocks, lambda o: o.state == _BROKEN)
+    gaps = smc.fair_value_gaps(candles, atr, as_of, tf, step, max_items=None)
+    gaps = [g for g in gaps
+            if g.known_at <= as_of and _traded(g.time - step) and _traded(g.time) and _traded(g.known_at - step)]  # fmt: skip
+    gaps = _active_first(gaps, lambda g: g.state == _FILLED)
+    found = smc.liquidity(candles, swings, as_of, tf, step, atr=atr, broker_hours=True, day_candles=day_candles,
+                          day_step=day_step)  # fmt: skip
+    pools = _view_pools(found, step)
+    hunts, seen = [], set()
+    for s in smc.sweeps(candles, [p for p, _ in pools], as_of, tf, step):
+        if _traded(s.time) and _traded(s.known_at - step) and (s.side, s.level, s.time) not in seen:
+            seen.add((s.side, s.level, s.time))
+            hunts.append(s)
+    return {
+        "as_of": int(as_of),
+        "breaks": _newest(breaks, as_of, SMC_SHOWN["breaks"]),
+        "order_blocks": _newest(blocks, as_of, SMC_SHOWN["order_blocks"]),
+        "fvgs": _newest(gaps, as_of, SMC_SHOWN["fvgs"]),
+        "liquidity": _pools_out(pools, as_of),
+        "sweeps": _newest(hunts, as_of, SMC_SHOWN["sweeps"]),
+    }
+
+
+def kill_zone_span(now: float) -> tuple[int, int]:
+    """The UTC span the answer's kill zones cover: whole days around ``now`` (the H1 chart's days and the next 24 h)."""
+    today = int(now) // DAY * DAY
+    return today - KILL_ZONE_DAYS_BACK * DAY, today + KILL_ZONE_DAYS_AHEAD * DAY
+
+
+def kill_zones_block(now: float) -> list[dict[str, Any]] | None:
+    """The ICT kill zones (core.smc.kill_zones) over ``kill_zone_span(now)``, oldest first, each {name, start, end};
+    None without core.smc."""
+    if smc is None:
+        return None
+    start, end = kill_zone_span(now)
+    zones = [_out(zone) for zone in smc.kill_zones(start, end)]
+    return sorted(zones, key=lambda zone: (zone["start"], zone["end"]))
 
 
 # --- the model file ----------------------------------------------------------------------------------
@@ -811,6 +1031,9 @@ class _Frame:
     atr: float | None = None
     structure: dict[str, Any] | None = None
     zones_out: list[dict[str, Any]] = field(default_factory=list)
+    run: pd.DataFrame | None = None  # the closed candles analysed (after the newest hole); None: not supported
+    smc_out: dict[str, Any] | None = None  # the SMC layers (view only); None: not supported, or they failed
+    smc_logged_at: float = -math.inf  # timer: the last SMC failure logged for this timeframe
     asked_at: float = -math.inf  # source time of the last ask
     next_ask: float = -math.inf
     failed: bool = False  # the newest ask failed: what is kept is older
@@ -823,7 +1046,7 @@ class _Frame:
         """Nothing to show for this timeframe (the candles kept stay, for the settlement)."""
         self.reason = reason
         self.swings, self.zones, self.zones_out = [], [], []
-        self.atr, self.structure = None, None
+        self.atr, self.structure, self.smc_out, self.run = None, None, None, None
 
     def due(self, now: float) -> bool:
         if now < self.next_ask:
@@ -870,6 +1093,7 @@ class _Frame:
             "support": plain(support),
             "resistance": plain(resistance),
             "zones": self.zones_out,
+            "smc": self.smc_out if self.supported else None,
         }
 
 
@@ -926,6 +1150,8 @@ class AnalysisService:
         self._failure: str | None = None  # the last check failed with this error (kind only)
         self._fresh_at: int | None = None  # the last check with the feed ok and the newest M15 candle in time
         self._logged_at = -math.inf
+        self._kill_zones: tuple[int, list[dict[str, Any]]] | None = None  # (UTC day number, its kill zones)
+        self._kill_zones_logged_at = -math.inf
         self.running = False
 
     # --- reading -----------------------------------------------------------------------------------
@@ -1018,8 +1244,8 @@ class AnalysisService:
         feed = tick.get("feed")
         price = _price(tick.get("price")) if feed in PRICED else None
         menu = set(self._timeframes())
-        for frame in self._frames.values():
-            self._update(frame, now, menu)
+        for tf in UPDATE_ORDER:  # the answer keeps the rows in TIMEFRAMES order
+            self._update(self._frames[tf], now, menu)
         model = self.model.current()
         self._make_targets(now, feed, price, model)
         self._note_touches(now, tick, feed)
@@ -1053,6 +1279,7 @@ class AnalysisService:
                 "timeframes": blocks,
                 "higher": {tf: states.get(tf) for tf in HIGHER},
                 "conflict_mn": conflict_text(states),
+                "kill_zones": self._kill_zones_for(now),
                 "model": self.model.block(model),
                 "live_record": self._record,
             },
@@ -1133,6 +1360,42 @@ class AnalysisService:
             "last_lows": [_swing(item) for item in structure.last_lows],
         }
         frame.zones_out = [plain(zone.to_dict()) for zone in zones]
+        frame.run = run
+        frame.smc_out = self._smc(frame, run, swings, atr)
+
+    def _smc(self, frame: _Frame, run: pd.DataFrame, swings: list[st.Swing], atr: pd.Series) -> dict[str, Any] | None:
+        """The SMC layers of a timeframe just worked out; None when they fail (logged): the rest of it stays.
+
+        A row named in SMC_DAY_LEVELS_FROM takes its PDH / PDL from the other row's candles as they are now (that
+        row is worked out first in a check, UPDATE_ORDER); core.smc uses only those closed by this row's as_of, and
+        no day whose end they do not reach. None there (not supported): the row's own candles."""
+        assert frame.as_of is not None
+        source = self._frames.get(SMC_DAY_LEVELS_FROM.get(frame.tf, ""))
+        day = source.run if source is not None and source.supported else None
+        try:
+            return smc_block(run, swings, atr, frame.as_of, frame.tf, frame.step, day_candles=day,
+                             day_step=None if day is None else source.step)  # fmt: skip
+        except Exception:  # noqa: BLE001 - a view-only layer never costs the structure, zones or targets
+            if self._timer() - frame.smc_logged_at >= SMC_LOG_SECONDS:
+                frame.smc_logged_at = self._timer()
+                log.exception("analysis: the SMC layers of %s could not be worked out", frame.tf)
+            return None
+
+    def _kill_zones_for(self, now: float) -> list[dict[str, Any]] | None:
+        """The answer's kill zones, made once per UTC day (again after a failure, at most once per check)."""
+        day = int(now) // DAY
+        if self._kill_zones is not None and self._kill_zones[0] == day:
+            return self._kill_zones[1]
+        try:
+            zones = kill_zones_block(now)
+        except Exception:  # noqa: BLE001 - a view-only layer never costs the analysis
+            if self._timer() - self._kill_zones_logged_at >= SMC_LOG_SECONDS:
+                self._kill_zones_logged_at = self._timer()
+                log.exception("analysis: the kill zones could not be worked out")
+            return None
+        if zones is not None:
+            self._kill_zones = (day, zones)
+        return zones
 
     # --- targets -----------------------------------------------------------------------------------------
 

@@ -31,10 +31,10 @@ NOW = NOON + 30  # half a minute into the noon M1 candle
 LEVEL = 2000.0
 ANSWER_KEYS = {
     "status", "window", "updated_at", "last_fresh_at", "source", "price", "feed", "level_timeframe", "k", "timeframes", "higher",
-    "conflict_mn", "targets", "model", "live_record",
+    "conflict_mn", "targets", "model", "live_record", "kill_zones",
 }  # fmt: skip
 TF_KEYS = {"tf", "supported", "reason", "reason_mn", "candles", "as_of", "gaps", "stale", "structure", "support",
-           "resistance", "zones"}  # fmt: skip
+           "resistance", "zones", "smc"}  # fmt: skip  (the SMC layers: backend/tests/test_analysis_smc.py)
 ZONE_KEYS = {"side", "tf", "low", "high", "swing_time", "known_at", "reason_mn", "invalidation", "state", "state_at"}
 SIDE_KEYS = {"price", "kind", "label_mn", "known_at", "distance_usd", "distance_pct", "x", "prob", "n_examples",
              "shown", "reason", "why", "reason_mn", "reached_at"}  # fmt: skip
