@@ -60,6 +60,30 @@ one transaction, idempotent): the existing rows become grade B with the reason `
 (legacy, never counted "by grade"), and the moment grades start is written once into ``meta``
 (``grades.started_at``).
 
+Signal quality (schema 5, ``core/quality.py``): every row newly written gets one row in
+``signal_diagnostics``, in the same transaction and never rewritten: point-in-time context of the
+signal (closed candles by its own close only) and the shadow variant S1 «Swing-ийн эхний дохио»
+(definition A, frozen in docs/prereg/2026-12-10-s1-swing-first.md). The anchor of a BUY is the last
+M15 swing low (k = 2) confirmed by the signal's close, of a SELL the last swing high; ``rep_index``
+= 1 + the rows of the same feed, rules version and side (any origin) with ``since <= signal_time <
+t``, counted inside the insert's transaction (a replay row dropped as DUPLICATE is never written and
+never counted). ``s1`` = 1 for the first signal after the swing is confirmed, 0 for a later one, and
+NULL when the row cannot be judged (``s1_reason``: ``no_anchor``, ``hole`` = a missing candle from
+two candles before the pivot to the signal candle, ``no_decided_at``, ``span`` = decided too long
+after the anchor for the journal to hold every row since, ``journal_gap`` = a write of this feed
+failed in this process inside the span). S1 is never announced: no card, notification, email,
+marker or tab title; it is read only by GET /api/quality. A file of schema 4 (or older) is migrated
+as before (a backup ``<name>.v4-backup-<time>`` first, one transaction, idempotent) and gets the
+empty table; the tracker writes ``diagnostics.started_at`` and ``selection.S1.started_at`` once into
+``meta``, back-fills the rows inside its first frame (``backfilled`` = 1, never in the forward
+sample) and writes ``selection.S1.evaluation`` once, frozen, when the forward sample first holds
+the pre-registered number of closed S1 trades.
+
+Late fill: a live or late row decided more than ``quality.LATE_FILL_TOLERANCE`` seconds after its
+close is simulated with ``entry_from`` = its decision time (stored in its diagnostics row): nothing
+that traded before the signal was announced fills it. Rows written before schema 5 keep the old
+rule (not rewritten); the E1 shadow outcome is computed exactly as before.
+
 Email: a live row keeps whether its signal email went out (``email_status``:
 ``sent`` only after the SMTP server accepted it, ``failed`` with a short
 reason that names no address or password, ``pending`` while on its way,
@@ -75,6 +99,9 @@ Signals only: this module reads candles and writes a local file. No orders.
 
 from __future__ import annotations
 
+import codecs
+import functools
+import json
 import logging
 import math
 import queue
@@ -90,6 +117,7 @@ from typing import Any, Callable, Iterable
 import pandas as pd
 
 from backend.app.core import filters as fl
+from backend.app.core import quality as qa
 from backend.app.core import shadow as shd
 from backend.app.core import simulate as sim
 from backend.app.core import swing as sw
@@ -98,7 +126,9 @@ from backend.app.datasource.base import DataSource, DataSourceError
 
 log = logging.getLogger("tradepilot.journal")
 
-SCHEMA_VERSION = 4  # 2: every key carries the feed (source, symbol, signal timeframe); email status. 3: shadow outcomes. 4: grades
+# 2: every key carries the feed (source, symbol, signal timeframe); email status. 3: shadow outcomes. 4: grades.
+# 5: signal diagnostics and the S1 shadow selection (signal_diagnostics).
+SCHEMA_VERSION = 5
 FINE_TIMEFRAME = "M1"
 FINE_PER_UPDATE = 3  # M1 requests at most per closed M15 candle
 FINE_SPACING = 1.0  # seconds between two M1 requests
@@ -216,6 +246,63 @@ def _v4_fill(now: float) -> list[tuple[str, tuple[Any, ...]]]:
     ]
 
 
+# Schema 5: one diagnostics row per (feed, signal id), written with the signal row and never changed.
+# The columns a diagnostics row holds, in table order (the key columns come first in the table).
+DIAG_COLUMNS = (
+    "diag_version", "computed_at", "backfilled", "context_complete", "incomplete_reason",
+    "swing_def", "swing_time", "swing_price", "swing_since", "swing_hole", "swing_rep_index", "swing_index_complete",
+    "s1", "s1_reason", "run_first_close",
+    "any_pivot_since", "any_pivot_rep_index", "leg_rep_index", "swing_formed_closed", "swing_span_closed",
+    "m15_structure", "m15_structure_reason", "h1_structure",
+    "bull_zone_dist_atr", "bull_zone_state", "bull_zone_known_at",
+    "bear_zone_dist_atr", "bear_zone_state", "bear_zone_known_at",
+    "ny_hour", "ny_session", "atr_baseline", "atr_ratio", "atr_regime",
+    "news_window", "news_event_ids", "news_mode", "news_calendar", "entry_from",
+)  # fmt: skip
+_DIAG_KINDS = {
+    "diag_version": "INTEGER NOT NULL", "computed_at": "REAL NOT NULL", "backfilled": "INTEGER NOT NULL",
+    "context_complete": "INTEGER NOT NULL", "swing_def": "TEXT NOT NULL", "swing_price": "REAL",
+    "bull_zone_dist_atr": "REAL", "bear_zone_dist_atr": "REAL", "atr_baseline": "REAL", "atr_ratio": "REAL",
+}  # fmt: skip
+_DIAG_TEXT = (
+    "incomplete_reason", "s1_reason", "m15_structure", "m15_structure_reason", "h1_structure", "bull_zone_state",
+    "bear_zone_state", "ny_session", "atr_regime", "news_window", "news_event_ids", "news_mode", "news_calendar",
+)  # fmt: skip
+_DIAG_TABLE = (
+    "CREATE TABLE signal_diagnostics (\n"
+    "    source TEXT NOT NULL, source_symbol TEXT NOT NULL, timeframe TEXT NOT NULL, id TEXT NOT NULL,\n    "
+    + ",\n    ".join(
+        f"{name} {_DIAG_KINDS.get(name, 'TEXT' if name in _DIAG_TEXT else 'INTEGER')}" for name in DIAG_COLUMNS
+    )
+    + ",\n    PRIMARY KEY (source, source_symbol, timeframe, id)\n)"
+)
+_V5_STEPS: list[tuple[str, tuple[Any, ...]]] = [(_DIAG_TABLE, ())]
+# What ``core.quality.diagnostics`` gives, by column (everything else is the journal's own).
+_FROM_QUALITY = (
+    "diag_version", "context_complete", "incomplete_reason", "swing_def", "swing_time", "swing_price", "swing_since",
+    "swing_hole", "any_pivot_since", "swing_formed_closed", "swing_span_closed", "m15_structure", "m15_structure_reason",
+    "bull_zone_dist_atr", "bull_zone_state", "bull_zone_known_at", "bear_zone_dist_atr", "bear_zone_state",
+    "bear_zone_known_at", "ny_hour", "ny_session", "atr_baseline", "atr_ratio", "atr_regime",
+)  # fmt: skip
+DIAG_STARTED_KEY = "diagnostics.started_at"  # meta: when this file started keeping diagnostics (written once)
+S1_STARTED_KEY = "selection.S1.started_at"  # meta: the start of S1's forward sample (written once)
+S1_EVALUATION_KEY = "selection.S1.evaluation"  # meta: the one frozen evaluation (JSON, written once, never recomputed)
+# meta: the feed S1's forward sample belongs to (JSON, written once with the start). The pre-registration covers one
+# feed and C0 rules_version 1 (its section 5): rows of another feed or rules version are never pooled with these.
+S1_FEED_KEY = "selection.S1.feed"
+S1_RULES_VERSION = 1
+# Why a row's s1 is NULL (it cannot be judged): ``quality.ineligible_reason`` in its frozen order (no_anchor,
+# hole, no_decided_at, span = decided_at - since >= quality.SPAN_SECONDS, journal_gap), or ``error`` when the
+# frame's swings could not be read at all.
+S1_ERROR = "error"
+S1_REASONS = (*qa.INELIGIBLE_REASONS, S1_ERROR)
+NEWS_WINDOWS = ("in_window", "clear", "unknown")
+NEWS_CALENDARS = ("ok", "unavailable", "off")
+GAPS_KEPT = 10_000  # signal times of failed journal writes remembered by one process
+PREREG_FILE = qa.PREREG_FILE
+PREREG_SHA_PATH = Path(__file__).resolve().parents[2] / "docs" / "prereg" / f"{qa.PREREG_NAME}.sha256"
+
+
 SHADOW_KEY = "shadow.{name}.started_at"  # meta key of a shadow variant's observation start (UTC seconds)
 # Schema 1's signal columns other than the feed's, copied as they are.
 _V1_KEPT = tuple(
@@ -257,16 +344,17 @@ def _transaction(db: sqlite3.Connection, statements: list[tuple[str, tuple[Any, 
 
 
 def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], float] = time.time) -> Path | None:
-    """Bring the file to schema 4. Returns the backup copy made, or None when nothing had to be copied.
+    """Bring the file to schema 5. Returns the backup copy made, or None when nothing had to be copied.
 
     Schema 1 kept no feed in its keys. Its rows get the current feed where they had none (a signal row
     of schema 1 already names its source, symbol and timeframe and keeps them); a kept M1 candle that
     names another source keeps that source with an unknown symbol (''), so this feed never uses it.
     Schema 3 adds the shadow outcomes and the meta table (empty). Schema 4 adds the grade columns:
-    existing rows become legacy B ``before_phase8`` and ``grades.started_at`` is written once. The copy
-    is made first (SQLite's backup: a consistent copy); the whole change, 1, 2 or 3 to 4, is one
-    transaction, so a failure leaves the file as it was. A file at schema 4 is left alone; a newer one
-    is refused.
+    existing rows become legacy B ``before_phase8`` and ``grades.started_at`` is written once. Schema 5
+    adds the empty ``signal_diagnostics`` table (no back-fill here, no meta key: the tracker writes
+    those). The copy is made first (SQLite's backup: a consistent copy); the whole change, 1, 2, 3 or 4
+    to 5, is one transaction, so a failure leaves the file as it was. A file at schema 5 is left alone;
+    a newer one is refused.
     """
     version = int(db.execute("PRAGMA user_version").fetchone()[0])
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -284,16 +372,21 @@ def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], 
                 (_INDEX, ()),
                 *_V3_STEPS,
                 *_v4_fill(clock()),
+                *_V5_STEPS,
                 (f"PRAGMA user_version = {SCHEMA_VERSION}", ()),
             ],
         )
         return None
     copy = _backup(db, path, clock(), max(version, 1))
+    done = (f"PRAGMA user_version = {SCHEMA_VERSION}", ())
+    if version == 4:
+        _transaction(db, [*_V5_STEPS, done])
+        return copy
     if version == 3:
-        _transaction(db, [*_V4_COLUMNS, *_v4_fill(clock()), (f"PRAGMA user_version = {SCHEMA_VERSION}", ())])
+        _transaction(db, [*_V4_COLUMNS, *_v4_fill(clock()), *_V5_STEPS, done])
         return copy
     if version == 2:
-        _transaction(db, [*_V3_STEPS, *_V4_COLUMNS, *_v4_fill(clock()), (f"PRAGMA user_version = {SCHEMA_VERSION}", ())])
+        _transaction(db, [*_V3_STEPS, *_V4_COLUMNS, *_v4_fill(clock()), *_V5_STEPS, done])
         return copy
     src, sym, tf = feed.key()
     kept = ", ".join(_V1_KEPT)
@@ -334,7 +427,8 @@ def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], 
         (_INDEX, ()),
         *_V3_STEPS,
         *_v4_fill(clock()),
-        (f"PRAGMA user_version = {SCHEMA_VERSION}", ()),
+        *_V5_STEPS,
+        done,
     ]
     _transaction(db, steps)
     return copy
@@ -420,6 +514,11 @@ class Journal:
         against what was really recorded). The replay after a restart starts without the signal
         sent before its first candle, so it can call "sent" a candle the running feed had blocked
         as DUPLICATE; the journal holds what was sent, and such a candle gets no row.
+
+        A row that carries ``diag`` (``Tracker.row_for``) and is newly written also gets its diagnostics
+        row, in the same transaction: the S1 / any-pivot / leg repetition indices are counted here, after
+        the DUPLICATE test, so a row never written is never counted, and rows of the same batch with an
+        earlier ``signal_time`` count (the batch is written oldest first). An existing id gets nothing new.
         """
         rows = sorted(rows, key=lambda row: int(row["signal_time"]))
         if not rows:
@@ -438,7 +537,7 @@ class Journal:
         with self._lock:
             key = self._key()
             db = self._conn()
-            before = db.total_changes
+            written = 0
             db.execute("BEGIN")
             try:
                 for row in rows:
@@ -450,12 +549,241 @@ class Journal:
                     values = {name: row.get(name) for name in columns}
                     # The row belongs to this journal's feed, whatever it says.
                     values.update(source=key[0], source_symbol=key[1], timeframe=key[2])
-                    db.execute(insert, values)
+                    if db.execute(insert, values).rowcount != 1:
+                        continue  # the id is there already: left exactly as it is, diagnostics too
+                    written += 1
+                    if row.get("diag") is not None:
+                        self._insert_diagnostics(db, key, row, row["diag"], decided_by=None)
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
                 raise
-            return db.total_changes - before
+            return written
+
+    @staticmethod
+    def _times(db: sqlite3.Connection, key: tuple[str, str, str], row: dict[str, Any], where: str, args: tuple[Any, ...],
+               decided_by: float | None) -> list[int]:  # fmt: skip
+        """``signal_time`` of the rows of the feed, the row's rules version and side that match ``where`` (any
+        origin); with ``decided_by`` only those decided by then (or with no decision time: legacy rows)."""
+        query = f"SELECT signal_time FROM signals WHERE {FEED_KEY} AND rules_version = ? AND side = ? AND {where}"
+        values: tuple[Any, ...] = (*key, int(row["rules_version"]), row["side"], *args)
+        if decided_by is not None:
+            query += " AND (decided_at IS NULL OR decided_at <= ?)"
+            values = (*values, float(decided_by))
+        return [int(found[0]) for found in db.execute(query, values).fetchall()]
+
+    def _rep_index(self, db: sqlite3.Connection, key: tuple[str, str, str], row: dict[str, Any], since: Any,
+                   decided_by: float | None) -> int | None:  # fmt: skip
+        """``quality.rep_index``: 1 + the same-side rows with ``since <= signal_time < t``; None without ``since``."""
+        if since is None:
+            return None
+        t = int(row["signal_time"])
+        found = self._times(db, key, row, "signal_time >= ? AND signal_time < ?", (int(since), t), decided_by)
+        return qa.rep_index(int(since), t, found)
+
+    def _insert_diagnostics(
+        self, db: sqlite3.Connection, key: tuple[str, str, str], row: dict[str, Any], diag: dict[str, Any],
+        decided_by: float | None,
+    ) -> bool:  # fmt: skip
+        """Write one row's diagnostics (insert once: an existing one is never changed). The repetition
+        indices are 1 + the rows with ``since <= signal_time < t`` (S1: the swing anchor, B: the last pivot
+        of either kind) or of the same ``leg_id`` before ``t`` (C). ``decided_by``: count only rows
+        decided by then (the back-fill and the audit; None for a row being inserted now). ``s1`` is
+        ``quality.s1_value``: NULL for a row that cannot be judged, never 0."""
+        t = int(row["signal_time"])
+        values = {name: diag.get(name) for name in DIAG_COLUMNS}
+        values["swing_rep_index"] = self._rep_index(db, key, row, values.get("swing_since"), decided_by)
+        values["any_pivot_rep_index"] = self._rep_index(db, key, row, values.get("any_pivot_since"), decided_by)
+        leg = row.get("leg_id")
+        values["leg_rep_index"] = (
+            None if leg is None else 1 + len(self._times(db, key, row, "leg_id = ? AND signal_time < ?", (leg, t), decided_by))
+        )
+        reason = values.get("s1_reason")
+        if reason is None and values["swing_rep_index"] is None:
+            reason = values["s1_reason"] = qa.NO_ANCHOR
+        values["s1"] = None if reason is not None else qa.s1_value(None, values["swing_rep_index"])
+        columns = ("source", "source_symbol", "timeframe", "id", *DIAG_COLUMNS)
+        cursor = db.execute(
+            f"INSERT INTO signal_diagnostics ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)}) "
+            "ON CONFLICT(source, source_symbol, timeframe, id) DO NOTHING",
+            (*key, row["id"], *(values[name] for name in DIAG_COLUMNS)),
+        )
+        return cursor.rowcount == 1
+
+    def record_diagnostics(self, pairs: Iterable[tuple[dict[str, Any], dict[str, Any]]]) -> int:
+        """The back-fill: diagnostics for rows already in the file that have none (``(row, diag)``, the row
+        as stored). Indices count only rows decided by the row's own ``decided_at`` (the audit rule). Rows
+        that have diagnostics already are left alone. Returns how many were written."""
+        pairs = sorted(pairs, key=lambda pair: int(pair[0]["signal_time"]))
+        if not pairs:
+            return 0
+        with self._lock:
+            key = self._key()
+            db = self._conn()
+            written = 0
+            db.execute("BEGIN")
+            try:
+                for row, diag in pairs:
+                    decided = row.get("decided_at")
+                    written += self._insert_diagnostics(
+                        db, key, row, diag, decided_by=math.inf if decided is None else float(decided)
+                    )
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+            return written
+
+    def existing_ids(self, row_ids: Iterable[str]) -> set[str]:
+        """Which of these ids this feed has already."""
+        wanted = list(dict.fromkeys(row_ids))
+        found: set[str] = set()
+        with self._lock:
+            key = self._key()
+            for start in range(0, len(wanted), 400):
+                chunk = wanted[start : start + 400]
+                rows = self._conn().execute(
+                    f"SELECT id FROM signals WHERE {FEED_KEY} AND id IN ({', '.join('?' for _ in chunk)})", (*key, *chunk)
+                ).fetchall()
+                found.update(row[0] for row in rows)
+        return found
+
+    def diagnostics(self, row_id: str) -> dict[str, Any] | None:
+        """One row's stored diagnostics, or None."""
+        with self._lock:
+            row = self._conn().execute(
+                f"SELECT * FROM signal_diagnostics WHERE {FEED_KEY} AND id = ?", (*self._key(), row_id)
+            ).fetchone()
+        return None if row is None else dict(row)
+
+    def missing_diagnostics(self, start: int, end: int) -> list[dict[str, Any]]:
+        """This feed's rows with ``signal_time`` in ``[start, end]`` that have no diagnostics row, oldest first."""
+        with self._lock:
+            src, sym, tf = self._key()
+            found = self._conn().execute(
+                "SELECT s.* FROM signals s LEFT JOIN signal_diagnostics d ON d.source = s.source "
+                "AND d.source_symbol = s.source_symbol AND d.timeframe = s.timeframe AND d.id = s.id "
+                "WHERE s.source = ? AND s.source_symbol = ? AND s.timeframe = ? AND d.id IS NULL "
+                "AND s.signal_time >= ? AND s.signal_time <= ? ORDER BY s.signal_time, s.id",
+                (src, sym, tf, int(start), int(end)),
+            ).fetchall()
+        return [dict(row) for row in found]
+
+    def audit_rep_index(self, row_id: str) -> int | None:
+        """The S1 repetition index of a stored row worked out again from the file as it is now, counting only
+        rows decided by the row's own decision time (the pre-registered audit). None without an anchor.
+        A difference from the stored value is reported by the caller and never written back."""
+        with self._lock:
+            key = self._key()
+            db = self._conn()
+            row = db.execute(f"SELECT * FROM signals WHERE {FEED_KEY} AND id = ?", (*key, row_id)).fetchone()
+            diag = db.execute(
+                f"SELECT swing_since FROM signal_diagnostics WHERE {FEED_KEY} AND id = ?", (*key, row_id)
+            ).fetchone()
+            if row is None or diag is None or diag[0] is None:
+                return None
+            decided = row["decided_at"]
+            return self._rep_index(db, key, dict(row), diag[0], math.inf if decided is None else float(decided))
+
+    def quality_rows(self, start: int | None = None, end: int | None = None, side: str | None = None) -> list[dict[str, Any]]:
+        """This feed's rows with ``signal_time`` in ``[start, end)`` and the side, oldest first, each with its
+        diagnostics columns (None without a diagnostics row) and ``has_diag``."""
+        diag = ", ".join(f"d.{name} AS {name}" for name in DIAG_COLUMNS)
+        where, args = "", []
+        if start is not None:
+            where, args = where + " AND s.signal_time >= ?", [*args, int(start)]
+        if end is not None:
+            where, args = where + " AND s.signal_time < ?", [*args, int(end)]
+        if side is not None:
+            where, args = where + " AND s.side = ?", [*args, side]
+        with self._lock:
+            src, sym, tf = self._key()
+            found = self._conn().execute(
+                f"SELECT s.*, {diag}, d.id IS NOT NULL AS has_diag FROM signals s LEFT JOIN signal_diagnostics d "
+                "ON d.source = s.source AND d.source_symbol = s.source_symbol AND d.timeframe = s.timeframe AND d.id = s.id "
+                f"WHERE s.source = ? AND s.source_symbol = ? AND s.timeframe = ?{where} ORDER BY s.signal_time, s.id",
+                (src, sym, tf, *args),
+            ).fetchall()
+        return [dict(row) for row in found]
+
+    # --- meta keys written once ------------------------------------------------------------------
+
+    def meta_once(self, key: str, value: str) -> str:
+        """Write ``key`` once (the first time); always return the stored value."""
+        with self._lock:
+            db = self._conn()
+            db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (key, value))
+            return str(db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()[0])
+
+    def meta_value(self, key: str) -> str | None:
+        with self._lock:
+            row = self._conn().execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return None if row is None else str(row[0])
+
+    def diagnostics_started_at(self) -> float | None:
+        """When this file started keeping diagnostics, or None before the tracker first ran with schema 5."""
+        value = self.meta_value(DIAG_STARTED_KEY)
+        return None if value is None else float(value)
+
+    def s1_started_at(self) -> float | None:
+        """The start of S1's forward sample, or None before the tracker first ran with schema 5."""
+        value = self.meta_value(S1_STARTED_KEY)
+        return None if value is None else float(value)
+
+    def start_s1(self, at: str) -> None:
+        """S1's start and the feed its forward sample belongs to (this journal's feed, rules version
+        ``S1_RULES_VERSION``): each written once, in one transaction, never moved. A file whose start was
+        written without the feed key (an earlier run of this build) gets the feed of this run."""
+        source, symbol, timeframe = self._key()
+        feed = json.dumps(
+            {"source": source, "source_symbol": symbol, "timeframe": timeframe, "rules_version": S1_RULES_VERSION},
+            sort_keys=True,
+        )
+        with self._lock:
+            db = self._conn()
+            db.execute("BEGIN")
+            try:
+                db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (S1_STARTED_KEY, at))
+                db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (S1_FEED_KEY, feed))
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+
+    def s1_feed(self) -> dict[str, Any] | None:
+        """The feed S1's forward sample belongs to (``source``, ``source_symbol``, ``timeframe``,
+        ``rules_version``), or None before the tracker first ran with schema 5."""
+        value = self.meta_value(S1_FEED_KEY)
+        return None if value is None else dict(json.loads(value))
+
+    def s1_feed_matches(self) -> bool | None:
+        """Whether this journal's feed is the one S1's forward sample belongs to; None while none is stored."""
+        stored = self.s1_feed()
+        if stored is None:
+            return None
+        return (stored.get("source"), stored.get("source_symbol"), stored.get("timeframe")) == self._key()
+
+    def late_fill_ids(self) -> set[str]:
+        """Ids of this feed's rows whose main outcome fills only from their decision (diagnostics ``entry_from``)."""
+        with self._lock:
+            found = self._conn().execute(
+                f"SELECT id FROM signal_diagnostics WHERE {FEED_KEY} AND entry_from IS NOT NULL", self._key()
+            ).fetchall()
+        return {row[0] for row in found}
+
+    def s1_evaluation(self) -> dict[str, Any] | None:
+        """The frozen S1 evaluation, or None before the gate was reached."""
+        value = self.meta_value(S1_EVALUATION_KEY)
+        return None if value is None else json.loads(value)
+
+    def put_s1_evaluation(self, evaluation: dict[str, Any]) -> bool:
+        """Freeze the evaluation: written once; False (and nothing changed) when one is there already."""
+        text = json.dumps(evaluation, sort_keys=True, allow_nan=False)
+        with self._lock:
+            cursor = self._conn().execute(
+                "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (S1_EVALUATION_KEY, text)
+            )
+            return cursor.rowcount == 1
 
     def save_outcome(self, row_id: str, result: sim.SimResult, cost_usd: float, at: float) -> None:
         data = result.to_dict()
@@ -548,13 +876,18 @@ class Journal:
 
     def unsettled(self, since: int) -> list[dict[str, Any]]:
         """Rows never worked out, and rows from ``since`` on whose outcome may still change or whose
-        reference touch is not known yet."""
+        reference touch is not known yet. Each carries ``entry_from`` from its diagnostics row (the late
+        fill; None for a row written before schema 5 or without one)."""
         marks = ", ".join("?" for _ in RETRY_REASONS)
         with self._lock:
+            src, sym, tf = self._key()
             found = self._conn().execute(
-                f"SELECT * FROM signals WHERE {FEED_KEY} AND (state IS NULL OR (signal_time >= ? AND (state IN (?, ?) "
-                f"OR (state = ? AND uncertain_reason IN ({marks})) OR ref_kind IS NULL))) ORDER BY signal_time",
-                (*self._key(), int(since), sim.PENDING_ENTRY, sim.OPEN, sim.UNCERTAIN, *RETRY_REASONS),
+                "SELECT s.*, d.entry_from AS entry_from FROM signals s LEFT JOIN signal_diagnostics d "
+                "ON d.source = s.source AND d.source_symbol = s.source_symbol AND d.timeframe = s.timeframe AND d.id = s.id "
+                "WHERE s.source = ? AND s.source_symbol = ? AND s.timeframe = ? AND (s.state IS NULL OR "
+                "(s.signal_time >= ? AND (s.state IN (?, ?) "
+                f"OR (s.state = ? AND s.uncertain_reason IN ({marks})) OR s.ref_kind IS NULL))) ORDER BY s.signal_time",
+                (src, sym, tf, int(since), sim.PENDING_ENTRY, sim.OPEN, sim.UNCERTAIN, *RETRY_REASONS),
             ).fetchall()
         return [dict(row) for row in found]
 
@@ -761,6 +1094,15 @@ class Tracker:
         # Grades a row that came without one (the live feed always passes the grade it worked out and
         # showed; this is for other callers). None: B "disabled", as when no digest exists.
         self._grader = grader
+        # Signal quality (schema 5): the start keys are written once on the first update; the close of the
+        # newest candle of this process's first frame (single-run sensitivity); the signal times of journal
+        # writes that failed in this process (S1 ``journal_gap``); the back-fill runs once per process; the
+        # frozen evaluation is looked for until it exists.
+        self._quality_ready = False
+        self.run_first_close: int | None = None
+        self._gaps: list[int] = []
+        self._backfilled = False
+        self._evaluated = False
         journal.bind(Feed(source.name, source.symbol, timeframe))
 
     # --- writing ---------------------------------------------------------------------------
@@ -777,10 +1119,20 @@ class Tracker:
         return {"grade": "B", "reason": "disabled", "digest_id": None, "graded_at": float(at)}
 
     def row_for(
-        self, decision: fl.Decision, frame: pd.DataFrame, origin: str, decided_at: float, grade: dict[str, Any] | None = None
+        self,
+        decision: fl.Decision,
+        frame: pd.DataFrame,
+        origin: str,
+        decided_at: float,
+        grade: dict[str, Any] | None = None,
+        news: dict[str, Any] | None = None,
+        *,
+        diagnose: bool = True,
     ) -> dict[str, Any]:
         """The journal row of a sent decision (levels as decided; leg id and F1 / F2 as of its own time;
-        the grade as fixed when it was decided)."""
+        the grade as fixed when it was decided). With ``diagnose`` it also carries ``diag``: the point-in-time
+        diagnostics written with the row when it is new (``core.quality``, the H1 structure, the news
+        context as known at the decision, the S1 eligibility and the late-fill ``entry_from``)."""
         result = decision.result
         levels = result.levels
         assert decision.sent and levels is not None and result.signal_time is not None and result.expires_at is not None
@@ -789,13 +1141,21 @@ class Tracker:
             grade = self.grade_for(decision, float(at) if origin == ORIGIN_REPLAY else float(decided_at))
         leg_id: str | None = None
         f1 = f2 = None
+        state: sw.SwingState | None = None
         try:
             leg_id = sw.leg_ids_as_sent(frame, [at])[0]
             state = sw.swing_state(frame, at)
             f1, f2 = int(sw.agrees_f1(str(result.signal), state)), int(sw.agrees_f2(str(result.signal), state))
         except (ValueError, KeyError, IndexError) as error:  # too few candles for the swing view: left empty
             log.info("journal: no swing view for %s: %s", at, error)
+        extra: dict[str, Any] = {}
+        if diagnose:
+            extra["diag"] = self.diagnostics_for(
+                frame, at, str(result.signal), float(levels.entry), _finite(result.indicators.get("atr")),
+                origin=origin, decided_at=decided_at, h1=None if state is None else state.h1.state, news=news,
+            )  # fmt: skip
         return {
+            **extra,
             "id": signal_id(result.rules_version, str(result.signal), at),
             "rules_version": result.rules_version,
             "side": result.signal,
@@ -827,25 +1187,176 @@ class Tracker:
             "graded_at": grade.get("graded_at"),
         }
 
+    # --- signal quality (schema 5; never announced) ----------------------------------------------
+
+    def diagnostics_for(
+        self,
+        frame: pd.DataFrame,
+        t: int,
+        side: str,
+        entry: float,
+        atr: float | None,
+        *,
+        origin: str | None,
+        decided_at: float | None,
+        h1: str | None,
+        news: dict[str, Any] | None,
+        backfilled: bool = False,
+    ) -> dict[str, Any]:
+        """One row's diagnostics columns (the repetition indices and ``s1`` are added by ``Journal.record``).
+
+        Everything is judged at ``t`` from the frame's candles closed by then (``core.quality``). A field
+        that cannot be worked out stays None and never costs the row; the S1 anchor is looked for on its
+        own when the rest fails, so S1 eligibility never depends on the other diagnostics."""
+        diag: dict[str, Any] = {name: None for name in DIAG_COLUMNS}
+        diag.update(
+            diag_version=qa.DIAG_VERSION, computed_at=float(self._clock()), backfilled=int(bool(backfilled)),
+            context_complete=0, swing_def=qa.SWING_DEF, run_first_close=self.run_first_close, h1_structure=h1,
+        )  # fmt: skip
+        diag.update(_news_columns(news))
+        if not backfilled:
+            diag["entry_from"] = late_fill_from(origin, decided_at, t)
+        swing_failed = False
+        try:
+            found = qa.diagnostics(frame, t, side, entry, atr).to_dict()
+            for name in _FROM_QUALITY:
+                if name in found:
+                    diag[name] = _plain(found[name])
+        except Exception as error:  # noqa: BLE001 - a diagnostic never costs a row
+            log.warning("journal: no diagnostics for %s (%s)", t, type(error).__name__)
+            diag["incomplete_reason"] = S1_ERROR
+            try:
+                diag.update(_anchor_only(frame, t, side))
+            except Exception as error2:  # noqa: BLE001
+                log.warning("journal: no swing anchor for %s (%s)", t, type(error2).__name__)
+                swing_failed = True
+        diag["context_complete"] = int(bool(diag["context_complete"]))
+        diag["swing_def"] = diag["swing_def"] or qa.SWING_DEF
+        since = diag["swing_since"]
+        diag["swing_index_complete"] = int(bool(qa.index_complete(decided_at, since)))
+        if swing_failed:
+            diag["s1_reason"] = S1_ERROR
+        else:
+            gap = since is not None and any(int(since) <= at < int(t) for at in self._gaps)
+            diag["s1_reason"] = qa.ineligible_reason(since, diag["swing_hole"], decided_at, journal_gap=gap)
+        return diag
+
+    def _start_quality(self, frame: pd.DataFrame) -> None:
+        """The first update of this process: the start keys (written once into the file, never moved) and the
+        close of the newest candle of the first frame."""
+        at = repr(float(self._clock()))
+        self.journal.meta_once(DIAG_STARTED_KEY, at)
+        self.journal.start_s1(at)  # with the feed S1's forward sample belongs to
+        closed = _closed_times(frame)
+        self.run_first_close = int(closed[-1]) + qa.BAR if len(closed) else None
+        self._quality_ready = True
+
+    def _backfill(self, frame: pd.DataFrame) -> None:
+        """Once per process: diagnostics for this feed's rows that have none and whose signal candle is in the
+        frame (``backfilled`` = 1, no late-fill change, news unknown). Their decided_at is before the start,
+        so they never enter the forward sample."""
+        closed = _closed_times(frame)
+        if not len(closed):
+            return
+        missing = self.journal.missing_diagnostics(int(closed[0]) + qa.BAR, int(closed[-1]) + qa.BAR)
+        pairs = []
+        for row in missing:
+            at = int(row["signal_time"])
+            h1: str | None = None
+            try:
+                h1 = sw.swing_state(frame, at).h1.state
+            except (ValueError, KeyError, IndexError):
+                pass
+            decided = _finite(row.get("decided_at"))
+            diag = self.diagnostics_for(
+                frame, at, row["side"], float(row["entry"]), _finite(row.get("atr")), origin=row.get("origin"),
+                decided_at=decided if decided is not None and decided > 0 else None,  # schema 1 kept 0 for "unknown"
+                h1=h1, news=None, backfilled=True,
+            )  # fmt: skip
+            pairs.append((row, diag))
+        if pairs:
+            written = self.journal.record_diagnostics(pairs)
+            log.info("journal: diagnostics back-filled for %s of %s older rows", written, len(pairs))
+
+    def _freeze_evaluation(self) -> None:
+        """Write the one S1 evaluation when the forward sample first holds ``MIN_CLOSED_S1`` closed S1 trades.
+        Never recomputed: once it is in the file it stays as written."""
+        if self._evaluated:
+            return
+        if self.journal.s1_evaluation() is not None:
+            self._evaluated = True
+            return
+        started = self.journal.s1_started_at()
+        if started is None:
+            return
+        # Another feed than S1's own: its rows are never in the forward sample, so nothing is ever frozen here.
+        matches = self.journal.s1_feed_matches() is not False
+        forward = split_samples(self.journal.quality_rows(), started, feed_matches=matches)["forward"]
+        if _closed_count([row for row in forward if row.get("s1") == 1]) < qa.MIN_CLOSED_S1:
+            return
+        self.journal.put_s1_evaluation(frozen_evaluation(forward, self._clock(), prereg_sha256()))
+        self._evaluated = True
+
     def update(self, frame: pd.DataFrame, sent: list[tuple[Any, ...]], now: float) -> None:
-        """Record the newly sent decisions (``(decision, origin)`` or ``(decision, origin, grade)``), then
-        work the open outcomes out again. A row already in the file keeps its grade (never regraded)."""
+        """Record the newly sent decisions (``(decision, origin)``, ``(decision, origin, grade)`` or
+        ``(decision, origin, grade, news context)``), then work the open outcomes out again. A row already
+        in the file keeps its grade (never regraded) and its diagnostics (never recomputed).
+
+        A batch that never reaches the file, whatever step failed before it was written (the start steps
+        included: on a fresh process the first journal call also runs the migration), is remembered by its
+        signal times: S1 ``journal_gap`` for later rows whose span holds one of them."""
         with self._lock:
-            if not self._shadow_ready:
-                # The observation start: the first time the tracker runs on this file, never moved after.
-                # A signal decided before it is never given a shadow outcome (no back-filling).
-                for variant in self.shadow_variants:
-                    self.journal.shadow_start(variant.name, self._clock())
-                self._shadow_ready = True
-            if sent:
-                with self._email_lock:
-                    self.journal.record(
-                        self.row_for(entry[0], frame, entry[1], now, entry[2] if len(entry) > 2 else None) for entry in sent
-                    )
-                    for row_id, (status, reason, at) in list(self._email_waiting.items()):
-                        if self.journal.save_email(row_id, status, reason, at):
-                            del self._email_waiting[row_id]
+            written = not sent
+            try:
+                if not self._shadow_ready:
+                    # The observation start: the first time the tracker runs on this file, never moved after.
+                    # A signal decided before it is never given a shadow outcome (no back-filling).
+                    for variant in self.shadow_variants:
+                        self.journal.shadow_start(variant.name, self._clock())
+                    self._shadow_ready = True
+                if not self._quality_ready:
+                    self._start_quality(frame)
+                if sent:
+                    with self._email_lock:
+                        self._record(frame, sent, now)
+                        written = True
+                        for row_id, (status, reason, at) in list(self._email_waiting.items()):
+                            if self.journal.save_email(row_id, status, reason, at):
+                                del self._email_waiting[row_id]
+            except BaseException:
+                if not written:
+                    self._gaps = (self._gaps + _signal_times(sent))[-GAPS_KEPT:]
+                raise
+            if not self._backfilled:
+                self._backfilled = True  # once per process, whatever happens
+                try:
+                    self._backfill(frame)
+                except Exception:  # noqa: BLE001 - descriptive only: it never costs an update
+                    log.exception("journal: the diagnostics back-fill failed")
             self._settle(frame, now)
+            try:
+                self._freeze_evaluation()
+            except Exception:  # noqa: BLE001 - tried again on the next update
+                log.exception("journal: the S1 evaluation could not be frozen")
+
+    def _record(self, frame: pd.DataFrame, sent: list[tuple[Any, ...]], now: float) -> None:
+        """Write one batch. Diagnostics are worked out only for ids not in the file yet (an existing row keeps
+        its own). A batch that fails is remembered by ``update`` (S1 ``journal_gap``)."""
+        known = self.journal.existing_ids(
+            signal_id(entry[0].result.rules_version, str(entry[0].result.signal), int(entry[0].result.signal_time or 0))
+            for entry in sent
+        )
+        rows = []
+        for entry in sent:
+            result = entry[0].result
+            row_id = signal_id(result.rules_version, str(result.signal), int(result.signal_time or 0))
+            rows.append(
+                self.row_for(
+                    entry[0], frame, entry[1], now, entry[2] if len(entry) > 2 else None,
+                    entry[3] if len(entry) > 3 else None, diagnose=row_id not in known,
+                )  # fmt: skip
+            )
+        self.journal.record(rows)
 
     def email_result(self, decision: fl.Decision, status: str, reason: str | None, at: float | None) -> None:
         """Keep a signal's email status: ``sent`` only after the mail server took it (docs/WEB.md)."""
@@ -885,8 +1396,10 @@ class Tracker:
                     self.journal.save_reference(row["id"], kind, at)
             if row["state"] in UNSETTLED or (row["state"] == sim.UNCERTAIN and row["uncertain_reason"] in RETRY_REASONS):
                 try:
+                    # The late fill: a row decided late (stored entry_from) fills only after its decision.
                     result = sim.simulate(
-                        _sim_signal(row), closed, self._costs, fine=self._lookup(budget), now=int(now)
+                        _sim_signal(row), closed, self._costs, fine=self._lookup(budget), now=int(now),
+                        entry_from=row.get("entry_from"),
                     )
                 except ValueError as error:
                     log.warning("journal: outcome of %s not worked out: %s", row["id"], error)
@@ -1230,10 +1743,24 @@ def shadow_body(
 ) -> dict[str, Any]:
     """The ``shadow`` block of GET /api/outcomes: per variant, its stats and the live rule's stats on
     exactly the same signals (the announced ones decided at or after its observation start, in the
-    period and side asked for). A signal whose shadow outcome is not worked out yet counts as pending."""
+    period and side asked for). A signal whose shadow outcome is not worked out yet counts as pending.
+
+    The late fill (schema 5) applies to the main outcome only: a live row decided late fills from its decision,
+    while its shadow outcome keeps the next-open fill (E1 is tracked exactly as before). ``late_fill_rows``
+    counts the signals of the block where the two fill rules differ, and ``same_fill`` compares the variant
+    with the live rule on the other signals only (like for like); ``stats`` and ``main_stats_same_signals``
+    stay over every counted signal."""
+    def summary(rows: list[dict[str, Any]], shadow: bool) -> dict[str, Any]:
+        results = [priced(shadow_row(row) if shadow else row, cost_usd) for row in rows]
+        return sim.summarize(results, start=start, end=end, side=side).to_dict()
+
     body: dict[str, Any] = {}
+    late: set[str] | None = None
     for variant in variants:
         found = journal.shadow_rows(variant.name, start, end, side)
+        if late is None and found:
+            late = journal.late_fill_ids()
+        same = [row for row in found if row["id"] not in (late or ())]
         body[variant.name.lower()] = {
             "label": variant.name,
             "announced": False,
@@ -1241,16 +1768,384 @@ def shadow_body(
             "started_at": journal.shadow_started_at(variant.name),
             "tp_atr": variant.tp_atr,
             "sl_atr": variant.sl_atr,
-            "stats": sim.summarize([priced(shadow_row(row), cost_usd) for row in found], start=start, end=end, side=side).to_dict(),
-            "main_stats_same_signals": sim.summarize(
-                [priced(row, cost_usd) for row in found], start=start, end=end, side=side
-            ).to_dict(),
+            "stats": summary(found, True),
+            "main_stats_same_signals": summary(found, False),
+            "late_fill_rows": len(found) - len(same),
+            "same_fill": {"rows": len(same), "stats": summary(same, True), "main_stats_same_signals": summary(same, False)},
         }
     return body
 
 
 def _feed_body(feed: Feed | None) -> dict[str, str] | None:
     return None if feed is None else {"source": feed.source, "symbol": feed.symbol, "timeframe": feed.timeframe}
+
+
+# --- signal quality: S1 shadow selection and diagnostics (schema 5; never announced) ---------------------
+
+
+def _signal_times(sent: Iterable[tuple[Any, ...]]) -> list[int]:
+    """The signal times of a batch of sent entries (an entry that has none is skipped: this runs while an
+    exception is handled and must not raise)."""
+    times: list[int] = []
+    for entry in sent:
+        try:
+            times.append(int(entry[0].result.signal_time))
+        except Exception:  # noqa: BLE001
+            continue
+    return times
+
+
+def late_fill_from(origin: str | None, decided_at: float | None, signal_time: int) -> int | None:
+    """``entry_from`` of a row's main outcome (``quality.late_entry_from``: the decision time of a live or late
+    row decided more than ``LATE_FILL_TOLERANCE`` seconds after its close), rounded up to a whole second as
+    stored; else None."""
+    entry = qa.late_entry_from(origin, signal_time, decided_at)
+    return None if entry is None else int(math.ceil(entry))
+
+
+def pre_fix_late_fill(row: dict[str, Any]) -> bool:
+    """A live or late row decided late whose outcome was worked out without ``entry_from`` (written before
+    the late-fill fix): it may have been filled before it was announced."""
+    return late_fill_from(row.get("origin"), row.get("decided_at"), row["signal_time"]) is not None and row.get("entry_from") is None
+
+
+def _plain(value: Any) -> Any:
+    """A value fit for SQLite and JSON: numpy scalars as Python numbers, booleans as 0 / 1, NaN as None."""
+    if value is None:
+        return None
+    if hasattr(value, "item") and not isinstance(value, (str, bytes)):
+        value = value.item()
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def _jsonable(value: Any) -> Any:
+    """Plain JSON: dicts, lists, str, int, float, bool (kept as bool) and None; numpy scalars as Python ones."""
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    if hasattr(value, "item") and not isinstance(value, (str, bytes)):
+        value = value.item()
+    if isinstance(value, bool):
+        return value
+    plain = _plain(value)
+    return plain if plain is None or isinstance(plain, (str, int, float)) else str(plain)
+
+
+def _news_columns(news: dict[str, Any] | None) -> dict[str, Any]:
+    """The news context the live feed knew at the decision, as columns (None when none was given)."""
+    if not isinstance(news, dict):
+        return {"news_window": None, "news_event_ids": None, "news_mode": None, "news_calendar": None}
+    window = news.get("news_window")
+    calendar = news.get("news_calendar")
+    ids = news.get("news_event_ids")
+    mode = news.get("news_mode")
+    return {
+        "news_window": window if window in NEWS_WINDOWS else None,
+        "news_event_ids": json.dumps([str(i) for i in ids]) if isinstance(ids, (list, tuple)) else None,
+        "news_mode": str(mode)[:40] if isinstance(mode, str) else None,
+        "news_calendar": calendar if calendar in NEWS_CALENDARS else None,
+    }
+
+
+def _closed_times(frame: pd.DataFrame) -> Any:
+    """Open times of the frame's closed candles (all of them when the frame has no ``closed`` column)."""
+    times = frame["time"].to_numpy(dtype="int64")
+    if "closed" in frame.columns:
+        times = times[frame["closed"].to_numpy(dtype=bool)]
+    return times
+
+
+def _anchor_only(frame: pd.DataFrame, t: int, side: str) -> dict[str, Any]:
+    """The S1 anchor, its hole flag and the any-pivot anchor alone, from ``core.quality``'s own functions (used
+    only when the full diagnostics could not be worked out, so S1 never depends on the other fields)."""
+    from backend.app.core import structure as st
+
+    closed = qa.closed_by(frame, t)
+    swings = st.find_swings(closed, k=qa.SWING_K, tf_seconds=qa.BAR)
+    anchor = qa.swing_anchor(swings, t, side)
+    pivot = qa.any_pivot_anchor(swings, t)
+    found: dict[str, Any] = {"any_pivot_since": None if pivot is None else int(pivot.confirmed_at)}
+    if anchor is None:
+        return {**found, "swing_time": None, "swing_price": None, "swing_since": None, "swing_hole": None}
+    hole = qa.swing_hole([int(x) for x in closed["time"]], int(anchor.time), int(t))
+    return {
+        **found, "swing_time": int(anchor.time), "swing_price": float(anchor.price),
+        "swing_since": int(anchor.confirmed_at), "swing_hole": int(bool(hole)),
+    }  # fmt: skip
+
+
+@functools.lru_cache(maxsize=8)
+def _read_prereg_sha(path: str) -> str | None:
+    """Never raises: a missing, unreadable or undecodable file is None (the server starts and the route answers).
+    UTF-8 with or without a BOM, and UTF-16 with a BOM (Windows PowerShell's ``>``), are read."""
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return None
+    try:
+        text = raw.decode("utf-16") if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else raw.decode("utf-8-sig")
+    except (UnicodeError, ValueError):
+        log.warning("journal: %s is not UTF-8 or UTF-16 text; the pre-registration hash is not known", path)
+        return None
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+            name = parts[1].lstrip("*").replace("\\", "/").rsplit("/", 1)[-1]
+            if name == PREREG_FILE:
+                return parts[0].lower()
+    log.warning("journal: %s has no SHA-256 line naming %s; the pre-registration hash is not known", path, PREREG_FILE)
+    return None
+
+
+def prereg_sha256(path: str | Path | None = None) -> str | None:
+    """The SHA-256 of the pre-registration (docs/prereg/<name>.sha256, the line naming the .md file), read
+    once per process (at start-up, by the first caller); None when the file or the line is missing."""
+    return _read_prereg_sha(str(path or PREREG_SHA_PATH))
+
+
+def _closed_count(rows: Iterable[dict[str, Any]]) -> int:
+    """Closed trades (``quality.CLOSED_CLASSES``: tp, sl, expired); a row never worked out is open."""
+    return sum(1 for row in rows if qa.outcome_class(row.get("state"), row.get("exit_reason")) in qa.CLOSED_CLASSES)
+
+
+def split_samples(rows: Iterable[dict[str, Any]], started_at: float | None, *, feed_matches: bool = True) -> dict[str, Any]:
+    """The samples of ``quality_rows`` rows, never blended (docs/prereg/2026-12-10-s1-swing-first.md):
+
+    - ``forward``: origin live, decided at or after ``selection.S1.started_at``, not back-filled, s1 known;
+    - ``pre_start``: the other live rows with diagnostics and s1 known, not filled before the late-fill fix
+      (descriptive): decided before the start, back-filled, or every such row while no start is written;
+    - ``excluded``: rows of another feed than S1's own (``other_feed``, ``feed_matches`` False: every row) or
+      of another rules version than ``S1_RULES_VERSION`` (``other_rules``; the pre-registration's section 5);
+      late and replay rows; live rows without diagnostics (``no_diag``); live rows whose s1 is NULL
+      (``index_incomplete``, and ``ineligible_by_reason``); live rows filled before the late-fill fix
+      (``pre_fix_late_fill``). Each row lands in one place only, in that order."""
+    forward: list[dict[str, Any]] = []
+    pre_start: list[dict[str, Any]] = []
+    excluded = {
+        "late": 0, "replay": 0, "no_diag": 0, "index_incomplete": 0, "pre_fix_late_fill": 0,
+        "other_feed": 0, "other_rules": 0,
+    }  # fmt: skip
+    reasons: dict[str, int] = {}
+    for row in rows:
+        origin = row.get("origin")
+        if origin not in ALL_ORIGINS:
+            continue  # a legacy row without an origin is in no sample
+        rules = row.get("rules_version")
+        if not feed_matches:
+            excluded["other_feed"] += 1
+        elif rules is None or int(rules) != S1_RULES_VERSION:
+            excluded["other_rules"] += 1
+        elif origin == ORIGIN_LATE:
+            excluded["late"] += 1
+        elif origin == ORIGIN_REPLAY:
+            excluded["replay"] += 1
+        elif not row.get("has_diag"):
+            excluded["no_diag"] += 1
+        elif row.get("s1") is None:
+            excluded["index_incomplete"] += 1
+            reason = str(row.get("s1_reason") or "unknown")
+            reasons[reason] = reasons.get(reason, 0) + 1
+        elif pre_fix_late_fill(row):
+            excluded["pre_fix_late_fill"] += 1
+        elif (
+            started_at is not None
+            and row.get("decided_at") is not None
+            and float(row["decided_at"]) >= float(started_at)
+            and not row.get("backfilled")
+        ):
+            forward.append(row)
+        else:
+            pre_start.append(row)
+    return {"forward": forward, "pre_start": pre_start, "excluded": excluded, "ineligible_by_reason": reasons}
+
+
+def single_run(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The pre-registered single-run sensitivity: rows whose anchor was confirmed after the close of the
+    newest candle of the first frame of the process that wrote them (no restart inside their span)."""
+    return [
+        row for row in rows
+        if row.get("run_first_close") is not None and row.get("swing_since") is not None
+        and int(row["swing_since"]) > int(row["run_first_close"])
+    ]  # fmt: skip
+
+
+def frozen_evaluation(forward: list[dict[str, Any]], computed_at: float, sha256: str | None) -> dict[str, Any]:
+    """The one S1 evaluation as written into meta: ``core.quality.evaluate`` at the primary cost, with the
+    moment, the pre-registration's SHA-256 and the pre-registered single-run sensitivity."""
+    rows = list(forward)
+    evaluation = dict(qa.evaluate(rows, qa.COSTS[0], computed_at=float(computed_at), prereg_sha256=sha256))
+    sensitivity = single_run(rows)
+    try:
+        evaluation["single_run"] = (
+            dict(qa.evaluate(sensitivity, qa.COSTS[0], computed_at=float(computed_at), prereg_sha256=sha256))
+            if sensitivity else None
+        )  # fmt: skip
+    except Exception as error:  # noqa: BLE001 - the sensitivity never blocks the evaluation
+        log.warning("journal: the single-run sensitivity could not be evaluated (%s)", type(error).__name__)
+        evaluation["single_run"] = None
+    return _jsonable(evaluation)
+
+
+def _stats(rows: list[dict[str, Any]], opportunities: int, costs: tuple[float, ...]) -> dict[str, Any]:
+    stats = qa.variant_stats(rows, opportunities, costs)
+    return _jsonable(stats.to_dict() if hasattr(stats, "to_dict") else dict(stats))
+
+
+def _elapsed_days(start: float | None, end: float | None) -> float:
+    """The length of ``[start, end)`` in days (0 when empty): elapsed time, not the UTC days it touches."""
+    if start is None or end is None or end <= start:
+        return 0.0
+    return (float(end) - float(start)) / 86400.0
+
+
+def _variants(rows: list[dict[str, Any]], costs: tuple[float, ...]) -> dict[str, Any]:
+    """C0 (every sample row), S1 (s1 = 1) and the skipped rows (s1 = 0), each over C0's opportunities."""
+    rows, chosen, skipped = qa.split_sample(rows)
+    return {
+        "c0": _stats(rows, len(rows), costs),
+        "s1": _stats(chosen, len(rows), costs),
+        "skipped": _stats(skipped, len(rows), costs),
+    }
+
+
+def _per_day(rows: list[dict[str, Any]], elapsed: float) -> dict[str, float | None]:
+    """Signals per day over ``elapsed`` days (the window's exact length, as the history's per-calendar-day
+    figure); None for a window shorter than one day (no daily rate from less than a day)."""
+    if elapsed < 1.0:
+        return {"c0": None, "s1": None}
+    return {"c0": len(rows) / elapsed, "s1": sum(1 for row in rows if row.get("s1") == 1) / elapsed}
+
+
+def _count_by(rows: Iterable[dict[str, Any]], name: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for row in rows:
+        value = row.get(name)
+        label = "unknown" if value is None else str(value)
+        counts[label] = counts.get(label, 0) + 1
+    return counts
+
+
+def _breakdown(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Descriptive counts of the forward C0 sample (never used to choose rows)."""
+    reps = [row.get("swing_rep_index") for row in rows]
+    return {
+        "rep_index": {
+            "1": sum(1 for r in reps if r == 1),
+            "2": sum(1 for r in reps if r == 2),
+            "3+": sum(1 for r in reps if r is not None and r >= 3),
+        },
+        "ny_session": _count_by(rows, "ny_session"),
+        "atr_regime": _count_by(rows, "atr_regime"),
+        "news_window": _count_by(rows, "news_window"),
+        "grade": _count_by(rows, "grade"),
+        "h1_structure": _count_by(rows, "h1_structure"),
+        "swing_formed_closed": {
+            "0": sum(1 for row in rows if row.get("swing_formed_closed") == 0),
+            "1": sum(1 for row in rows if row.get("swing_formed_closed") == 1),
+        },
+    }
+
+
+QUALITY_DEFINITION = {
+    "name": "S1",
+    "swing": qa.SWING_DEF,
+    "k": qa.SWING_K,
+    "reset": {BUY: "new confirmed M15 swing low", SELL: "new confirmed M15 swing high"},
+    "levels": "identical to C0 (entry zone, TP, SL, validity, cost)",
+}
+
+
+def quality_body(
+    journal: Journal,
+    period: str,
+    side: str,
+    now: float,
+    costs: Iterable[float] = qa.COSTS,
+    offset_hours: int = 8,
+    *,
+    prereg_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """The body of GET /api/quality (docs/WEB.md): S1 beside C0, a simulation, never announced.
+
+    ``period`` (``today`` is the display day, UTC + ``offset_hours``; main passes
+    ``settings.display_utc_offset_hours``) and ``side`` filter the rows by ``signal_time`` and side. The
+    forward sample, the pre-start block and the excluded counts follow ``split_samples``; origins are never
+    blended. ``progress`` and ``tp_first`` count the whole forward sample (every period and side): they
+    follow the pre-registered gate. ``evaluation`` is the frozen one as stored (None before the gate).
+    Additive keys: ``ineligible_by_reason`` (the s1 NULL rows by reason), ``single_run`` (the
+    pre-registered single-run sensitivity on the forward sample) and ``experiment`` (the feed and rules
+    version the experiment covers, and whether this journal's feed is that one; ``excluded`` also counts
+    ``other_feed`` and ``other_rules``). ``days`` is the window's elapsed length in whole days and
+    ``per_day`` divides by its exact length (None under one day). Raises ValueError for a bad period or
+    side and sqlite3.Error when the file cannot be read."""
+    if period not in PERIODS or side not in SIDES:
+        raise ValueError("bad period or side")
+    costs = tuple(float(cost) for cost in costs)
+    start, end = period_window(period, now, offset_hours)
+    started = journal.s1_started_at()
+    s1_feed = journal.s1_feed()
+    matches = journal.s1_feed_matches()  # another feed than S1's own: none of its rows is in a sample
+    rows = journal.quality_rows(start, end, SIDES[side])
+    parts = split_samples(rows, started, feed_matches=matches is not False)
+    forward, pre = parts["forward"], parts["pre_start"]
+    whole = (
+        forward if period == "all" and side == "all"
+        else split_samples(journal.quality_rows(), started, feed_matches=matches is not False)["forward"]
+    )  # fmt: skip
+    whole_c0, whole_s1, _ = qa.split_sample(whole)
+    gate = qa.variant_stats(whole_s1, len(whole_c0), costs)  # the gate counts the whole forward sample
+    # Days: the window's elapsed length (whole days in ``days``; ``per_day`` divides by the exact length).
+    window_end = float(now) if end is None else min(float(now), float(end))
+    forward_elapsed = 0.0 if started is None else _elapsed_days(max(float(started), float(start or started)), window_end)
+    pre_block = None
+    if pre:
+        # From the first pre-start row's close to the start (or the end of the period), and never shorter than
+        # the rows themselves.
+        first, last = min(int(r["signal_time"]) for r in pre), max(int(r["signal_time"]) for r in pre)
+        pre_end = window_end if started is None else min(window_end, float(started))
+        pre_elapsed = _elapsed_days(first, max(pre_end, last + 1))
+        pre_block = {
+            **_variants(pre, costs), "days": int(pre_elapsed), "per_day": _per_day(pre, pre_elapsed), "rows": len(pre),
+        }  # fmt: skip
+    single = single_run(forward)
+    return {
+        "label": "simulation",
+        "announced": False,
+        "period": period,
+        "side": side,
+        "started_at": started,
+        "definition": QUALITY_DEFINITION,
+        "prereg": {"file": PREREG_FILE, "sha256": prereg_sha256(prereg_path), "min_closed_s1": qa.MIN_CLOSED_S1},
+        "costs": list(costs),
+        "forward": {
+            **_variants(forward, costs),
+            "days": int(forward_elapsed),
+            "per_day": _per_day(forward, forward_elapsed),
+            "progress": {"n_closed_s1": int(gate["closed"]), "needed": qa.MIN_CLOSED_S1},
+            "tp_first": _jsonable(qa.tp_first(gate)),
+            "evaluation": journal.s1_evaluation(),
+        },
+        "pre_start": pre_block,
+        "excluded": parts["excluded"],
+        "breakdown": _breakdown(forward),
+        "ineligible_by_reason": parts["ineligible_by_reason"],
+        "single_run": {**_variants(single, costs), "rows": len(single)},
+        # The experiment's scope (pre-registration section 5): its feed as stored with the start (None before it),
+        # the rules version it covers, and whether this journal's feed is that one (None while none is stored).
+        "experiment": {
+            "feed": None if s1_feed is None else {
+                "source": s1_feed.get("source"), "source_symbol": s1_feed.get("source_symbol"),
+                "timeframe": s1_feed.get("timeframe"),
+            },
+            "rules_version": S1_RULES_VERSION,
+            "feed_matches": matches,
+        },  # fmt: skip
+    }
 
 
 BY_GRADE_NOTE = (

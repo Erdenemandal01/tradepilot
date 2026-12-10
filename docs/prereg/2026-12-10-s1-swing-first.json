@@ -1,0 +1,175 @@
+{
+  "name": "2026-12-10-s1-swing-first",
+  "title": "S1 «Swing-ийн эхний дохио»: the first signal after a confirmed M15 swing",
+  "written": "2026-12-10, before any S1 outcome was computed on any data (the design scout and the look-ahead critic computed counts and memberships only)",
+  "label": "Simulation on the price feed's candles; not the owner's trades, not broker fills, not financial advice",
+  "announced": false,
+  "shadow": "S1 is never announced (no card, push or browser notification, email, chart marker or tab title) and stays in shadow until the owner approves otherwise",
+  "live_rule_changes": "none; any change is the owner's decision after the evaluation",
+  "hypothesis": {
+    "tested": "In the forward sample, the average net R per closed trade of S1 is above that of C0, and above 0, at the primary cost of $0.30",
+    "null": "S1 minus C0 is at or below 0, or S1 is at or below 0",
+    "levels": "S1 has no levels of its own: an S1 trade is the C0 row's own trade (same entry zone, TP, SL, validity, M1 settlement and cost); S1 only selects rows"
+  },
+  "rules": {
+    "C0": "the live rule as it is (core/signal.py rules_version 1 with the core/filters.py H1, duplicate, stale-feed and market-hours filters); every row the journal table signals holds",
+    "S1": "the C0 rows with s1 = 1 under the frozen rule",
+    "skipped": "the C0 rows with s1 = 0 (eligible, not the first of their swing)"
+  },
+  "frozen_rule": {
+    "name": "S1 RULE, VERSION 1",
+    "definition": "A",
+    "description": "side-anchored swing, k = 2, counted from confirmed_at, tie rule <=",
+    "structure_py_sha256": "6ea6a450d727007759cf2e0ac1afd26ae19ff4fda50328f6e27c23a014f2af91",
+    "scope": "every C0 row R that Journal.record newly inserts; R has feed F = (source, source_symbol, timeframe M15), rules_version v, side s (BUY or SELL), signal_time t (close time of the signal candle, UTC seconds) and decided_at W (signals.decided_at, the feed clock of the cycle that decided R; for a row replayed at a start, that start)",
+    "candles": "C = the candles of the frame handed to the tracker with R that have closed = true and open time + 900 <= t; nothing else is read (no forming candle, no candle closed after t, no H1 candle, no zone, no analysis-panel or digest state, no clock); every feed candle counts, including broker-closed hours (the closed-hours flag is descriptive only)",
+    "swings": "P = structure.find_swings(C, k=2, tf_seconds=900): a swing high's high is strictly above the 2 highs before it and at or above the 2 highs after it, a swing low mirrors it; an outside bar is both; the 5 candles must be consecutive; confirmed_at = pivot open time + 3 x 900",
+    "anchor": {
+      "BUY": "the swing LOW in P with the largest confirmed_at such that confirmed_at <= t",
+      "SELL": "the swing HIGH in P with the largest confirmed_at such that confirmed_at <= t",
+      "tie": "a swing confirmed by the signal candle itself (confirmed_at = t) is the anchor",
+      "since": "anchor.confirmed_at",
+      "between_pivot_and_confirmation": "signals that fired between the pivot candle and its confirmation belong to the previous anchor; page wording: the first signal after the swing is confirmed"
+    },
+    "eligibility_first_reason_that_applies": [
+      {"reason": "no_anchor", "test": "there is no such swing"},
+      {"reason": "hole", "test": "C lacks a candle with an open time in [anchor.time - 1800, t - 900]: the first or the last of those opens is missing, or two consecutive opens in that range are not exactly 900 s apart"},
+      {"reason": "no_decided_at", "test": "W is missing"},
+      {"reason": "span", "test": "W - since >= 86400 s (strict; 86399.999 eligible, 86400.0 not; compared as floats)"},
+      {"reason": "journal_gap", "test": "in this process, a record() call raised for a batch that held a row of feed F with signal_time in [since, t)"}
+    ],
+    "span_seconds": 86400,
+    "index": {
+      "when": "inside the same SQLite transaction that inserts R, only when R was newly inserted (not an existing id, not dropped by the replay DUPLICATE test)",
+      "n": "rows in signals with the same feed, rules_version v and side s, any origin (live, late, replay), with since <= signal_time < t",
+      "same_batch": "rows of the same record() batch with a smaller signal_time count (the batch is written in signal_time order in one transaction)",
+      "not_counted": "a row the journal skipped as DUPLICATE",
+      "counted": "legacy rows without a diagnostics row",
+      "rep_index": "n + 1"
+    },
+    "value": {
+      "1": "R eligible and rep_index = 1",
+      "0": "R eligible and rep_index >= 2",
+      "NULL": "R ineligible (never 0)"
+    },
+    "storage": "written once with R (INSERT ... ON CONFLICT DO NOTHING) into signal_diagnostics, never updated or recomputed: swing_def 'A', anchor time and price, since, rep_index, s1, the reason, W, and run_first_close (the close time of the newest closed candle in this process's first answer); a later restart that inserts older rows changes no stored value",
+    "audit": "re-deriving rep_index from the journal counts only rows with decided_at < W, plus rows with decided_at = W and a smaller signal_time; a mismatch is reported and never written back"
+  },
+  "differences_from_shared_spec": {
+    "followed": "the look-ahead critic, on look-ahead and restart points",
+    "items": [
+      "span bound strict and frozen at 86,400 s on decided_at instead of 0 <= decided_at - since < 192 x 900 (history: residual index differences of replay rows marked complete 0 at 24 h, 1,366 at < 192 x 900, 3,822 with a signal_time test; largest live decided_at - since so far 2.0 h)",
+      "two more ineligibility reasons: hole and journal_gap",
+      "s1 NULL, not 0, for an ineligible row (the Skipped bucket holds only eligible rows)",
+      "run_first_close stored and a single-run sensitivity pre-registered (restarts can add replay rows inside a live row's swing: 9 of the first 34 live rows' spans, 0 index changes so far)",
+      "eligibility does not depend on diagnostics completeness"
+    ],
+    "swing_index_complete": "stored as 1 for every eligible row; a reader that also requires it selects the same primary sample"
+  },
+  "storage": {
+    "schema_version": 5,
+    "table": "signal_diagnostics (key: source, source_symbol, timeframe, id), insert-once",
+    "diag_version": 1,
+    "swing_def": "A",
+    "k": 2,
+    "code": "backend/app/core/quality.py",
+    "meta_keys_written_once_by_tracker": {
+      "diagnostics.started_at": "start of diagnostics",
+      "selection.S1.started_at": "start of the forward sample, written by the tracker at the first server run with schema 5; never by the migration, never moved",
+      "selection.S1.evaluation": "the one frozen evaluation"
+    },
+    "backfill": "rows back-filled at a start (backfilled = 1) have decided_at before the start and never enter the forward sample"
+  },
+  "samples": {
+    "forward": {
+      "primary": true,
+      "where": "origin = 'live' AND decided_at >= meta 'selection.S1.started_at' AND s1 IS NOT NULL",
+      "C0": "the sample",
+      "S1": "the sample rows with s1 = 1",
+      "skipped": "the sample rows with s1 = 0",
+      "feed": "the server's one feed",
+      "rules_version": 1,
+      "change": "a change of feed or of rules_version ends this experiment; its rows are never pooled with these"
+    },
+    "excluded_reported_apart_never_blended": [
+      "origin late",
+      "origin replay",
+      "live rows without a diagnostics row",
+      "ineligible live rows (s1 NULL), by reason",
+      "live rows decided before selection.S1.started_at with a diagnostics row: «Эхлэхээс өмнөх амьд дохио (тайлбар, баталгаа биш)», descriptive only",
+      "rows whose stored outcome predates the late-fill fix (pre_fix_late_fill)"
+    ]
+  },
+  "outcomes": {
+    "simulation": "each row's main simulated outcome (core/simulate.py): fill only when the price touched the entry zone while valid; SL and TP from the fill; same-candle order settled with M1 candles or uncertain; never SL first",
+    "late_fill_fix": {
+      "rule": "for origin live or late with decided_at - signal_time > 60 s, the entry window starts at decided_at (entry_from); M1 minutes before it are skipped; entry_from >= expires_at gives no_entry; otherwise entry_from is None",
+      "late_fill_tolerance_seconds": 60,
+      "stored_rows": "rows written before the fix are not rewritten",
+      "e1_shadow": "unchanged"
+    },
+    "classes": {
+      "tp": "exit_reason tp",
+      "sl": "exit_reason sl",
+      "expired": "exit_reason time",
+      "no_entry": "state no_entry",
+      "open": "state open or pending_entry (or not worked out yet)",
+      "ambiguous": "state uncertain («Дараалал тодорхойгүй»)"
+    },
+    "closed": "tp + sl + expired",
+    "win_rate": "tp / closed, shown as num/den with the rate",
+    "net_r_at_cost": "gross_r - c / sl_distance, sl_distance = |fill_price - stop_loss| (simulate.reprice); the stored net_r is not used",
+    "costs_usd_round_trip": {"primary": 0.30, "stress": 0.60},
+    "never_in_r": ["ambiguous", "open", "no_entry"]
+  },
+  "gate": {
+    "min_closed_s1": 100,
+    "counted": "closed S1 rows (tp + sl + expired) in the forward sample",
+    "before_gate": "no evaluation, no conclusion; the page shows X / 100 хаагдсан S1"
+  },
+  "evaluation": {
+    "count": 1,
+    "server": "when the forward sample first has at least 100 closed S1 rows, the server computes core.quality.evaluate(rows, 0.30) once and writes its JSON into meta selection.S1.evaluation (computed_at, prereg SHA-256, cost, day count); never recomputed or overwritten; later rows never change it",
+    "script": "backend/scripts/evaluate_s1.py: reads a copy of the journal read-only, checks the SHA-256 file of this pre-registration, refuses before the gate, refuses a second run (guard file), re-derives the evaluation with core.quality.evaluate, writes docs/reports/<date>-s1-forward.md and -mn.md",
+    "frozen_exists": "the server's frozen JSON is the result; the script re-derives it from the rows as they stood at its computed_at (rows decided by then; a trade counts as closed only if its exit candle closed by then) and reports any difference; nothing is written back",
+    "frozen_missing": "the script evaluates the sample cut at the close of the exit candle of the 100th closed S1 trade (in exit order) and labels the result as computed offline"
+  },
+  "statistics": {
+    "clusters": "the UTC days of signal_time (floor(signal_time / 86400)) that hold at least one closed sample row, sorted ascending; a drawn day brings all its closed rows",
+    "resamples": 10000,
+    "seed": 20261210,
+    "rng": "one draw numpy.random.default_rng(20261210).integers(0, days, size=(10000, days))",
+    "interval": "percentile 95%: numpy.percentile 2.5 and 97.5 of the resample values",
+    "resample_without_s1": "has no S1 mean and is left out of the S1 and diff intervals only",
+    "statistics_on_the_same_resample": {
+      "c0": "mean net R over the closed C0 rows",
+      "s1": "mean net R over the closed S1 rows",
+      "s1_per_opportunity": "sum of S1 net R / number of closed C0 rows",
+      "diff": "S1 mean minus C0 mean (paired)"
+    },
+    "point_estimates": "full-sample values",
+    "stress": "the same at $0.60"
+  },
+  "pass_rule": {
+    "rule": "PASS if, at $0.30, the lower bound of the S1 mean > 0 AND the lower bound of S1 minus C0 > 0; anything else is NOT PASSED",
+    "cost": 0.30,
+    "stress_part_of_rule": false,
+    "meaning": "a PASS is evidence for the hypothesis in this forward sample only; it does not change the live rule or announce S1 (the owner's decision); NOT PASSED ends the S1 question for this rule text"
+  },
+  "descriptive_only": [
+    "definition B (any_pivot_since, the last confirmed pivot of either kind) and its rep index",
+    "definition C (signals.leg_id) and its rep index",
+    "the rep_index distribution (1, 2, 3+)",
+    "diagnostics breakdowns: New York session and hour, ATR regime, nearest bullish and bearish zones, M15 and H1 structure, news window, grade, closed-hours flags of the swing",
+    "the TP-first rate tp / (tp + sl) of forward S1, shown only once tp + sl >= 100",
+    "signals per day, R per opportunity, maximum drawdown",
+    "the pre-start live block, all-origin numbers and excluded counts",
+    "the single-run sensitivity (since > run_first_close)",
+    "the history run in research/2026-12-10-s1-history"
+  ],
+  "sensitivity_preregistered": {
+    "single_run": "the same comparison on forward rows with since > run_first_close; descriptive, not part of the pass rule"
+  },
+  "reuse": "The saved Binance history (2025-12-11 to 2026-11-23) and its 2026-08-11 holdout have been reused in 10 or more evaluations; a number from them proves nothing about S1. The history run is descriptive only, computed after this text was frozen and labelled as reused data.",
+  "timeline_information": "S1 is about 34% of C0 signals on the history; at about 2.6 announced rows a day (uptime so far) 100 closed S1 trades take roughly 4 to 5 months, a few weeks with the server always on; the gate does not change if it is slow"
+}

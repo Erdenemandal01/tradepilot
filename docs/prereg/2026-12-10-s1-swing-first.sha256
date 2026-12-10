@@ -1,0 +1,7 @@
+# SHA-256 per file; line endings are not part of it (addendum 1, A2).
+# Code at freeze (informational, LF form): backend/app/core/quality.py cf2b5839a2fdb8d6212cb4307b419d89ceb24a21d5afdd8af4d3b04a03b144fc
+# backend/app/core/structure.py 6ea6a450d727007759cf2e0ac1afd26ae19ff4fda50328f6e27c23a014f2af91
+25ac39b41673bf72a695ff26a81ec346a7b9beb416c816a31655fe384109eec1  2026-12-10-s1-swing-first.md
+833a3487b6c90861236898b6627e609abec1fe2c0abc50b1937538ca289cbea8  2026-12-10-s1-swing-first.json
+fcfc9f7f7333511fbb2e08ecdb7787dea271dce4d806d4a50e4754e4aa3faaec  2026-12-10-s1-swing-first.addendum-1.md
+frozen 2026-12-10 02:42:53 UTC

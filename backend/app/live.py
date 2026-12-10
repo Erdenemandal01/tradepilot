@@ -44,6 +44,10 @@ Rules kept here:
   again: the card, the log, the notification text and the email all show it. The
   grade is only a label: it never changes a side, a level, the validity, a filter
   or the news window.
+- The news context (2026-12-10, signal quality diagnostics): each sent row goes to
+  the journal with a fourth element, {news_window, news_event_ids, news_mode,
+  news_calendar}, from the calendar windows known at the decision, never later
+  (``_news_context``). It is descriptive only and changes no decision.
 """
 
 from __future__ import annotations
@@ -72,6 +76,7 @@ from backend.app.core import newswindow as nw
 from backend.app.datasource.base import DataSource, DataSourceError, Quote
 from backend.app.journal import signal_id
 from backend.app.news.audit import audit_row, hit_dict
+from backend.app.news.calendar import DISABLED as CALENDAR_DISABLED
 
 log = logging.getLogger("tradepilot.live")
 
@@ -88,6 +93,9 @@ BEHIND_QUIET = 60.0  # seconds of nothing but answers that end before the stored
 CLOCK_PERIOD = 3600.0  # seconds in which no quote was ahead of the clock before the clock is set back
 REFUSED = (418, 429)
 HIGHER = fl.HIGHER_TIMEFRAME
+# The news context journaled with each sent row (``_news_context``; descriptive only, never a decision).
+NEWS_IN_WINDOW, NEWS_CLEAR, NEWS_UNKNOWN = "in_window", "clear", "unknown"
+CALENDAR_OK, CALENDAR_UNAVAILABLE, CALENDAR_OFF = "ok", "unavailable", "off"
 
 
 class SourceBehind(DataSourceError):
@@ -509,10 +517,12 @@ class LiveFeed:
         # By count, not by the clock alone: a signal lives for ``valid_bars`` candles, so a
         # decision older than that many closed candles has run out whatever the clock says.
         oldest_valid = newest - self._valid_bars * self._step
-        journal_rows: list[tuple[fl.Decision, str, dict[str, Any]]] = []
+        journal_rows: list[tuple[fl.Decision, str, dict[str, Any], dict[str, Any]]] = []
         news_rows: list[dict[str, Any]] = []
         if first_load:
-            journal_rows = [(d, "replay", self._grade_of(d)) for d in self._decisions if d.sent]
+            journal_rows = [
+                (d, "replay", self._grade_of(d), self._news_context(d, "replay", now)) for d in self._decisions if d.sent
+            ]
         replayed = [d for d in fresh if d.sent and (d.result.signal_time or 0) <= self._announced]
         if replayed:
             self._grade_history(replayed)
@@ -520,7 +530,9 @@ class LiveFeed:
             at = decision.result.signal_time or 0
             if at <= self._announced:
                 if decision.sent:
-                    journal_rows.append((decision, "replay", self._grade_of(decision)))
+                    journal_rows.append(
+                        (decision, "replay", self._grade_of(decision), self._news_context(decision, "replay", now))
+                    )
                 if decision.news is not None:
                     news_rows.append(audit_row(decision, "replay", False, now))
                 continue
@@ -531,9 +543,9 @@ class LiveFeed:
                 self._grades[self._id(decision)] = self._grade(decision, now)
             if decision.sent and timely:
                 self._announce(decision)
-                journal_rows.append((decision, "live", self._grade_of(decision)))
+                journal_rows.append((decision, "live", self._grade_of(decision), self._news_context(decision, "live", now)))
             elif decision.sent:
-                journal_rows.append((decision, "late", self._grade_of(decision)))
+                journal_rows.append((decision, "late", self._grade_of(decision), self._news_context(decision, "late", now)))
             if decision.news is not None:
                 news_rows.append(audit_row(decision, "live" if timely else "late", decision.sent and timely, now))
                 if timely:
@@ -627,6 +639,55 @@ class LiveFeed:
         if self._news is None:
             return None
         return self._news.recorded(since)
+
+    def _news_context(self, decision: fl.Decision, origin: str, at: float) -> dict[str, Any]:
+        """The news context journaled with a sent row (its diagnostics; descriptive only, never a decision).
+
+        From the news filter's calendar windows known at the decision, never later. A ``live`` or
+        ``late`` row is checked as the filter checks it: its candle's close against the windows known at
+        that close, and a ``live`` row also ``at`` (the moment the feed decided it) against the windows
+        known then; the calendar's state is the one at the decision: ``ok`` (ready and covering the
+        close), ``unavailable`` or ``off`` (no calendar). Without a window: ``clear`` only when the
+        calendar was ``ok``, else ``unknown``. A ``replay`` row is ``unknown`` unless a window recorded by
+        its close (the audit log, or a revision observed by then) contains it; its mode and calendar
+        state are known only from the audit log. Never raises: an error gives ``unknown``.
+        """
+        news = self._news
+        replay = origin == "replay"
+        context: dict[str, Any] = {
+            "news_window": NEWS_UNKNOWN,
+            "news_event_ids": None,
+            "news_mode": None if replay else (nw.OFF if news is None else getattr(news, "mode", None)),
+            "news_calendar": None if replay else (CALENDAR_OFF if news is None else None),
+        }
+        if news is None:
+            return context
+        try:
+            t = int(decision.result.signal_time or 0)
+            hit = decision.news
+            recorded = hit if hit is not None and hit.dispatch_at is not None else None  # from the live filter then
+            if not (hit is not None and hit.action in (fl.BLOCKED, fl.WOULD_BLOCK)):
+                gate = fl.NewsGate(mode=nw.SHADOW, windows=news.calendar.windows())
+                hit = fl.news_check(gate, t, None if replay else (at if origin == "live" else None))
+            if replay:
+                if recorded is not None:
+                    context["news_mode"] = recorded.mode
+                    if recorded.action in (fl.HELD, fl.UNAVAILABLE_ALLOWED):
+                        context["news_calendar"] = CALENDAR_UNAVAILABLE
+            elif news.calendar.status() == CALENDAR_DISABLED:
+                context["news_calendar"] = CALENDAR_OFF
+            else:
+                context["news_calendar"] = CALENDAR_UNAVAILABLE if news.calendar.unavailable(t) else CALENDAR_OK
+            if hit is not None:
+                context["news_window"] = NEWS_IN_WINDOW
+                context["news_event_ids"] = list(hit.event_ids) or ([hit.event_id] if hit.event_id else [])
+            elif context["news_calendar"] == CALENDAR_OK:
+                context["news_window"] = NEWS_CLEAR
+                context["news_event_ids"] = []
+        except Exception:  # noqa: BLE001 - a diagnostic never costs a signal or a cycle
+            log.exception("live feed: the news context failed")
+            context.update(news_window=NEWS_UNKNOWN, news_event_ids=None, news_calendar=None)
+        return context
 
     def _news_alert(self, decision: fl.Decision) -> None:
         hit = decision.news

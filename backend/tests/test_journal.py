@@ -185,7 +185,8 @@ def test_tp_and_sl_in_one_candle_are_settled_by_m1_candles(tmp_path):
     tie = T0 + 2 * STEP
     source = FineSource(tp_first_minutes(tie))
     t = tracker(tmp_path, source)
-    t.update(both_levels_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    t.update(both_levels_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    t.update(both_levels_candles(), [], now=T0 + 4 * STEP)
     (row,) = t.journal.rows()
     assert (row["state"], row["exit_reason"], row["resolved_by"]) == (sim.WIN, "tp", sim.BY_M1)
     assert row["net_r"] == pytest.approx((4.0 - 0.30) / 3.0)  # (TP move - estimated cost) / SL distance
@@ -193,10 +194,22 @@ def test_tp_and_sl_in_one_candle_are_settled_by_m1_candles(tmp_path):
     assert len(t.journal.fine_candles(tie, tie + STEP)) == 15  # and kept
 
 
+def test_the_same_live_row_decided_after_its_validity_ended_never_fills(tmp_path):
+    # The late fill (schema 5): the trade above, but decided 45 min after its close, when its 30 min validity
+    # had ended. Its main outcome fills only from its decision, so never: no_entry, and no M1 request.
+    source = FineSource(tp_first_minutes(T0 + 2 * STEP))
+    t = tracker(tmp_path, source)
+    t.update(both_levels_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    (row,) = t.journal.rows()
+    assert (row["state"], row["fill_price"], row["exit_reason"]) == (sim.NO_ENTRY, None, None)
+    assert t.journal.diagnostics(row["id"])["entry_from"] == T0 + 4 * STEP and source.asked == []
+
+
 def test_a_changed_cost_setting_reprices_every_settled_row_also_those_older_than_the_candles(tmp_path):
     tie = T0 + 2 * STEP
     first = tracker(tmp_path, FineSource(tp_first_minutes(tie)))  # cost 0.30
-    first.update(both_levels_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    first.update(both_levels_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    first.update(both_levels_candles(), [], now=T0 + 4 * STEP)
     no_entry = decision(SELL, T0 + STEP, entry=90.0)  # zone 89.5 - 90.5: never touched
     first.update(both_levels_candles(), [(no_entry, jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
     assert {r["state"] for r in first.journal.rows()} == {sim.WIN, sim.NO_ENTRY}
@@ -232,7 +245,8 @@ def test_without_m1_candles_the_same_trade_is_uncertain_and_is_settled_later(tmp
     tie = T0 + 2 * STEP
     source = FineSource(None)  # this source cannot read older candles
     t = tracker(tmp_path, source)
-    t.update(both_levels_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    t.update(both_levels_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    t.update(both_levels_candles(), [], now=T0 + 4 * STEP)
     (row,) = t.journal.rows()
     assert (row["state"], row["uncertain_reason"]) == (sim.UNCERTAIN, sim.NO_FINE_DATA)  # never "SL first"
     body = jr.outcomes(t.journal, "all", "all", T0 + 4 * STEP, 8, 0.30)
@@ -250,7 +264,8 @@ def test_a_failed_m1_request_waits_before_the_window_is_asked_again(tmp_path):
     source = FineSource(error=DataSourceError("timed out"))
     t = tracker(tmp_path, source, clock=clock)
     frame = both_levels_candles()
-    t.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=clock.now)
+    t.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    t.update(frame, [], now=clock.now)
     t.update(frame, [], now=clock.now)
     assert len(source.asked) == 1  # the second update did not ask again so soon
     clock.now += jr.FINE_RETRY_FIRST
@@ -263,7 +278,8 @@ def test_after_a_refusal_no_m1_request_is_sent_for_the_named_wait(tmp_path):
     source = FineSource(error=DataSourceError("slow down", status=429, retry_after=120))
     t = tracker(tmp_path, source, timer=timer, clock=FakeClock(T0 + 10 * STEP))
     frame = both_levels_candles()
-    t.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    t.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    t.update(frame, [], now=T0 + 4 * STEP)
     source.error = None
     source.fine = tp_first_minutes(T0 + 2 * STEP)
     t._clock = FakeClock(T0 + 10 * STEP + jr.FINE_RETRY_MAX)  # the window's own wait is over
@@ -285,7 +301,9 @@ def test_at_most_a_few_m1_requests_per_update(tmp_path):
     # The gaps between the blocks make later rows uncertain (missing candles) once they are open; each
     # block's own tie still needs M1 first.
     sent = [(decision(BUY, T0 + k * 10 * STEP + STEP), jr.ORIGIN_LIVE) for k in range(6)]
-    t.update(frame, sent, now=T0 + 70 * STEP)
+    for entry in sent:  # each announced at its close (a live row decided later fills only from then on)
+        t.journal.record([t.row_for(entry[0], frame, entry[1], entry[0].result.signal_time + 3)])
+    t.update(frame, [], now=T0 + 70 * STEP)
     assert len(source.asked) == jr.FINE_PER_UPDATE
 
 

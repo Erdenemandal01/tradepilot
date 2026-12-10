@@ -164,6 +164,16 @@ Signals only. Full plan: docs/PLAN.md.
   chosen after seeing the test months and is not owner-approved. A richer model (v2, research/2026-12-07-levelprob-v2)
   passed its pre-registered rule with a 1-2% Brier gain but was not adopted (fresh 2 weeks inconclusive). Nothing is
   concluded from data/level_predictions.db before 8 weeks and 2,000 scored rows per window.
+- Signal quality experiment (2026-12-10, owner-approved two-stage brief): S1 «Swing-ийн эхний дохио» in shadow only
+  (core/quality.py; never announced): the first C0 signal per direction since the last confirmed M15 swing low (BUY) /
+  high (SELL), find_swings k=2 from confirmed_at, rep index counted in the journal's insert transaction, eligible only
+  when decided_at - since < 86,400 s. Journal schema 5 (signal_diagnostics: rep index, H1/M15 structure, zones, NY
+  session, ATR regime, news context; grade joined). GET /api/quality, the «Дохионы чанар» card on «Судалгаа».
+  Pre-registration frozen in docs/prereg/2026-12-10-s1-swing-first.* (.sha256): forward live sample from
+  selection.S1.started_at, one frozen evaluation at >= 100 closed S1 (UTC-day bootstrap; pass = S1 and S1 - C0 lower
+  bounds > 0 at 0.30); backend/scripts/evaluate_s1.py checks it offline. C0 generation and E1 unchanged; late live
+  fills now start at decided_at for the C0 outcome only (> 60 s late). On reused history S1 did worse than C0
+  (research/2026-12-10-s1-history, descriptive only).
 - Brought into the web app on 2026-11-24 at the owner's request: the signal journal
   (data/signals.db, backend/app/journal.py) with simulated outcomes («Симуляц», estimated cost
   TRADEPILOT_OUTCOME_COST_USD) and the old reference touch kept apart; /api/outcomes, /api/swing,

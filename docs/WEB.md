@@ -249,6 +249,7 @@ no server than a half-read build); a missing page answers 404.
 | `GET /api/stats` | the live rule's backtest rows and the live simulated outcomes of the announced signals and the same by grade (Phase 8), see "Statistics" |
 | `POST /api/notify/test` | sends a test email; 409 when SMTP is not configured |
 | `GET /api/outcomes?period=today\|7d\|30d\|all&side=BUY\|SELL\|all&origin=announced\|all&limit=1..200&before=<signal_time>:<id>` | the signal journal's simulated outcomes, see "Signal outcomes"; 422 for another period, side, origin or limit (`origin` defaults to `all`; no `limit`: every row, as before 2026-12-04); 400 `{"detail": {"code": "bad_cursor"}}` for a `before` that is not `<signal_time>:<id>` (see "Pages of rows") |
+| `GET /api/quality?period=all\|30d\|7d\|today&side=all\|BUY\|SELL` | «Дохионы чанар» (2026-12-10): the shadow variant S1 beside the live rule C0, a simulation that is never announced, see "Signal quality"; both default to `all`, 422 for another value; 503 `{"detail": {"code": "journal_unavailable"}}` with `Retry-After: 10` when the journal file cannot be read |
 | `GET /api/swing` | the next-swing view, see "Next swing" |
 | `GET /api/backtest` | the Phase 4 backtest summary, see "Backtest" |
 | `GET /api/analysis?window=30m\|1h\|4h` | the «Зах зээлийн шинжилгээ» panel: structure per timeframe, zones, the SMC layers (`smc`, `kill_zones`; view only), the M15 targets with their hit probabilities, see "Market analysis"; `window` defaults to `1h`, 422 for another; 503 `{"detail": {"code": "analysis_unavailable"}}` with `Retry-After: 10` while no analysis has succeeded yet |
@@ -1048,14 +1049,228 @@ transaction, idempotent).
   announced signals only, whatever `origin` says. A counted signal whose E1
   outcome is not worked out yet is `pending_entry` in `stats`.
 - `main_stats_same_signals` is the live rule's outcome on exactly the same
-  signals, so the two are compared like for like. `/api/stats` has no shadow
-  block.
+  signals. From schema 5 on, a `live` row decided more than 60 s after its
+  close fills only from its decision in the main outcome ("Late fill" under
+  "Signal quality"), while its E1 outcome keeps the next-open fill (E1 is
+  tracked exactly as before). For those signals the two outcomes follow
+  different fill rules, so the block also carries `late_fill_rows` (how many
+  of its signals have such a late fill: diagnostics `entry_from` set) and
+  `same_fill` `{rows, stats, main_stats_same_signals}`: E1 and the live rule
+  on the other signals only, like for like. `stats` and
+  `main_stats_same_signals` still count every signal E1 counts (E1's sample
+  is unchanged). `/api/stats` has no shadow block.
 - E1 never creates, changes or blocks a signal: no card, no notification,
   no email, no chart marker (tested). The page shows it as a small block
   «Ажиглалт: E1 (TP 3.0 ATR) · зарлагдахгүй» on «Судалгаа» (2026-12-04), from its own
   request (`period=all&side=all&origin=announced&limit=1`; the scope is said on the
   card: «Бүх хугацаа · зөвхөн зарласан дохио»), with «интервал тооцоогүй · n = X» and
   the note that nothing is concluded before more than 100 closed trades.
+
+## Signal quality (`GET /api/quality`, S1 observed, never announced; 2026-12-10)
+
+An owner-approved experiment: the shadow variant S1 «Swing-ийн эхний дохио» beside the live rule
+C0, point-in-time diagnostics for every C0 signal, a frozen pre-registration
+(`docs/prereg/2026-12-10-s1-swing-first.md`, the same as data in `.json`, its hashes in `.sha256`)
+and one forward evaluation. Code: `backend/app/core/quality.py` (pure), `backend/app/journal.py`
+(schema 5, `quality_body`), the route in `backend/app/main.py`, the news context in
+`backend/app/live.py`. Nothing here changes how C0 signals are generated, filtered, announced or
+journaled, and E1 ("Shadow E1" above) is tracked exactly as before.
+
+S1 (definition A, frozen; the full rule text is the pre-registration's section 3):
+
+- The anchor of a C0 row with signal time t (the close of its signal candle): for a BUY the last
+  M15 swing low, for a SELL the last M15 swing high (`core/structure.find_swings`, k = 2, on the
+  closed candles of the frame handed to the journal that closed by t). A swing counts from its
+  `confirmed_at` (the pivot candle's open + 3 x 900); one confirmed by the signal candle itself
+  (`confirmed_at = t`) counts. `since` = the anchor's `confirmed_at`.
+- `rep_index` = 1 + the journal rows of the same feed, rules version and side, of any origin
+  (live, late, replay), with `since <= signal_time < t`, counted inside the SQLite transaction
+  that inserts the row, and only when the row is newly inserted (a replay row dropped by the
+  duplicate test is never written and never counted; earlier rows of the same batch count).
+- `s1` = 1 for `rep_index` 1, 0 for 2 or more, and NULL when the row cannot be judged, with the
+  first reason that applies: `no_anchor`; `hole` (a candle missing between two candles before
+  the pivot and the signal candle); `no_decided_at`; `span` (`decided_at - since >= 86,400 s`,
+  strict: the journal may not hold every row since the anchor, e.g. a replay row written long
+  after its time); `journal_gap` (a batch of this feed with a signal time inside the span was
+  lost in this process: `record()` raised, or a step of the same tracker update failed before
+  the batch was written, such as the first update's start keys or the migration it runs on a
+  fresh process). The journal also stores `error` when the frame's swings cannot be read at
+  all (not one of the pre-registered five; s1 is NULL there too). An ineligible row is never
+  0, so «Алгассан» holds only judged rows.
+- S1 = "the first signal after the swing is confirmed". Signals between the pivot candle and its
+  confirmation belong to the previous anchor. The chart's "same swing" marker groups use
+  `leg_id` (definition C), which is not the same thing.
+- S1 has no levels of its own: an S1 trade is the C0 row's own simulated trade (the same entry
+  zone, TP, SL, validity, M1 settlement and cost). S1 only selects rows.
+- Descriptive only, never used to choose rows: definition B (the last confirmed pivot of either
+  kind, `any_pivot_since` and its rep index) and definition C (the rep index of the existing
+  `leg_id`).
+
+Never announced: S1 makes no card, no browser notification, no email, no chart marker and no tab
+title. `/api/state`, `/api/stats`, `/api/outcomes` and the alerts never carry an S1 mark (tested);
+only this route reads it.
+
+Diagnostics (journal schema 5, table `signal_diagnostics`, one row per signal row, written once
+in the same transaction as the signal row and never rewritten; `diagnostics.started_at` and
+`selection.S1.started_at` (with `selection.S1.feed`) are written once into `meta` by the tracker
+at the server's first run with schema 5, never by the migration). The values come from closed candles that closed by the
+signal's own close: the swing anchor and its rep indices, whether the swing's candles touch the
+broker's assumed closed hours (`core.sessions`), the M15 structure, the nearest bullish and
+bearish zones (distance in ATR, untouched / tested, `known_at`), the New York hour and session
+of the signal candle's open (asia 18-02, london 02-07, ny_am 07-12, ny_pm 12-17, break 17-18),
+the ATR regime against the median ATR14 of the last 960 closed candles (low < 0.8 <= normal <=
+1.25 < high), the H1 structure (the journal's existing swing view) and the news context below.
+`context_complete` is false with a reason (`frame_too_short` with fewer than 1,300 closed candles
+before the signal, `no_atr`, `context_error`); that never changes S1's eligibility. Once per
+server run, the journal rows of this feed inside the frame that have no diagnostics row get a
+back-filled one (`backfilled` = 1, the rep indices counted the same way): they were decided
+before the start and never enter the forward sample.
+
+The news context is handed over by the live feed with each sent row (`live.py`
+`_news_context`), from the calendar windows known at the decision, never later:
+
+- `news_window`: `in_window`, `clear` or `unknown`; `news_event_ids`: the events of the windows
+  hit (a list), `[]` when clear, null when unknown; `news_mode`: `off`, `shadow` or `enforce`
+  (null when not known); `news_calendar`: `ok`, `unavailable`, `off` or null.
+- A `live` or `late` row is checked as the news filter checks it: its candle's close against
+  the windows known at that close, and a `live` row also the moment it was decided (a late
+  dispatch) against the windows known then. `news_calendar` is the calendar's state at the
+  decision: `ok` when it was ready and covered the close, `unavailable` otherwise, `off` without
+  a calendar (`TRADEPILOT_CALENDAR_PROVIDER=off`, or no news filter). Without a window the row
+  is `clear` only when the calendar was `ok`, else `unknown`. The news filter's mode does not
+  matter for the window: in mode `off` a ready calendar still describes it.
+- A `replay` row is `unknown` unless a window recorded by its close contains it: the news
+  filter's audit log, or a calendar revision observed by then. Its mode and calendar state are
+  known only from the audit log (else null). A revision observed after a decision never counts.
+- The context is descriptive only: an error in it gives `unknown` and costs no signal (tested).
+
+Late fill (an accounting fix of the main outcome, from schema 5 on): a `live` or `late` row
+decided more than 60 s after its close (`LATE_FILL_TOLERANCE`) is simulated with `entry_from` =
+its `decided_at`: entry-window candles must also open at or after it (the M1 minutes before it
+are skipped), and `entry_from` at or after `expires_at` gives `no_entry`. Its value is kept in
+the diagnostics row. Rows written before keep their stored outcome (counted in
+`excluded.pre_fix_late_fill`); the E1 shadow outcomes are computed exactly as before.
+
+Samples (never blended):
+
+- The experiment covers one feed and C0 rules version 1 (the pre-registration's section 5). The
+  feed is written once into `meta` `selection.S1.feed` (JSON: source, source_symbol, timeframe,
+  rules_version) together with `selection.S1.started_at`. Rows of another rules version are
+  never in a sample (`excluded.other_rules`). When the journal's feed is not the stored one (a
+  source switch), none of its rows is in a sample (`excluded.other_feed`), nothing is ever
+  frozen for it, and `experiment.feed_matches` is false; the stored evaluation, if any, is the
+  experiment's own.
+- `forward` (primary, the only one tested): origin `live` AND `decided_at >=
+  selection.S1.started_at` AND `s1` not null AND not back-filled AND not filled before the
+  late-fill fix (and of the experiment's feed and rules version). C0 = the sample, S1 = its rows
+  with `s1 = 1`, «Алгассан» (`skipped`) = its rows with `s1 = 0`.
+- `pre_start` (descriptive, «Эхлэхээс өмнөх амьд дохио (тайлбар, баталгаа биш)»): the other
+  `live` rows that have a diagnostics row, a known `s1` and no pre-fix late fill: decided before
+  the start, or back-filled (a back-filled row is never forward, whatever its `decided_at`).
+  While `started_at` is null (the tracker never ran with schema 5) every such live row is here.
+  null when there are none.
+- `late` and `replay` rows never enter either. Each row lands in one place only, checked in
+  this order: `other_feed`, `other_rules`, `late`, `replay`, live rows without a diagnostics row
+  (`no_diag`), the ineligible live rows (`index_incomplete`, s1 NULL; also counted by reason in
+  `ineligible_by_reason`, where a NULL reason is `unknown`), the live rows whose outcome
+  predates the late-fill fix (`pre_fix_late_fill`), then `forward` or `pre_start`. A legacy row
+  without an origin is counted nowhere.
+
+Accounting (the stored columns stay as they are): outcome classes `tp` (exit_reason tp), `sl`
+(exit_reason sl), `expired` (exit_reason time), `no_entry`, `open` (open or pending_entry) and
+`ambiguous` (state uncertain, «Дараалал тодорхойгүй»). closed = tp + sl + expired; the win rate
+is tp / closed and always comes as `num` / `den`; net R at cost c = gross R - c / sl_distance with
+sl_distance = |fill price - stop loss| (the formula of `simulate.reprice`), at $0.30 (primary) and
+$0.60 (stress) whatever `TRADEPILOT_OUTCOME_COST_USD` says. ambiguous, open and no_entry never
+enter R or the win rate. `max_drawdown_r` is the largest fall of the cumulative net R in exit-time
+order. Two "per opportunity" figures with different denominators:
+
+- Stats `r_per_opportunity` (descriptive, per C0 signal): the sum of the variant's closed net R
+  divided by `opportunities`, the number of every C0 row of the sample (no_entry, open and
+  ambiguous rows included).
+- Evaluation `s1_per_opportunity` (pre-registered, per closed C0 trade): the sum of S1 net R
+  divided by the number of closed C0 rows (section 9 of the pre-registration).
+
+They agree when nearly every C0 row closes, and drift apart as no_entry rows grow (the late fill
+makes more of them), so they are never compared with each other.
+
+Days: `days` is the window's elapsed length in whole days (from the start, or the period's
+start if later, to now or the period's end; for `pre_start`, from its first row to the start),
+and `per_day` divides the row counts by the exact elapsed length, like the history study's
+"per calendar day" figure. It is null for a window shorter than one day (always for `today`):
+no daily rate from less than a day. Downtime counts as elapsed time.
+
+The evaluation (`forward.evaluation`) is null until the forward sample first holds 100 closed S1
+trades. Then the server computes it once (`core.quality.evaluate`, cost $0.30, UTC-day cluster
+bootstrap of signal_time, 10,000 resamples, seed 20261210, percentile 95% intervals for C0, S1,
+S1 per C0 opportunity and the paired difference S1 - C0, plus the same at $0.60), writes it into
+`meta` `selection.S1.evaluation` and never recomputes it (no optional stopping); the answer
+returns that frozen JSON. `passed` = the lower bound of S1 > 0 AND the lower bound of S1 - C0 > 0
+at $0.30. A pass is evidence in this sample only: S1 stays shadow until the owner decides.
+`tp_first.rate` (tp / (tp + sl) of forward S1) is null until tp + sl reaches 100. `prereg.sha256`
+is the hash on the line naming the `.md` file in `docs/prereg/2026-12-10-s1-swing-first.sha256`,
+read once per server process at start-up (null when the file or the line is missing, or the file
+is not text; UTF-8 with or without a BOM and UTF-16 with a BOM are read; a bad file never stops
+the server). Write that file as UTF-8 without a BOM (Python or an editor, not Windows PowerShell
+5.1 `>`), then restart. The frozen evaluation also carries `single_run` (the same evaluation on
+the single-run rows, or null).
+
+`period` (`today` = the display day, `7d`, `30d`, `all`) and `side` filter the rows by signal
+time and side as in `/api/outcomes` (the route passes `TRADEPILOT_DISPLAY_UTC_OFFSET_HOURS`). The
+gate (`progress`, `tp_first`), the frozen evaluation, `started_at` and `prereg` count the whole
+forward sample whatever they say. Additive keys beside the fixed ones:
+`ineligible_by_reason` (the live rows with s1 NULL, by reason), `single_run` (the
+pre-registered single-run sensitivity: forward rows whose anchor was confirmed after the newest
+close of the first answer of the process that wrote them, `{c0, s1, skipped, rows}`),
+`experiment` (the stored feed, the rules version 1 and `feed_matches`) and, inside `excluded`,
+`other_feed` and `other_rules`. 422
+for another value; 503 `{"detail": {"code": "journal_unavailable"}}` with `Retry-After: 10` when
+the journal file cannot be read. Strict JSON: no NaN, a missing number is null.
+
+```
+{
+  "label": "simulation", "announced": false,
+  "period": "all" | "30d" | "7d" | "today", "side": "all" | "BUY" | "SELL",
+  "started_at": float | null,                  # meta selection.S1.started_at; null before the tracker ran
+  "definition": {"name": "S1", "swing": "A", "k": 2,
+                 "reset": {"BUY": "new confirmed M15 swing low", "SELL": "new confirmed M15 swing high"},
+                 "levels": "identical to C0 (entry zone, TP, SL, validity, cost)"},
+  "prereg": {"file": "2026-12-10-s1-swing-first.md", "sha256": str | null, "min_closed_s1": 100},
+  "costs": [0.3, 0.6],
+  "forward": {"c0": Stats, "s1": Stats, "skipped": Stats,
+              "days": int,                     # whole days elapsed from the start (or the period's start) to now
+              "per_day": {"c0": float | null, "s1": float | null},   # signals per elapsed day; null under 1 day
+              "progress": {"n_closed_s1": int, "needed": 100},   # the whole forward sample
+              "tp_first": {"n": int, "needed": 100, "rate": float | null},
+              "evaluation": null | Evaluation},
+  "pre_start": null | {"c0": Stats, "s1": Stats, "skipped": Stats, "days": int,
+                       "per_day": {"c0": float | null, "s1": float | null}, "rows": int},
+  "excluded": {"late": int, "replay": int, "no_diag": int, "index_incomplete": int, "pre_fix_late_fill": int,
+               "other_feed": int, "other_rules": int},   # the last two additive
+  "breakdown": {"rep_index": {"1": int, "2": int, "3+": int}, "ny_session": {"<bucket>": int},
+                "atr_regime": {"<regime>": int}, "news_window": {"<value>": int}, "grade": {"<grade>": int},
+                "h1_structure": {"<state>": int}, "swing_formed_closed": {"0": int, "1": int}},
+                                               # counts of the forward C0 rows; a missing value is "unknown"
+  "ineligible_by_reason": {"<s1_reason>": int},  # additive; a NULL reason is "unknown"
+  "single_run": {"c0": Stats, "s1": Stats, "skipped": Stats, "rows": int},   # additive
+  "experiment": {"feed": {"source": str, "source_symbol": str, "timeframe": str} | null,   # additive
+                 "rules_version": 1, "feed_matches": bool | null}   # null while no start is stored
+}
+Stats = {"opportunities": int, "selected": int, "entered": int, "tp": int, "sl": int, "expired": int,
+         "no_entry": int, "open": int, "ambiguous": int, "closed": int,      # closed = tp + sl + expired
+         "win": {"num": int, "den": int, "rate": float | null},           # tp / closed
+         "avg_net_r": {"0.30": float | null, "0.60": float | null},
+         "r_per_opportunity": {"0.30": float | null, "0.60": float | null},   # / every C0 row (per C0 signal)
+         "max_drawdown_r": {"0.30": float | null, "0.60": float | null}}
+Evaluation = {"computed_at": float, "prereg_sha256": str | null, "cost": 0.3, "days": int,   # days: UTC-day clusters
+              "n_closed": {"c0": int, "s1": int},
+              "c0": {"mean", "lo", "hi"}, "s1": {...}, "s1_per_opportunity": {...}, "diff": {...},
+                                               # s1_per_opportunity: / closed C0 rows (per closed C0 trade)
+              "stress_0.60": {"c0": {...}, "s1": {...}, "diff": {...}},
+              "passed": bool, "rule": str, "single_run": Evaluation | null}
+```
+
+The page shows it on «Судалгаа» as «Дохионы чанар» (see "The page's layout and panels").
 
 ## Statistics (`GET /api/stats`)
 
@@ -2378,7 +2593,7 @@ words; a horizontal scrolling row under 860 px) links the screens:
 | --- | --- | --- |
 | `#live` (default) | «Шууд самбар» | chart, signal card / swing tabs, «Зах зээлийн шинжилгээ», «Дараагийн мэдээ», «Сүүлийн дохио», tiles |
 | `#history` | «Дохионы түүх» | the journal's simulated outcomes, the row dialog, the reference log fold |
-| `#research` | «Судалгаа» | backtest, E1, grades, the forecast's record |
+| `#research` | «Судалгаа» | backtest, E1, grades, the forecast's record, «Дохионы чанар» (S1, 2026-12-10) |
 | `#calendar` | «Календарь» | the economic calendar, the event dialog, the AI digest fold |
 | `#settings` | «Тохиргоо» | notifications and sound, MT5 Bid/Ask check, data status, alerts, test e-mail |
 
@@ -2389,7 +2604,7 @@ takes the focus on a change of screen; the rail link of the screen on show has
 open «Шууд самбар» (replaced in the address bar); the skip link's `#main` keeps
 the screen. The streams and the panel polling run on every screen; which panels
 are asked for follows the screen (the outcomes while «Дохионы түүх» shows, the
-grades and E1 while «Судалгаа» shows, the MT5 list when «Тохиргоо» opens; the
+grades, E1 and «Дохионы чанар» while «Судалгаа» shows, the MT5 list when «Тохиргоо» opens; the
 swing view, the news, the marker groups, «Сүүлийн дохио», today's count, the
 backtest and both streams always). There is one chart: leaving «Шууд самбар»
 captures its view (and leaves full screen), coming back puts it back once the
@@ -2474,6 +2689,25 @@ API gives them; no interval is shown that the API does not give (the page's only
 own bound, the Wilson floor in `hitRateFloor`, checks the forecast's claimed edge
 and is never shown).
 
+«Дохионы чанар» (2026-12-10; `section#research-quality`, full width after `.research-grid`;
+`/api/quality`, "Signal quality" above). Head «Ажиглалт: S1 — Swing-ийн эхний дохио ·
+зарлагдахгүй» with the «Симуляц» badge; a plain definition line (the first signal after a new
+M15 swing of its own side is confirmed; the same levels as the live rule); the start line from
+`started_at`; a table in a horizontal scroll wrapper (readable at 375 px) with two rows,
+«Одоогийн дүрэм (C0)» and «Swing-ийн эхний дохио (S1)», and the columns Нийт боломж, Сонгосон
+дохио, Оролт үүссэн, TP, SL, Бусад төлөв (оролтгүй / нээлттэй / хугацаа дууссан / дараалал
+тодорхойгүй), Win rate as «12/20 (60.0%)», Дундаж цэвэр R ($0.30), Дундаж цэвэр R ($0.60) and
+Хамгийн их уналт; the callouts «Нэг өдөрт хэдэн дохио үлдэв?» (C0 x / өдөр, S1 y / өдөр) and
+«Алгассан дохионоос хэд нь TP, хэд нь SL хүрэв?»; two separate probabilities: «Бүсэд хүрэх
+магадлал» points to the level-touch model of «Зах зээлийн шинжилгээ» (no number here) and
+«Оролт үүссэний дараа TP түрүүлж хүрэх магадлал» says «Өгөгдөл цуглуулж байна (n / 100)» until the
+API gives `tp_first.rate`; the progress «X / 100 хаагдсан S1»; the block «Эхлэхээс өмнөх амьд дохио
+(тайлбар, баталгаа биш)» only when `pre_start` is not null; the evaluation only as the server
+gives it; the pre-registration line with the first 12 hex characters of `prereg.sha256`; and the
+closing line (not a guarantee, no conclusion before 100 closed S1, the live rule is unchanged).
+The answer is shape-checked and drawn only when `announced` is false; the failure states are the
+shared ones below.
+
 «Календарь». The calendar card (above, "News": the provider and the sources
 line, the mode badge, the status, the table with the window column, the event
 dialog, the audit rows) and the AI digest as a fold.
@@ -2497,8 +2731,8 @@ newest: the history's page 1 (every 60 s and 5 s after each M15 close, while it
 shows), the marker groups (`/api/outcomes?period=7d&side=all&origin=all`, every
 120 s), «Сүүлийн дохио» and today's count (every 60 s), `/api/swing` (every 120 s,
 after each M15 close and when the card's signal changes), `/api/news` (every 60 s
-and when the snapshot's news summary changes), `/api/stats` and E1 (every 120 s
-while «Судалгаа» shows), `/api/backtest` (once, then every 30 min), `/api/analysis` (while «Шууд
+and when the snapshot's news summary changes), `/api/stats`, E1 and «Дохионы чанар» (`/api/quality`;
+every 120 s while «Судалгаа» shows), `/api/backtest` (once, then every 30 min), `/api/analysis` (while «Шууд
 самбар» shows: every 60 s, after each M15 close, at once for another window). The MT5
 readings list (`/api/mt5-checks`) is numbered too: «Тохиргоо» opening asks at
 most every 10 s, and a check that was saved (or perhaps saved, or answered with a

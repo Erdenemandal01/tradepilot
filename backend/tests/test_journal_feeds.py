@@ -93,7 +93,7 @@ def test_a_schema_1_file_is_backed_up_then_migrated_and_its_rows_get_the_current
     assert dump(journal.backup) == original
     journal.close()
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == jr.SCHEMA_VERSION == 4  # schema 1 goes straight to 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == jr.SCHEMA_VERSION == 5  # schema 1 goes straight to 5
         other = db.execute("SELECT source, source_symbol FROM fine_candles WHERE time = ?", (T0 + 60,)).fetchone()
         assert other == ("twelvedata", "")
 
@@ -189,11 +189,13 @@ def test_the_m1_candles_of_one_feed_never_settle_another_feeds_signal(tmp_path):
     path = tmp_path / "signals.db"
     tie = T0 + 2 * STEP
     a = tracker_for(path, BINANCE, tp_first_minutes(tie))
-    a.update(both_levels_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    a.update(both_levels_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    a.update(both_levels_candles(), [], now=T0 + 4 * STEP)
     assert a.journal.rows()[0]["state"] == sim.WIN and len(a.journal.fine_candles(tie, tie + STEP)) == 15
     a.journal.close()
     b = tracker_for(path, TWELVE)  # a source that cannot read M1 candles
-    b.update(both_levels_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    b.update(both_levels_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    b.update(both_levels_candles(), [], now=T0 + 4 * STEP)
     (row,) = b.journal.rows()
     assert row["state"] == sim.UNCERTAIN and row["uncertain_reason"] == sim.NO_FINE_DATA
     assert len(b.journal.fine_candles(tie, tie + STEP)) == 0
@@ -275,9 +277,11 @@ def test_two_feeds_with_the_same_m1_timestamps_both_keep_them_and_each_settles_o
     frame = candles(TIE_ROWS)
     row_id = jr.signal_id(1, BUY, T0 + STEP)
     a = tracker_for(path, BINANCE, m1(tie, TP_FIRST), clock=lambda: T0)
-    a.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    a.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    a.update(frame, [], now=T0 + 4 * STEP)
     b = tracker_for(path, other, m1(tie, SL_FIRST), clock=lambda: T0)
-    b.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    b.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    b.update(frame, [], now=T0 + 4 * STEP)
 
     # Both sets of M1 candles are kept, at the very same 15 timestamps: neither replaced the other.
     with sqlite3.connect(path) as db:
@@ -338,13 +342,15 @@ def test_a_failed_m1_window_of_one_feed_neither_delays_nor_is_cleared_by_another
     frame = candles(TIE_ROWS)
     clock = FakeClock(T0 + 4 * STEP)
     a = tracker_for(path, BINANCE, error=DataSourceError("timed out"), clock=clock)
-    a.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=clock.now)
+    a.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    a.update(frame, [], now=clock.now)
     window = (1, T0 + 4 * STEP + jr.FINE_RETRY_FIRST)
     assert a.journal.fine_window(tie) == window and a._source.asked == [("M1", tie, tie + STEP)]
     assert (a.journal.rows()[0]["state"], a.journal.rows()[0]["uncertain_reason"]) == (sim.UNCERTAIN, sim.NO_FINE_DATA)
 
     b = tracker_for(path, other, m1(tie, SL_FIRST), clock=clock)
-    b.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=clock.now)
+    b.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    b.update(frame, [], now=clock.now)
     assert b._source.asked == [("M1", tie, tie + STEP)]  # asked at once: A's wait is A's only
     assert b.journal.fine_window(tie) is None and b.journal.rows()[0]["state"] == sim.LOSS
     assert a.journal.fine_window(tie) == window  # B's success did not clear A's window

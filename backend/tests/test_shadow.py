@@ -106,7 +106,8 @@ def shadow_of(t: jr.Tracker, row_id: str) -> dict | None:
 
 def test_an_announced_signal_after_the_start_gets_an_e1_outcome_with_tp_3_atr(tmp_path):
     t = shadow_tracker(tmp_path)
-    t.update(main_tp_then_sl_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    t.update(main_tp_then_sl_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    t.update(main_tp_then_sl_candles(), [], now=T0 + 4 * STEP)
     (row,) = t.journal.rows()
     assert (row["state"], row["exit_reason"]) == (sim.WIN, "tp")  # the main outcome is unchanged
     shadow = shadow_of(t, row["id"])
@@ -140,7 +141,8 @@ def test_the_m1_tie_is_settled_the_same_way_for_e1(tmp_path):
     path += [(98.9, 99.5, 98.8, 99.4)] * 7 + [(99.4, 100.0, 99.3, 100.0)]
     source = FineSource(m1(tie, path))
     t = shadow_tracker(tmp_path, source)
-    t.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    t.update(frame, [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    t.update(frame, [], now=T0 + 4 * STEP)
     (row,) = t.journal.rows()
     shadow = shadow_of(t, row["id"])
     assert (row["state"], row["resolved_by"]) == (sim.WIN, sim.BY_M1)
@@ -170,9 +172,10 @@ def test_a_restart_keeps_the_start_and_writes_no_duplicates(tmp_path):
     assert again.journal.shadow_started_at("E1") == START
     with sqlite3.connect(again.journal.path) as db:
         assert db.execute("SELECT COUNT(*) FROM shadow_outcomes").fetchone()[0] == 1
-        # One observation start (and the grades' start, Phase 8): nothing written twice.
+        # One observation start (and the grades' start, Phase 8, and the two signal-quality starts with S1's
+        # feed, schema 5): nothing written twice.
         assert db.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'shadow.%'").fetchone()[0] == 1
-        assert db.execute("SELECT COUNT(*) FROM meta").fetchone()[0] == 2
+        assert db.execute("SELECT COUNT(*) FROM meta").fetchone()[0] == 5
     assert shadow_of(again, jr.signal_id(1, BUY, T0 + STEP)) == before
 
 
@@ -192,7 +195,8 @@ def test_a_changed_cost_reprices_the_shadow_outcome_too(tmp_path):
 
 def test_the_shadow_block_compares_e1_with_the_live_rule_on_the_same_signals(tmp_path):
     t = shadow_tracker(tmp_path)
-    t.update(main_tp_then_sl_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + 4 * STEP)
+    t.update(main_tp_then_sl_candles(), [(decision(BUY, T0 + STEP), jr.ORIGIN_LIVE)], now=T0 + STEP + 3)  # announced at its close (late fill)
+    t.update(main_tp_then_sl_candles(), [], now=T0 + 4 * STEP)
     t.journal.record([t.row_for(decision(SELL, T0 + 2 * STEP), main_tp_then_sl_candles(), jr.ORIGIN_REPLAY, T0 + 9)])
     body = jr.outcomes(t.journal, "all", "all", T0 + 4 * STEP, 8, 0.30, origin="all")
     e1 = body["shadow"]["e1"]
@@ -289,7 +293,7 @@ def test_a_schema_2_file_is_backed_up_then_gets_the_shadow_tables_once(tmp_path)
     assert dump(journal.backup) == original  # the untouched schema-2 file
     journal.close()
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4  # 2 -> 4 (shadow tables, then grades)
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5  # 2 -> 5 (shadow tables, grades, diagnostics)
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"shadow_outcomes", "meta"} <= tables
         assert db.execute("SELECT COUNT(*) FROM shadow_outcomes").fetchone()[0] == 0  # nothing back-filled
@@ -331,7 +335,7 @@ def test_a_schema_1_file_goes_to_3_in_one_step_with_one_backup(tmp_path):
     journal.close()
     assert len([p for p in tmp_path.iterdir() if "-backup-" in p.name]) == 1
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
 
 
 def test_api_outcomes_carries_the_shadow_block_and_api_state_never_does(site):

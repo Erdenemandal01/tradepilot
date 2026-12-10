@@ -583,3 +583,96 @@ def test_statistics_dict_keys_counts_by_state_name() -> None:
 def test_statistics_refuse_an_unknown_side() -> None:
     with pytest.raises(ValueError):
         sm.summarize([], side="HOLD")
+
+
+# --- entry_from: a signal announced late fills only after it was announced ----------------------
+
+
+def test_entry_from_none_or_at_the_signal_time_changes_nothing() -> None:
+    candles = frame(quiet(SIG), bar(SIG + M15, 100, 108.5, 99.5, 108))
+    plain = sm.simulate(signal(), candles)
+    assert plain.state == sm.WIN
+    for value in (None, SIG - 3600, SIG):
+        assert sm.simulate(signal(), candles, entry_from=value) == plain
+
+
+def test_a_touch_in_a_candle_that_ended_before_entry_from_never_fills() -> None:
+    # The zone is touched only in the first window candle; the order exists from the second one on.
+    candles = frame(quiet(SIG), away(SIG + M15))
+    assert sm.simulate(signal(), candles).state == sm.OPEN  # the old fill, before the announcement
+    late = sm.simulate(signal(), candles, entry_from=SIG + M15)
+    assert late.state == sm.NO_ENTRY and late.fill_price is None
+
+
+def test_a_missing_candle_wholly_before_entry_from_changes_nothing() -> None:
+    candles = frame(quiet(SIG + M15))  # the candle at SIG is missing, but it ended before entry_from
+    result = sm.simulate(signal(), candles, entry_from=SIG + M15)
+    assert (result.state, result.fill_time) == (sm.OPEN, SIG + M15)
+    assert sm.simulate(signal(), candles).uncertain_reason == sm.MISSING_CANDLES  # without it: uncertain
+
+
+@pytest.mark.parametrize("late", [0, 1, 60, 899])
+def test_entry_from_at_or_after_expiry_is_no_entry(late: int) -> None:
+    candles = frame(quiet(SIG), quiet(SIG + M15))
+    result = sm.simulate(signal(), candles, entry_from=SIG + 2 * M15 + late)
+    assert result.state == sm.NO_ENTRY and result.fill_price is None and result.net_r is None
+
+
+def test_inside_the_candle_only_the_minutes_from_entry_from_can_fill() -> None:
+    # The candle at SIG touches the zone in its first two minutes only; the order was placed at SIG + 75 s.
+    entry_bar = bar(SIG, 100.5, 103, 100.5, 102.5)
+    fine = m1_candles(SIG, [(100.5, 100.8, 100.5, 101.5), (101.5, 103, 101.2, 102.5)])
+    lookup = Lookup({SIG: fine})
+    result = sm.simulate(signal(), frame(entry_bar), fine=lookup, entry_from=SIG + 75)
+    assert result.state == sm.PENDING_ENTRY and result.fill_price is None
+    assert lookup.calls == [(SIG, SIG + M15)]
+    assert sm.simulate(signal(), frame(entry_bar)).state == sm.OPEN  # the old fill at the open
+
+
+def test_a_touch_after_entry_from_inside_the_candle_fills_at_that_minute() -> None:
+    entry_bar = bar(SIG, 102, 102.5, 100.5, 101.0)
+    fine = m1_candles(SIG, [(102, 102.5, 101.8, 102), (102, 102, 101.5, 101.6), (101.6, 101.7, 100.5, 101.0)])
+    result = sm.simulate(signal(), frame(entry_bar), fine=Lookup({SIG: fine}), entry_from=SIG + 61)
+    # Minute 1 (opens at SIG + 60) began before the order: skipped. Minute 2 fills at the zone high, 101.
+    assert (result.state, result.fill_price, result.fill_time) == (sm.OPEN, 101.0, SIG + 2 * M1)
+    assert result.resolved_by == sm.BY_M1
+
+
+def test_a_fractional_entry_from_is_rounded_up_to_a_whole_second() -> None:
+    entry_bar = bar(SIG, 102, 102.5, 100.5, 102.0)  # only minute 1 (opens at SIG + 60) touches the zone
+    fine = m1_candles(SIG, [(102, 102.5, 101.8, 102), (102, 102, 100.5, 102.0)])
+    lookup = Lookup({SIG: fine})
+    assert sm.simulate(signal(), frame(entry_bar), fine=lookup, entry_from=SIG + 60).fill_time == SIG + M1
+    assert sm.simulate(signal(), frame(entry_bar), fine=lookup, entry_from=SIG + 60.4).state == sm.PENDING_ENTRY
+
+
+def test_a_touch_in_the_announcement_candle_without_m1_is_uncertain_never_a_guessed_fill() -> None:
+    entry_bar = bar(SIG, 102, 102.5, 100.5, 101.0)
+    result = sm.simulate(signal(), frame(entry_bar), entry_from=SIG + 120)
+    assert result.state == sm.UNCERTAIN
+    assert (result.uncertain_reason, result.uncertain_time) == (sm.NO_FINE_DATA, SIG)
+    assert result.fill_price is None and result.fill_time is None
+    short = m1_candles(SIG, [(102, 102.5, 100.5, 101.0)], count=14)
+    assert sm.simulate(signal(), frame(entry_bar), fine=Lookup({SIG: short}), entry_from=SIG + 120).uncertain_reason == sm.FINE_INCOMPLETE
+
+
+def test_a_candle_after_the_announcement_candle_is_judged_as_usual() -> None:
+    # The announcement candle does not touch the zone; the next candle fills and reaches TP (no M1 needed).
+    candles = frame(away(SIG), bar(SIG + M15, 100, 108.5, 99.5, 108))
+    lookup = Lookup({})
+    result = sm.simulate(signal(), candles, fine=lookup, entry_from=SIG + 300)
+    assert (result.state, result.exit_reason, result.fill_time) == (sm.WIN, sm.EXIT_TP, SIG + M15)
+    assert lookup.calls == []  # no M1 asked: the touch came after the order existed
+
+
+def test_entry_from_moves_no_level_and_no_cost() -> None:
+    candles = frame(away(SIG), bar(SIG + M15, 100, 108.5, 99.5, 108))
+    costs = sm.Costs(spread=0.3)
+    late = sm.simulate(signal(), candles, costs, entry_from=SIG + 300)
+    plain = sm.simulate(signal(), candles, costs)
+    assert late == plain  # the same fill candle either way: the same levels, R and costs
+
+
+def test_entry_from_must_be_finite() -> None:
+    with pytest.raises(ValueError):
+        sm.simulate(signal(), frame(quiet(SIG)), entry_from=float("nan"))

@@ -2249,3 +2249,44 @@ def test_after_one_quote_dated_far_ahead_the_feed_is_down_for_an_hour_not_for_th
         seen.append((world.feed.tick()["feed"], round(world.feed.now() - world.clock.now)))
     assert seen[:59] == [("down", ahead)] * 59 and seen[-1] == ("ok", 0)
     assert world.signal_emails() == []
+
+
+# --- the news context journaled with each sent row (2026-12-10, signal quality diagnostics) ---------------
+
+
+class SpyJournal:
+    """Stands in for the journal's tracker: keeps every row the feed hands it, as handed."""
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[Any, ...]] = []
+
+    def update(self, frame: pd.DataFrame, rows: list[tuple[Any, ...]], now: float) -> None:
+        self.rows.extend(rows)
+
+
+def test_without_a_news_filter_every_journal_row_carries_an_unknown_news_context(monkeypatch):
+    monkeypatch.setattr(live, "REPLAY", 60)  # enough history for replayed signals as well
+    clock = FakeClock(opens_at(1399) + 3)
+    pc, timer = FakeClock(clock.now + PC_AHEAD), FakeClock(5000.0)
+    source = FakeSource(UP, 1400, clock)
+    spy = SpyJournal()
+    feed = LiveFeed(source, make_settings(), notify.MemoryNotifier(), clock=pc, timer=timer,
+                    closed_hours=lambda t: False, journal=spy)  # fmt: skip
+    world = World(feed, source, clock, pc, timer, feed._notifier)
+    try:
+        world.poll()
+        world.until_signal()
+        by_origin = {origin: [row for row in spy.rows if row[1] == origin] for origin in ("replay", "live")}
+        assert by_origin["replay"] and by_origin["live"]
+        assert all(len(row) == 4 and isinstance(row[2], dict) for row in spy.rows)  # (decision, origin, grade, news)
+        unknown = {"news_window": "unknown", "news_event_ids": None}
+        for row in by_origin["replay"]:  # nothing recorded then: neither the mode nor the calendar is known
+            assert row[3] == {**unknown, "news_mode": None, "news_calendar": None}
+        for row in by_origin["live"]:  # decided now, with no filter and no calendar in this process
+            assert row[3] == {**unknown, "news_mode": "off", "news_calendar": "off"}
+        # The context is an extra: the announced signals are exactly the journaled live rows.
+        assert [row[0].result.signal_time for row in by_origin["live"]] == [
+            alert_row["time"] for alert_row in feed.snapshot()["log"] if alert_row["email"] is not None
+        ]
+    finally:
+        feed.close()

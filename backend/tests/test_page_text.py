@@ -1383,9 +1383,10 @@ def test_show_on_chart_draws_the_fill_tp_sl_and_exit_of_a_journal_row_in_node(tm
 
 
 def test_the_research_calendar_and_settings_screens_have_their_parts():
-    # «Судалгаа»: the backtest first, then E1, the grades and the forecast's record, under the lead line.
+    # «Судалгаа»: the backtest first, then E1, the grades and the forecast's record, under the lead line; «Дохионы чанар»
+    # (S1 beside C0, 2026-12-10) full width under them.
     research = [n["attrs"]["id"] for n in TREE.nodes if n["tag"] == "section" and n["attrs"].get("id", "").startswith("research-")]
-    assert research == ["research-bt", "research-e1", "research-grades", "research-forecast"]
+    assert research == ["research-bt", "research-e1", "research-grades", "research-forecast", "research-quality"]
     for ident in ("research-forecast", "forecast-eval", "bt", "out-shadow", "out-grades"):
         assert TREE.screen_of(ident) == "research", ident
     assert "Давуу тал батлагдаагүй · симуляц, бодит арилжаа биш" in PAGE

@@ -41,6 +41,7 @@ from backend.app import mt5check
 from backend.app.analysis import WINDOW_SECONDS, AnalysisService, level_window
 from backend.app.chart import ChartCandles, ChartUnavailable
 from backend.app.config import Settings, get_settings
+from backend.app.core import quality as qual
 from backend.app.datasource import DataSource, DataSourceError, make_source
 from backend.app.forecast import Forecaster
 from backend.app.live import HIGHER, LiveFeed
@@ -410,6 +411,8 @@ def create_app(
         settings.journal_path, jr.Feed(price_source.name, price_source.symbol, settings.signal_timeframe)
     )
     journal_worker = jr.Worker()
+    # The S1 pre-registration's SHA-256 (docs/prereg/*.sha256), read once at start-up for GET /api/quality.
+    jr.prereg_sha256()
     backtest_view = BacktestView(settings.backtest_summary_path)
     # The economic calendar (refreshed by its own thread, never by the price loop) and the news filter.
     calendar = make_calendar(settings)
@@ -882,6 +885,20 @@ def create_app(
                 origin,
                 limit=limit,
                 before=cursor,
+            )
+        except sqlite3.Error as error:  # e.g. the file held by another program ("database is locked")
+            raise journal_unavailable(error) from None
+
+    @api.get("/quality")
+    def signal_quality(period: str = "all", side: str = "all") -> dict[str, Any]:
+        """«Дохионы чанар»: the shadow variant S1 beside the live rule C0, from the journal (docs/WEB.md
+        "Signal quality"). A simulation, never announced: no card, push, email, marker or tab title, and
+        /api/state and /api/stats never carry it."""
+        if period not in jr.PERIODS or side not in jr.SIDES:
+            raise HTTPException(status_code=422, detail="period all, 30d, 7d or today; side all, BUY or SELL")
+        try:
+            return jr.quality_body(
+                journal, period, side, feed.now(), qual.COSTS, offset_hours=settings.display_utc_offset_hours
             )
         except sqlite3.Error as error:  # e.g. the file held by another program ("database is locked")
             raise journal_unavailable(error) from None

@@ -7,8 +7,9 @@ first?
 
 - Entry window: candles that open in ``[signal_time, expires_at)``. Nothing
   before ``signal_time`` is looked at, so a move before the signal counts for
-  nothing.
-- Entry: the first window candle whose range touches the zone. It fills at
+  nothing. With ``entry_from`` (a signal announced late) the window starts
+  there instead: nothing that traded before the order existed fills it.
+- Entry:the first window candle whose range touches the zone. It fills at
   the candle's open when the open is inside the zone, otherwise at the zone
   edge the price reached first coming from the open.
 - Levels: ``sl_distance`` and ``tp_distance`` are applied to the fill price
@@ -458,6 +459,18 @@ def reprice(result: SimResult, costs: Costs, sl_distance: float) -> SimResult:
     return SimResult(**{**asdict(result), "costs": costs.round_trip})
 
 
+def _entry_start(signal: SimSignal, entry_from: int | float | None) -> int | None:
+    """``entry_from`` as a whole second (rounded up: an order placed at 75.3 s misses the minute that
+    opened at 60 s), or None when it changes nothing (at or before ``signal_time``)."""
+    if entry_from is None:
+        return None
+    value = float(entry_from)
+    if not math.isfinite(value):
+        raise ValueError("entry_from must be a finite time")
+    start = math.ceil(value)
+    return start if start > signal.signal_time else None
+
+
 def simulate(
     signal: SimSignal,
     candles: pd.DataFrame,
@@ -465,31 +478,50 @@ def simulate(
     *,
     fine: FineLookup | None = None,
     now: int | None = None,
+    entry_from: int | None = None,
 ) -> SimResult:
     """Simulate the signal on closed M15 candles (columns time, open, high, low, close[, closed]).
 
     Candles before ``signal_time`` are dropped, and so are candles not closed
     by ``now`` when it is given. ``fine`` is asked for M1 candles only for a
     candle whose order of events matters and is unknown.
+
+    ``entry_from`` (UTC seconds, e.g. when a late signal was announced): the order exists only from
+    then on. Entry-window candles must also open at or after it: M15 candles that end by then are
+    skipped (a missing one there changes nothing), and in the M15 candle that holds it a touch of
+    the zone is settled with its M1 candles that open at or after ``entry_from`` (the minutes before
+    are skipped); without them the outcome is ``uncertain``, never a guessed fill. ``entry_from`` at
+    or after ``expires_at`` is ``no_entry``. None, or a time at or before ``signal_time``, changes
+    nothing.
     """
     costs = costs or Costs()
     position: _Position | None = None
     used_fine = False
-    expected = signal.signal_time
+    entry_start = _entry_start(signal, entry_from)
+    if entry_start is not None and entry_start >= signal.expires_at:
+        return _record(signal, costs, NO_ENTRY, resolved_by=BY_M15)  # the order never existed while valid
+    first_bar = signal.signal_time
+    if entry_start is not None:
+        first_bar += (entry_start - signal.signal_time) // BAR_SECONDS * BAR_SECONDS
+    expected = first_bar
 
-    for bar in _bars(candles, signal.signal_time, now):
+    for bar in _bars(candles, first_bar, now):
         if position is None and expected >= signal.expires_at:
             break
         if bar.time != expected:
             return _record(signal, costs, UNCERTAIN, position, uncertain=(MISSING_CANDLES, expected))
         expected += BAR_SECONDS
 
+        partial = False  # the order was placed inside this candle: only its later minutes count
         if position is None:
             step = _entry_in_bar(signal, bar)
             if step is None:
                 continue
             fill, event = step
-            if not isinstance(event, _Ambiguous):
+            partial = entry_start is not None and bar.time < entry_start
+            if partial:
+                event = AMBIGUOUS  # the touch may have come before the order existed: only M1 can tell
+            elif not isinstance(event, _Ambiguous):
                 position = _open(signal, fill, bar.time, bar.time)
             exit_at = bar.time
         else:
@@ -500,9 +532,11 @@ def simulate(
         if isinstance(event, _Ambiguous):
             fine_bars, problem = _fine_bars(fine, bar)
             if problem is not None:
-                known = position or _open(signal, fill, bar.time, bar.time)
+                known = position if position is not None or partial else _open(signal, fill, bar.time, bar.time)
                 return _record(signal, costs, UNCERTAIN, known, uncertain=(problem, bar.time))
             used_fine = True
+            if partial:
+                fine_bars = [b for b in fine_bars if b.time >= entry_start]
             position, exit_, tie = _replay_fine(signal, position, fine_bars, bar.time)
             if tie is not None:
                 return _record(signal, costs, UNCERTAIN, position, uncertain=(FINE_TIE, tie))

@@ -5289,7 +5289,7 @@
    */
   const PANEL_EVERY_MS = {
     outcomes: 60000, legs: 120000, swing: 120000, backtest: 1800000, grades: 120000, recent: 60000, today: 60000,
-    e1: 120000,
+    e1: 120000, quality: 120000,
   };
   // «Шууд самбар»: the newest announced signals («Сүүлийн дохио», /api/outcomes limit) and today's count from
   // the journal (the same rows as «Дохионы түүх» with «Өнөөдөр» and «Зөвхөн зарласан»).
@@ -5331,6 +5331,8 @@
     outMore: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null },
     // «Ажиглалт: E1» on «Судалгаа»: its own request (period=all, origin=announced, limit=1: "shadow" covers every row).
     e1: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
+    // «Дохионы чанар» on «Судалгаа»: GET /api/quality (all time, both sides; S1 is observed only, never announced).
+    quality: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
     legs: { map: new Map(), at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0 },
     swing: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, signalKey: null, viewKey: '', detailsOpen: false },
     bt: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, viewKey: '', helpOpen: false },
@@ -5936,6 +5938,13 @@
         e1.data = shadow.e1;
       }).then(function () {
         safe(renderShadow); // the answer, or the error line
+      });
+    }
+    // «Дохионы чанар» on «Судалгаа»: S1 beside C0, as the server computed it (shape-checked in takeQuality).
+    const quality = panels.quality;
+    if (wantsGrades() && panelDue(quality, PANEL_EVERY_MS.quality)) {
+      runPanelJob(quality, QUALITY_URL, takeQuality).then(function () {
+        safe(renderQuality); // the answer, or the error line
       });
     }
     const grades = panels.grades;
@@ -7045,6 +7054,486 @@
     }
     box.replaceChildren.apply(box, nodes);
     show(box, true);
+  }
+
+  // ----- «Дохионы чанар» (GET /api/quality: S1 «Swing-ийн эхний дохио» beside the live rule C0; observed only)
+
+  /*
+   * The S1 experiment of 2026-12-10 (pre-registered: docs/prereg/2026-12-10-s1-swing-first.md). Of the live rule's (C0)
+   * announced signals, S1 keeps the first one of its side after a new M15 swing of that side is confirmed (a new swing
+   * low for BUY, a new swing high for SELL); its levels, outcomes and cost are C0's own. S1 is never announced: no card,
+   * notification, e-mail, chart marker or tab title, and nothing here touches one. The server computes every number
+   * (journal.quality_body); the page draws them as given, checks the answer's whole shape first (a wrong shape is a
+   * failure, never empty or 0) and draws nothing unless the answer says announced === false. Asked for while
+   * «Судалгаа» shows (like E1), all time and both sides.
+   */
+  const QUALITY_URL = '/api/quality?period=all&side=all';
+  const QUALITY_COSTS = ['0.30', '0.60']; // the stats' cost keys: $0.30 (primary) and $0.60 (stress), the answer's costs
+  const QUALITY_COUNTS = ['opportunities', 'selected', 'entered', 'tp', 'sl', 'expired', 'no_entry', 'open', 'ambiguous', 'closed'];
+  // «Бусад төлөв», in the column header's order.
+  const QUALITY_OTHERS = [
+    ['no_entry', 'оролтгүй'],
+    ['open', 'нээлттэй'],
+    ['expired', 'хугацаа дууссан'],
+    ['ambiguous', 'дараалал тодорхойгүй'],
+  ];
+  // The rows the server left out of both samples, each counted apart (never blended into C0 or S1).
+  const QUALITY_EXCLUDED = [
+    ['late', 'хоцорсон'],
+    ['replay', 'дахин тооцсон'],
+    ['no_diag', 'оношилгооны мөргүй'],
+    ['index_incomplete', 'swing-ийн тоолол бүрэн бус'],
+    ['pre_fix_late_fill', 'хоцорсон оролтын засвараас өмнөх'],
+  ];
+
+  function qualityObject(value) {
+    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  function qualityCount(value) {
+    return Number.isInteger(value) && value >= 0;
+  }
+
+  function qualityNumber(value) {
+    return value === null || isNum(value);
+  }
+
+  function qualityShare(value) {
+    return value === null || (isNum(value) && value >= 0 && value <= 1);
+  }
+
+  /* A Stats block: whole counts; closed = TP + SL + expired; win = TP / closed (no rate while nothing closed); a number
+     or null per cost for the average net R, the R per opportunity and the drawdown. */
+  function qualityStatsShape(stats) {
+    if (!qualityObject(stats) || !QUALITY_COUNTS.every(function (name) { return qualityCount(stats[name]); })) {
+      return false;
+    }
+    if (stats.closed !== stats.tp + stats.sl + stats.expired) {
+      return false;
+    }
+    const win = stats.win;
+    if (!qualityObject(win) || win.num !== stats.tp || win.den !== stats.closed) {
+      return false;
+    }
+    if (win.den === 0 ? win.rate !== null : !(isNum(win.rate) && win.rate >= 0 && win.rate <= 1)) {
+      return false;
+    }
+    return ['avg_net_r', 'r_per_opportunity', 'max_drawdown_r'].every(function (name) {
+      const values = stats[name];
+      return qualityObject(values) && QUALITY_COSTS.every(function (cost) { return qualityNumber(values[cost]); });
+    });
+  }
+
+  /* The forward or the pre-start block: C0, S1 and the skipped rows, the days and the signals per day. */
+  function qualityBlockShape(block) {
+    return (
+      qualityObject(block) &&
+      ['c0', 's1', 'skipped'].every(function (name) { return qualityStatsShape(block[name]); }) &&
+      qualityCount(block.days) &&
+      qualityObject(block.per_day) && qualityNumber(block.per_day.c0) && qualityNumber(block.per_day.s1)
+    );
+  }
+
+  function qualityIntervalShape(value) {
+    return qualityObject(value) && qualityNumber(value.mean) && qualityNumber(value.lo) && qualityNumber(value.hi);
+  }
+
+  /* The frozen evaluation: null until the server wrote it once, then always the same object. */
+  function qualityEvaluationShape(e) {
+    if (e === null) {
+      return true;
+    }
+    const stress = qualityObject(e) ? e['stress_0.60'] : null;
+    return (
+      qualityObject(e) && isNum(e.computed_at) && (e.prereg_sha256 === null || typeof e.prereg_sha256 === 'string') &&
+      isNum(e.cost) && qualityCount(e.days) &&
+      qualityObject(e.n_closed) && qualityCount(e.n_closed.c0) && qualityCount(e.n_closed.s1) &&
+      ['c0', 's1', 's1_per_opportunity', 'diff'].every(function (name) { return qualityIntervalShape(e[name]); }) &&
+      qualityObject(stress) && ['c0', 's1', 'diff'].every(function (name) { return qualityIntervalShape(stress[name]); }) &&
+      typeof e.passed === 'boolean' && typeof e.rule === 'string'
+    );
+  }
+
+  /*
+   * A GET /api/quality answer checked before anything is drawn from it: the label, the period and side asked for, the
+   * definition, the pre-registration, the costs, the forward block (with its progress, the TP-first count and the
+   * evaluation), the pre-start block or null, the excluded counts and the breakdown. Anything else throws, so
+   * runPanelJob keeps it as a failure (with «Дахин оролдох»), never as empty or 0.
+   */
+  function qualityAnswer(body) {
+    const top =
+      qualityObject(body) && body.label === 'simulation' && typeof body.announced === 'boolean' &&
+      body.period === 'all' && body.side === 'all' && qualityNumber(body.started_at) &&
+      qualityObject(body.definition) && body.definition.name === 'S1' &&
+      Number.isInteger(body.definition.k) && body.definition.k > 0 &&
+      qualityObject(body.prereg) && typeof body.prereg.file === 'string' && body.prereg.file !== '' &&
+      (body.prereg.sha256 === null || typeof body.prereg.sha256 === 'string') &&
+      Number.isInteger(body.prereg.min_closed_s1) && body.prereg.min_closed_s1 > 0 &&
+      Array.isArray(body.costs) && body.costs.length === 2 && body.costs[0] === 0.3 && body.costs[1] === 0.6;
+    const f = top ? body.forward : null;
+    const forward =
+      qualityBlockShape(f) &&
+      qualityObject(f.progress) && qualityCount(f.progress.n_closed_s1) &&
+      Number.isInteger(f.progress.needed) && f.progress.needed > 0 &&
+      qualityObject(f.tp_first) && qualityCount(f.tp_first.n) &&
+      Number.isInteger(f.tp_first.needed) && f.tp_first.needed > 0 && qualityShare(f.tp_first.rate) &&
+      qualityEvaluationShape(f.evaluation);
+    const pre = forward ? body.pre_start : undefined;
+    const rest =
+      (pre === null || (qualityBlockShape(pre) && qualityCount(pre.rows))) &&
+      qualityObject(body.excluded) &&
+      QUALITY_EXCLUDED.every(function (pair) { return qualityCount(body.excluded[pair[0]]); }) &&
+      qualityObject(body.breakdown);
+    if (!top || !forward || !rest) {
+      throw new Error('quality: not the expected answer');
+    }
+    return body;
+  }
+
+  function takeQuality(body) {
+    panels.quality.data = qualityAnswer(body);
+  }
+
+  /* «12/20 (60.0%)»: TP over closed trades, as the server counted them. */
+  function qualityWin(win) {
+    return fmtCount(win.num) + '/' + fmtCount(win.den) + ' (' + fmtPct(win.rate) + ')';
+  }
+
+  function qualityR(value) {
+    return el('span', 'tone-' + (toneOf(value) === 'zero' ? 'muted' : toneOf(value)), fmtR(value));
+  }
+
+  /* The deepest fall of the cumulative net R: a size, so no sign. */
+  function qualityDrawdown(value) {
+    return isNum(value) ? Math.abs(value).toFixed(2) + ' R' : DASH;
+  }
+
+  /* «1 / 0 / 2 / 0»: no entry / open / expired / order unknown. */
+  function qualityOthers(stats) {
+    return QUALITY_OTHERS.map(function (pair) { return fmtCount(stats[pair[0]]); }).join(' / ');
+  }
+
+  function qualityOthersSum(stats) {
+    return QUALITY_OTHERS.reduce(function (sum, pair) { return sum + stats[pair[0]]; }, 0);
+  }
+
+  /* C0 and S1 side by side, inside a wrapper that scrolls sideways on a phone (the row names stay in view). */
+  function qualityTable(block, label) {
+    const table = el('table', 'table quality-table');
+    const thead = el('thead');
+    const hr = el('tr');
+    const others = gradeHeadCell(
+      'Бусад төлөв',
+      'Оролтгүй дууссан / нээлттэй (эсвэл орохыг хүлээж буй) / хугацаа дууссан (TP, SL-ийн алинд нь ч хүрээгүй) / ' +
+        'дараалал тодорхойгүй (TP, SL-ийн аль нь түрүүлснийг M1 лаагаар ч тогтоож чадаагүй)'
+    );
+    others.className = 'quality-others';
+    others.appendChild(el('span', 'quality-th-sub', QUALITY_OTHERS.map(function (pair) { return pair[1]; }).join(' / ')));
+    hr.append(
+      gradeHeadCell('Дүрэм', 'C0 = одоогийн дүрэм; S1 = түүний дохионоос swing батлагдсаны дараах эхний дохио'),
+      gradeHeadCell('Нийт боломж', 'Түүвэр дэх одоогийн дүрмийн (C0) бүх дохио'),
+      gradeHeadCell('Сонгосон дохио', 'Энэ дүрмийн сонгосон дохио'),
+      gradeHeadCell('Оролт үүссэн', 'Үнэ оролтын бүсэд орж, симуляцад арилжаа нээгдсэн'),
+      gradeHeadCell('TP', 'TP-д хүрч хаагдсан'),
+      gradeHeadCell('SL', 'SL-д хүрч хаагдсан'),
+      others,
+      gradeHeadCell('Win rate', 'TP / хаагдсан (TP + SL + хугацаа дууссан)'),
+      gradeHeadCell('Дундаж цэвэр R ($0.30)', 'Хаагдсан арилжааны дундаж R, нэг унцад $0.30 зардал хассан'),
+      gradeHeadCell('Дундаж цэвэр R ($0.60)', 'Хаагдсан арилжааны дундаж R, нэг унцад $0.60 зардал хассан (стресс)'),
+      gradeHeadCell('Хамгийн их уналт ($0.30)', 'Хаагдсан цагийн дарааллаар хуримтлагдсан цэвэр R-ийн хамгийн их уналт')
+    );
+    thead.appendChild(hr);
+    const tbody = el('tbody');
+    const rows = [['Одоогийн дүрэм (C0)', block.c0], ['Swing-ийн эхний дохио (S1)', block.s1]];
+    for (const row of rows) {
+      const stats = row[1];
+      const tr = el('tr');
+      const name = el('th', null, row[0]);
+      name.scope = 'row';
+      tr.append(
+        name,
+        cell('num', countOf(stats.opportunities)),
+        cell('num', countOf(stats.selected)),
+        cell('num', countOf(stats.entered)),
+        cell('num', countOf(stats.tp)),
+        cell('num', countOf(stats.sl)),
+        cell('num', qualityOthers(stats)),
+        cell('num', qualityWin(stats.win)),
+        cell('num', qualityR(stats.avg_net_r['0.30'])),
+        cell('num', qualityR(stats.avg_net_r['0.60'])),
+        cell('num', qualityDrawdown(stats.max_drawdown_r['0.30']))
+      );
+      tbody.appendChild(tr);
+    }
+    table.append(thead, tbody);
+    const wrap = el('div', 'table-wrap quality-wrap');
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', label);
+    wrap.tabIndex = 0; // a keyboard can scroll it sideways
+    wrap.appendChild(table);
+    return wrap;
+  }
+
+  function qualityPerDay(value) {
+    return isNum(value) ? value.toFixed(2) : DASH;
+  }
+
+  function qualityCallout(question, answer, note) {
+    const box = el('div', 'quality-callout');
+    box.append(el('strong', 'quality-q', question), el('div', 'quality-a', answer));
+    if (note) {
+      box.appendChild(el('div', 'shadow-note', note));
+    }
+    return box;
+  }
+
+  function qualityCallouts(block) {
+    const box = el('div', 'quality-callouts');
+    const skipped = block.skipped;
+    box.append(
+      // Under one elapsed day the server gives no per-day value (null): say so instead of «— / өдөр … 0 өдрийн».
+      block.per_day.c0 === null || block.per_day.s1 === null
+        ? qualityCallout(
+            'Нэг өдөрт хэдэн дохио үлдэв?',
+            'Нэг өдөр хараахан болоогүй',
+            'C0 ' + fmtCount(block.c0.selected) + ', S1 ' + fmtCount(block.s1.selected) + ' дохио одоогоор.'
+          )
+        : qualityCallout(
+            'Нэг өдөрт хэдэн дохио үлдэв?',
+            'C0 ' + qualityPerDay(block.per_day.c0) + ' / өдөр · S1 ' + qualityPerDay(block.per_day.s1) + ' / өдөр',
+            fmtCount(block.days) + ' өдрийн дунджаар.'
+          ),
+      qualityCallout(
+        'Алгассан дохионоос хэд нь TP, хэд нь SL хүрэв?',
+        'TP ' + fmtCount(skipped.tp) + ', SL ' + fmtCount(skipped.sl) + ', бусад ' + fmtCount(qualityOthersSum(skipped)) +
+          ' (' + QUALITY_OTHERS.map(function (pair) { return pair[1] + ' ' + fmtCount(skipped[pair[0]]); }).join(' / ') + ')',
+        'Алгассан = C0 зарласан ч S1 сонгоогүй дохио (тухайн swing-ийн 2 дахь болон түүнээс хойших).'
+      )
+    );
+    return box;
+  }
+
+  /* Two different questions, never one number: reaching a level (the analysis card's model, shown there only) and TP
+     before SL once a trade is open (S1's own count, a rate only once the server gives one). */
+  function qualityProbabilities(tpFirst) {
+    const box = el('div', 'quality-probs');
+    const zone = el('div');
+    zone.append(
+      el('strong', null, 'Бүсэд хүрэх магадлал: '),
+      '«Шууд самбар» дэлгэцийн «Зах зээлийн шинжилгээ» картын «Зорилт ба хүрэх магадлал» хэсэгт (үнэ тухайн түвшинд хүрэх загвар). ' +
+        'Энд тоо харуулахгүй: энэ нь доорх магадлалаас өөр асуулт.'
+    );
+    const first = el('div');
+    first.append(
+      el('strong', null, 'Оролт үүссэний дараа TP түрүүлж хүрэх магадлал: '),
+      isNum(tpFirst.rate)
+        ? fmtPct(tpFirst.rate) + ' (S1, TP / (TP + SL), n = ' + fmtCount(tpFirst.n) + '; интервал тооцоогүй)'
+        : 'Өгөгдөл цуглуулж байна (' + fmtCount(tpFirst.n) + ' / ' + fmtCount(tpFirst.needed) + ')'
+    );
+    box.append(zone, first);
+    return box;
+  }
+
+  function qualityProgress(progress) {
+    const box = el('div', 'quality-progress');
+    const words = fmtCount(progress.n_closed_s1) + ' / ' + fmtCount(progress.needed) + ' хаагдсан S1';
+    const bar = el('progress');
+    bar.max = progress.needed;
+    bar.value = Math.min(progress.n_closed_s1, progress.needed);
+    bar.setAttribute('aria-label', words);
+    box.append(el('strong', 'quality-progress-text', words), bar);
+    return box;
+  }
+
+  /* "+0.05 R [−0.03 … +0.12]": the mean with the server's 95% interval (none is made up). */
+  function qualityInterval(value) {
+    const range = fmtInterval([value.lo, value.hi], function (v) { return fmtSigned(v, 2); });
+    return fmtR(value.mean) + (range ? ' ' + range : '');
+  }
+
+  function qualityHash(sha) {
+    return typeof sha === 'string' && /^[0-9a-f]{12}/i.test(sha) ? sha.slice(0, 12).toLowerCase() : null;
+  }
+
+  /* The pre-registered evaluation, only as the server stored it (once, when the forward sample first had enough). */
+  function qualityEvaluation(e, needed, sha) {
+    const box = el('div', 'quality-eval');
+    box.appendChild(el('h3', 'quality-sub', 'Урьдчилан бүртгэсэн үнэлгээ'));
+    if (e === null) {
+      box.appendChild(
+        el(
+          'div',
+          'shadow-note',
+          'Хараахан хийгээгүй. ' + fmtCount(needed) + ' хаагдсан S1 цугласны дараа сервер нэг удаа, урьдчилан бүртгэсэн дүрмээр ' +
+            'тооцож хадгална; дараа нь дахин тооцохгүй.'
+        )
+      );
+      return box;
+    }
+    const cost = '$' + e.cost.toFixed(2);
+    box.appendChild(
+      el(
+        'div',
+        null,
+        'Нэг удаа тооцож хадгалсан: ' + fmtDateTime(e.computed_at) + ' (' + zoneName() + ') · зардал ' + cost + ' · ' +
+          fmtCount(e.days) + ' өдөр · хаагдсан C0 ' + fmtCount(e.n_closed.c0) + ', S1 ' + fmtCount(e.n_closed.s1) + '.'
+      )
+    );
+    const list = el('ul', 'quality-eval-list');
+    const lines = [
+      ['C0, нэг арилжаанд', e.c0],
+      ['S1, нэг арилжаанд', e.s1],
+      ['S1, C0-ийн нэг боломжид', e.s1_per_opportunity],
+      ['Ялгаа S1 ' + MINUS + ' C0', e.diff],
+    ];
+    for (const line of lines) {
+      const item = el('li');
+      item.append(el('strong', null, line[0] + ': '), qualityInterval(line[1]));
+      list.appendChild(item);
+    }
+    box.appendChild(list);
+    const stress = e['stress_0.60'];
+    box.appendChild(
+      el(
+        'div',
+        'shadow-note',
+        'Стресс ($0.60): C0 ' + qualityInterval(stress.c0) + ' · S1 ' + qualityInterval(stress.s1) + ' · ялгаа ' + qualityInterval(stress.diff) + '.'
+      )
+    );
+    box.appendChild(
+      el(
+        'div',
+        'shadow-note',
+        'Дундаж цэвэр R ба 95% интервал (UTC өдрөөр бүлэглэсэн bootstrap). Тэнцэх дүрэм: ' + cost + ' зардлаар S1-ийн доод хязгаар ' +
+          '0-ээс их, мөн S1 ' + MINUS + ' C0 ялгааны доод хязгаар 0-ээс их.'
+      )
+    );
+    const verdict = el('div', 'quality-verdict');
+    verdict.append(
+      el('strong', null, 'Дүн: '),
+      e.passed
+        ? 'урьдчилан бүртгэсэн дүрмээр тэнцсэн. Шууд дүрэм үүгээр өөрчлөгдөхгүй: эзэн шийдэх хүртэл S1 зөвхөн ажиглалт хэвээр.'
+        : 'урьдчилан бүртгэсэн дүрмээр тэнцээгүй. Шууд дүрэм өөрчлөгдөхгүй.'
+    );
+    box.appendChild(verdict);
+    const then = qualityHash(e.prereg_sha256);
+    const now = qualityHash(sha);
+    if (then && now && then !== now) {
+      box.appendChild(el('div', 'tone-warn', 'Анхаар: үнэлгээний үеийн бүртгэлийн SHA-256 (' + then + '…) одоогийнхоос (' + now + '…) өөр.'));
+    }
+    return box;
+  }
+
+  function renderQuality() {
+    const job = panels.quality;
+    const box = $('quality-body');
+    if (!box) {
+      return;
+    }
+    const data = job.data;
+    const key = JSON.stringify([data, job.error, job.okServer, state.offset]);
+    if (key === job.viewKey) {
+      return;
+    }
+    job.viewKey = key;
+    box.classList.toggle('is-stale', Boolean(data && job.error && data.announced === false));
+    if (!data) {
+      box.replaceChildren(job.error ? panelErrorNode(job, 'Дохионы чанарыг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
+      return;
+    }
+    if (data.announced !== false) {
+      // An observation is never drawn from an answer that does not say it is unannounced.
+      const refused = el('div', 'empty', 'Серверийн хариу S1-ийг «зарлагдахгүй» гэж заагаагүй тул харуулахгүй.');
+      box.replaceChildren.apply(box, job.error ? [panelErrorNode(job, 'Дохионы чанарыг шинэчилж чадсангүй.'), refused] : [refused]);
+      return;
+    }
+    const nodes = [];
+    if (job.error) {
+      nodes.push(staleNode(job, 'Дохионы чанарыг шинэчилж чадсангүй, доорх нь өмнөх хариу.'));
+    }
+    const head = el('div', 'shadow-head');
+    head.appendChild(el('span', null, 'Ажиглалт: S1 ' + DASH + ' Swing-ийн эхний дохио · зарлагдахгүй'));
+    const tag = el('span', 'tag tag-warn', 'Симуляц');
+    tag.title = 'Эх үүсвэрийн лаагаар тооцсон үр дүн: бодит арилжаа биш. S1 дохио үүсгэхгүй, өөрчлөхгүй; карт, мэдэгдэл, и-мэйл, графикийн тэмдэглэгээ байхгүй.';
+    head.appendChild(tag);
+    nodes.push(head);
+    nodes.push(
+      el(
+        'p',
+        'quality-def',
+        'S1 нь одоогийн дүрмийн (C0) дохионоос зөвхөн swing батлагдсаны дараах эхний дохиог авна: BUY-д шинэ батлагдсан M15 swing low ' +
+          '(ёроол), SELL-д шинэ батлагдсан M15 swing high (оргил) гарсны дараах тухайн чиглэлийн эхний дохио. Swing нь хоёр талынхаа ' +
+          data.definition.k + ' лаанаас нам (эсвэл өндөр) лаа бөгөөд дараагийн ' + data.definition.k + ' лаа хаагдахад батлагдана. ' +
+          'Оролтын бүс, TP, SL, хүчинтэй хугацаа, зардал C0-той яг адил; S1 зөвхөн дохио сонгоно.'
+      )
+    );
+    const forward = data.forward;
+    if (!isNum(data.started_at)) {
+      nodes.push(el('div', null, 'Ажиглалт хараахан эхлээгүй: сервер шинэ журналаар анх ажиллахдаа эхлүүлнэ.'));
+    } else {
+      nodes.push(
+        el(
+          'div',
+          null,
+          'Эхэлсэн: ' + fmtDateTime(data.started_at) + ' (' + zoneName() + '). Түүнээс хойш шийдэгдэж танд зарласан дохиог л тоолно; ' +
+            'хоцорсон, дахин тооцсон дохиог тоолохгүй.'
+        )
+      );
+    }
+    if (forward.c0.opportunities === 0) {
+      nodes.push(el('div', 'empty', 'Хоосон: ажиглалт эхэлснээс хойш тоологдох зарласан дохио хараахан алга.'));
+    } else {
+      nodes.push(qualityTable(forward, 'C0 ба S1-ийн харьцуулалт, ажиглалт эхэлснээс хойш'));
+      nodes.push(qualityCallouts(forward));
+    }
+    nodes.push(qualityProbabilities(forward.tp_first));
+    nodes.push(qualityProgress(forward.progress));
+    const left = QUALITY_EXCLUDED.map(function (pair) { return pair[1] + ' ' + fmtCount(data.excluded[pair[0]]); });
+    nodes.push(el('div', 'shadow-note', 'Тооцоонд ороогүй: ' + left.join(', ') + '. Гарал бүрийг тусад нь тоолно, хольдоггүй.'));
+    const pre = data.pre_start;
+    if (pre !== null) {
+      const block = el('div', 'quality-pre');
+      block.appendChild(el('h3', 'quality-sub', 'Эхлэхээс өмнөх амьд дохио (тайлбар, баталгаа биш)'));
+      if (pre.rows === 0) {
+        block.appendChild(el('div', 'empty', 'Хоосон: эхлэхээс өмнөх, оношилгооны мөртэй ба swing-ийн тоолол бүрэн зарласан дохио алга.'));
+      } else {
+        block.appendChild(qualityTable(pre, 'C0 ба S1, ажиглалт эхлэхээс өмнөх амьд дохио'));
+        // pre_start.rows is a subset (journal.split_samples): live rows with a diagnostics row, an s1 value and an
+        // outcome not filled before the late-fill fix. The rest are counted in the «Тооцоонд ороогүй» line above.
+        block.appendChild(
+          el(
+            'div',
+            'shadow-note',
+            'Ажиглалт эхлэхээс өмнө танд зарласан дохионы зөвхөн нэг хэсэг: оношилгооны мөртэй, swing-ийн тоолол бүрэн, ' +
+              'хоцорсон оролтын засвараас өмнөх биш ' + fmtCount(pre.rows) + ' дохио, ' + fmtCount(pre.days) + ' өдөр (C0 ' +
+              qualityPerDay(pre.per_day.c0) + ' / өдөр · S1 ' + qualityPerDay(pre.per_day.s1) + ' / өдөр). ' +
+              'Бусад зарласан дохио дээрх «Тооцоонд ороогүй» мөрөнд (оношилгооны мөргүй, swing-ийн тоолол бүрэн бус, ' +
+              'хоцорсон оролтын засвараас өмнөх) тоологдоно: оношилгоог зөвхөн серверийн санах ойн лааны хүрээнд байгаа ' +
+              'дохиод нөхөж бичдэг. Урьдчилан бүртгэсэн түүвэр биш: үнэлгээнд орохгүй.'
+          )
+        );
+      }
+      nodes.push(block);
+    }
+    nodes.push(qualityEvaluation(forward.evaluation, forward.progress.needed, data.prereg.sha256));
+    const hash = qualityHash(data.prereg.sha256);
+    nodes.push(
+      el(
+        'div',
+        'shadow-note',
+        'Урьдчилсан бүртгэл: ' + data.prereg.file + ' (docs/prereg) · SHA-256 ' + (hash ? hash + '…' : 'файл олдсонгүй') +
+          ' · босго ' + fmtCount(data.prereg.min_closed_s1) + ' хаагдсан S1.'
+      )
+    );
+    nodes.push(
+      el(
+        'div',
+        'quality-honest',
+        'Энэ нь баталгаа биш: симуляц, бодит арилжаа биш. ' + fmtCount(forward.progress.needed) + ' хаагдсан S1 цуглахаас өмнө дүгнэлт ' +
+          'хийхгүй. Шууд дүрэм (C0) өөрчлөгдөөгүй: S1 зарлагдахгүй, зөвхөн хэмжинэ.'
+      )
+    );
+    box.replaceChildren.apply(box, nodes);
   }
 
   function renderOutFilters() {
@@ -12451,6 +12940,7 @@
     safe(renderOutcomes);
     safe(renderOutDialog);
     safe(renderShadow);
+    safe(renderQuality);
     safe(renderGrades);
     safe(renderBacktest);
     safe(renderSwing);
@@ -12486,6 +12976,7 @@
     safe(renderOutFilters);
     safe(renderOutcomes);
     safe(renderShadow);
+    safe(renderQuality);
     safe(renderLogStatus);
     safe(renderGrades);
     safe(renderSwing);
