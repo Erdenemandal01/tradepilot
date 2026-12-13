@@ -6108,7 +6108,11 @@
       runPanelJob(legs, outcomesUrl('7d', 'all', 'all'), takeLegs);
     }
     const positions = panels.positions;
-    if (positionsOn && panelDue(positions, PANEL_EVERY_MS.positions)) {
+    // The feed can publish a candle before the journal worker finishes archiving it.
+    const positionData = positions.data;
+    const awaitingArchive = positionData && isNum(panels.candle) &&
+      (positionData.observedAt === null || positionData.observedAt < panels.candle + STEP.M15);
+    if (positionsOn && panelDue(positions, awaitingArchive ? PANEL_AFTER_CLOSE_MS : PANEL_EVERY_MS.positions)) {
       runPanelJob(positions, '/api/positions', takePositions).then(function () {
         safe(renderPositionStatus);
         safe(refreshFocusedPosition);
