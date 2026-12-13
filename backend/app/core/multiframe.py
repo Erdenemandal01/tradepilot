@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from collections import deque
 from dataclasses import asdict, dataclass, fields, replace
 from typing import Any, Callable
 
@@ -84,9 +83,9 @@ class ScoredFrame:
 
     def trend_signals(self, *, limit: int) -> list[dict[str, Any]]:
         """Confirmed five-vote episodes of this native series, ordered newest first."""
-        events = deque(maxlen=limit)
+        events = []
         previous = None
-        if self.table.empty:
+        if self.table.empty or limit <= 0:
             return []
         for at, score in self.table["score"].items():
             side = _five_vote_side(score)
@@ -96,7 +95,7 @@ class ScoredFrame:
                 events.append({"timeframe": self.timeframe, "side": side, "candle_time": int(at) - self.step,
                                "signal_time": int(at), "origin": "trend"})
             previous = side
-        return list(reversed(events))
+        return events[-limit:][::-1]
 
 
 def prepare(frames: dict[str, pd.DataFrame], *, now: int) -> dict[str, ScoredFrame]:
