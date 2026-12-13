@@ -132,7 +132,8 @@ process.stdout.write(JSON.stringify([summary(plan, false), summary(filled, true)
 
 
 def test_refresh_extends_the_same_filled_entry_band_until_its_exit(tmp_path):
-    script = js_parts("pick", "isNum", "ENTRY_INTERVALS", "EXIT_WORDS", "focusRowOf", "positionOverlayRow", "takePositions",
+    script = js_parts("pick", "isNum", "ENTRY_INTERVALS", "STEP", "readChartSignals", "chartSignalFeedStatus",
+                      "EXIT_WORDS", "focusRowOf", "positionOverlayRow", "takePositions",
                       "rowFeedProblem", "feedMismatch") + """
 const at = 1800000000, step = 900;
 const feed = {source: 'binance', symbol: 'XAUUSDT', timeframe: 'M15'};
@@ -146,7 +147,7 @@ function replay(side, reason) {
   const closed = {...open, state: reason === 'tp' ? 'win' : 'loss', exit_reason: reason,
     exit_time: at + 3 * step, exit_price: row[reason]};
   function intervals(close, outcome) {
-    takePositions({feed, overview:[], analysis:{timeframe:'M15',ema:[]},status:'ready',
+    takePositions({feed, overview:[], analysis:{timeframe:'M15',ema:[]},status:'ready', signals:[],
       observed_at: at + close * step, rows: [{...row, outcome}]}, 'M15');
     return panels.positions.data.entries.map(({id, box}) =>
       [id, box.zoneStart - at, box.zoneEnd - at, box.start - at, box.end - at, box.active]);
@@ -189,8 +190,8 @@ process.stdout.write(JSON.stringify([span(2, 3), span(1, 4), span(-2, 5), span(4
 def test_chart_and_focus_only_draw_positions_admitted_by_the_serial_simulation(tmp_path):
     script = js_parts("pick", "isNum", "DASH", "EXIT_WORDS", "focusRowOf", "positionOverlayRow",
                       "positionOverlayRows", "rowFeedProblem", "feedMismatch", "takePositions",
-                      "ENTRY_INTERVALS",
-                      "currentPositionData", "chartPositionEntries", "focusSignal", "refreshFocusedPosition",
+                      "ENTRY_INTERVALS", "STEP", "readChartSignals", "chartSignalFeedStatus",
+                      "currentPositionData", "chartPositionData", "chartPositionEntries", "focusSignal", "refreshFocusedPosition",
                       "updateMarkers", "focusMarkers", "togglePositions") + """
 const at = 1800000000;
 const plan = {side: 'BUY', timeframe:'M15', time: at, expires_at: at + 1800, entry: 100, score: 5,
@@ -206,10 +207,11 @@ const state = {snap: {log: [skipped, plan]}, tick: {card: {...skipped, kind: 'si
                source: {name: 'binance', symbol: 'XAUUSDT'}, timeframe: 'M15'};
 const feed = {source: 'binance', symbol: 'XAUUSDT', timeframe: 'M15'};
 const chart = {info: feed, tf:'M15', loadedTf: 'M15', series: {}, bars: [{time: at}, {time: at + 900}],
-               index: new Set([at, at + 900]), markers: {setMarkers: list => { markers = list; }}};
+               index: new Map([[at,0], [at + 900,1]]), markers: {setMarkers: list => { markers = list; }}};
 const panels = {positions: {data: null}, legs: {recent: null}};
 const focus = {lines: [], row: null}, COLOR = {history: 'blue'};
 let positionsOn = true, markers = [];
+const $ = id => ({id}), show = () => {};
 const safe = fn => fn(), removeLines = () => [], legOf = () => null, toChartTime = t => t;
 const candleOpen = t => Math.floor(t / 900) * 900;
 const markerOf = (t, side) => ({time: t, side});
@@ -225,7 +227,7 @@ function read() {
 }
 focusSignal(skipped);
 const loading = read();
-const response = {feed, overview:[], analysis:{timeframe:'M15',ema:[]},status:'ready',observed_at:at + 3600};
+const response = {feed, overview:[], analysis:{timeframe:'M15',ema:[]},signals:[],status:'ready',observed_at:at + 3600};
 takePositions({...response, rows: [other, fill]}, 'M15');
 refreshFocusedPosition();
 const ignored = read();
@@ -236,6 +238,12 @@ const otherVersion = read();
 focusSignal(skipped);
 togglePositions();
 const off = read();
+takePositions({...response, rows:[fill], signals:[
+  {timeframe:'M15', side:'SELL', candle_time:at, signal_time:at+900}
+]}, 'M15');
+refreshFocusedPosition();
+const combined = read();
+takePositions({...response, rows:[fill]}, 'M15');
 togglePositions();
 const on = read();
 chart.info = {...feed, symbol: 'PAXGUSDT'};
@@ -243,58 +251,147 @@ const wrongChart = read();
 chart.info = feed;
 takePositions({...response, rows: []}, 'M15');
 refreshFocusedPosition();
-process.stdout.write(JSON.stringify([loading, ignored, accepted, otherVersion, off, on, wrongChart, read()]));
+process.stdout.write(JSON.stringify([loading, ignored, accepted, otherVersion, off, combined, on, wrongChart, read()]));
 """
-    loading, ignored, accepted, other_version, off, on, wrong_chart, empty = run_node(tmp_path, "position_selection.js", script)
+    loading, ignored, accepted, other_version, off, combined, on, wrong_chart, empty = run_node(tmp_path, "position_selection.js", script)
     assert loading == wrong_chart == empty == {"boxes": [], "sides": [], "lines": 0}
     assert ignored == other_version == on == {"boxes": [[False, 100.5, 1_800_002_700, 94.5, True]], "sides": [], "lines": 0}
     assert accepted == {"boxes": [[True, 100.5, 1_800_002_700, 94.5, True]], "sides": [], "lines": 0}
     assert off["sides"] == ["BUY", "SELL"] and off["lines"] == 4
+    assert sorted(combined["sides"]) == ["BUY", "SELL"] and combined["lines"] == off["lines"]
 
 
-def test_position_status_distinguishes_empty_history_from_a_failed_refresh(tmp_path):
-    script = js_parts("ENTRY_INTERVALS", "renderPositionStatus") + """
-let data = null, words = '';
-const chart = {tf:'M15'}, panels = {positions: {error: null}};
-const currentPositionData = () => data, $ = id => ({id}), setText = (_, value) => {words = value};
-const panelErrorText = () => 'error', staleWords = () => 'stale', show = () => {};
-let positionsOn = true;
-function status() { renderPositionStatus(); return words; }
-const loading = status();
-panels.positions.error = {kind:'timeout'};
-const error = status();
-panels.positions.error = null;
-data = {entries: [], status:'ready', observedAt:1800000000};
-const empty = status();
-data.entries = [{box:{side:'SELL', active:true, filled:true, sl:105.9}}];
-const filled = status();
-panels.positions.error = {kind:'timeout'};
-const stale = status();
-chart.tf = 'H4';
-const higher = status();
-process.stdout.write(JSON.stringify({loading,error,empty,filled,stale,higher}));
+def test_confirmed_markers_follow_their_own_closed_candles_with_or_without_boxes(tmp_path):
+    script = js_parts("pick", "isNum", "STEP", "ENTRY_INTERVALS", "readChartSignals", "chartSignalFeedStatus", "takePositions",
+                      "rowFeedProblem", "feedMismatch", "currentPositionData", "chartPositionData",
+                      "updateMarkers", "markerOf", "toChartTime") + """
+const base = 1800000000, COLOR = {up:'green', down:'red'};
+const feed = {source:'binance', symbol:'XAUUSDT'};
+const panels = {positions:{data:null}}, state = {source:{name:feed.source,symbol:feed.symbol}, timeframe:'M15',
+  snap:{log:[{side:'SELL',time:base}]}};
+let positionsOn = false, markers = [];
+const legend = {}, $ = id => id === 'journal-group-legend' ? legend : null;
+const show = (node,on) => { node.hidden=!on; };
+const chart = {shift: 28800, markers:{setMarkers:m=>{markers=m;}}, info:feed};
+const focus = {row:null}, focusMarkers = () => [];
+function capture() {
+  updateMarkers();
+  if (!legend.hidden) throw Error('unfocused native signal chart shows the journal group legend');
+  return markers.map(m=>[m.time-chart.shift, m.text, m.shape, m.position, m.color]);
+}
+function exercise(tf) {
+  chart.tf = chart.loadedTf = tf;
+  const step = STEP[tf], candle = k => base + step*k;
+  chart.bars = [0,1,2,3,4].map(k=>({time:candle(k),closed:k!==4}));
+  chart.index = new Map(chart.bars.map((b,i)=>[b.time,i]));
+  const record = (k,side) => ({timeframe:tf,side,candle_time:candle(k),signal_time:candle(k+1)});
+  const buy = record(0,'BUY'), sell = record(2,'SELL');
+  const observations = [buy, sell, {...sell}, record(4,'SELL'), record(-2,'BUY'),
+    {...record(1,'BUY'),timeframe:'H4'}, {...record(1,'BUY'),source_symbol:'OTHER'},
+    {...record(1,'SELL'),signal_time:candle(1)+1},
+    {...record(1,'BUY'),candle_time:candle(1)+1,signal_time:candle(2)+1}, record(1,'HOLD')];
+  const response = {feed:{...feed,timeframe:tf}, status:'ready', observed_at:candle(4), signals:observations, rows:[]};
+  takePositions(response,tf);
+  positionsOn=true; const on = capture();
+  positionsOn=false; const off = capture();
+  chart.loadedTf='H1'; const switching = capture();
+  chart.loadedTf=tf; chart.info={...feed,symbol:'OTHER'}; const foreign = capture();
+  chart.info=feed;
+  chart.bars[2].closed=false; const forming = capture();
+  return {on,off,switching,foreign,forming};
+}
+const results = ENTRY_INTERVALS.map(exercise);
+process.stdout.write(JSON.stringify(results));
 """
-    result = run_node(tmp_path, "position_status.js", script)
-    assert result["loading"] and result["empty"] and result["loading"] != result["empty"]
-    assert result["error"] == "error" and result["stale"] == "stale · error"
-    assert result["filled"] == result["higher"] == ""
+    base = 1_800_000_000
+    results = run_node(tmp_path, "confirmed_markers.js", script)
+    for step, result in zip([60, 300, 900, 1800], results, strict=True):
+        buy = [base, "BUY", "arrowUp", "belowBar", "green"]
+        sell = [base + 2*step, "SELL", "arrowDown", "aboveBar", "red"]
+        assert result["on"] == result["off"] == [buy, sell]
+        assert result["switching"] == result["foreign"] == []
+        assert result["forming"] == [buy]
+
+
+def test_signal_availability_uses_the_processed_minute_clock_and_required_higher_closes(tmp_path):
+    script = js_parts("STEP", "isNum", "chartSignalFeedStatus") + """
+const at=1800000000;
+function status(tf, failures={}, observed=at) {
+  const overview=['M1','M5','M15','M30','H1','H4'].map(timeframe=>
+    ({timeframe, ready:!failures[timeframe], reason:failures[timeframe] || null}));
+  return chartSignalFeedStatus({status:'ready', analysis:{timeframe:tf,as_of:at}, observed_at:observed,overview}, tf);
+}
+process.stdout.write(JSON.stringify([status('M30',{H1:'stale'}),status('M30',{H4:'unavailable'}),
+  status('M30',{},at-60),status('M30',{},null),status('M30',{M1:'insufficient_bars',M5:'stale',M15:'unavailable'}),
+  status('M15',{M30:'insufficient_bars'}),status('M5',{M1:'stale'}),status('M30',{M1:'unavailable'})]));
+"""
+    assert run_node(tmp_path, "signal_feed_status.js", script) == [
+        "stale", "unavailable", "stale", "warming_up", "ready", "warming_up", "stale", "unavailable",
+    ]
+
+
+def test_signal_status_keeps_the_last_dated_confirmation_during_waits_and_feed_errors(tmp_path):
+    script = js_parts("ENTRY_INTERVALS", "renderPositionStatus", "renderChartSignalStatus") + """
+const at=1800000000, chart={tf:'M15'}, panels={positions:{error:null}}, elements={};
+const $=id=>elements[id] ??= {dataset:{}, classList:{toggle(){}},setAttribute(){}};
+const setText=(n,s)=>{n.textContent=s;}, show=(n,b)=>{n.hidden=!b;};
+let data=null, positionsOn=false, zone='UTC';
+const currentPositionData=()=>data, chartPositionData=()=>data;
+const panelErrorText=()=>'error', staleWords=()=>'stale', fmtDateTime=t=>zone+'@'+t, tzText=()=>zone;
+function read() {
+  renderChartSignalStatus(); renderPositionStatus();
+  const words=id=>{const n=$(id); return n.hidden ? '' : n.textContent;};
+  return [words('chart-signal-status'), words('positions-status'), $('chart-signal-status').dataset.side];
+}
+const loading=read();
+panels.positions.error={kind:'timeout'}; const error=read();
+panels.positions.error=null; data={entries:[],signals:[],status:'ready',signalStatus:'warming_up'}; const warming=read();
+data.signalStatus='ready'; const empty=read();
+const signal={side:'BUY',signal_time:at,candle_time:at-900,timeframe:'M15'};
+data.signals=[signal]; const off=read();
+positionsOn=true; data.entries=[{box:{active:true,filled:true}}]; const active=read();
+zone='UTC+8'; const moved=read();
+data.signalStatus='stale'; const stale=read();
+data.signalStatus='unavailable'; const unavailable=read();
+panels.positions.error={kind:'timeout'}; const failed=read();
+panels.positions.error=null; data.signalStatus='ready';
+data.signals=[{...signal,origin:'legacy_m15'}]; const legacy=read();
+data.signals=[{...signal,side:'SELL',signal_time:at+900},signal]; const next=read();
+chart.tf='H4'; const higher=read();
+process.stdout.write(JSON.stringify({loading,error,warming,empty,off,active,moved,stale,unavailable,failed,legacy,next,higher}));
+"""
+    got = run_node(tmp_path, "confirmed_signal_status.js", script)
+    for key in ("loading", "error", "warming", "empty"):
+        assert got[key][0] and got[key][2] == "" and "UTC@" not in got[key][0]
+    assert len({got[k][0] for k in ("loading", "error", "warming", "empty")}) == 4
+    assert "BUY" in got["off"][0] and "UTC@1800000000" in got["off"][0]
+    assert got["active"][0] == got["off"][0] and got["off"][1:] == ["", "BUY"]
+    assert "UTC+8@1800000000" in got["moved"][0]
+    for k in ("stale", "unavailable", "failed", "legacy"):
+        assert "BUY" in got[k][0] and "UTC+8@1800000000" in got[k][0] and got[k][0] != got["moved"][0]
+    assert all(got[k][2] == "" for k in ("stale", "unavailable", "failed"))
+    assert "M15" in got["legacy"][0] and "өмнөх" in got["legacy"][0]
+    assert "SELL" in got["next"][0] and "UTC+8@1800000900" in got["next"][0]
+    assert got["higher"] == ["", "", ""]
 
 
 def test_interval_switch_discards_inflight_results_and_never_requests_unsupported_timeframes(tmp_path):
-    script = js_parts("ENTRY_INTERVALS", "PANEL_EVERY_MS", "isNum", "runPanelJob",
+    script = js_parts("ENTRY_INTERVALS", "PANEL_EVERY_MS", "STEP", "readChartSignals", "chartSignalFeedStatus", "isNum", "runPanelJob",
                       "pollPositionStudy", "resetPositionFeed", "takePositions", "currentPositionData",
-                      "chartPositionEntries") + """
+                      "chartPositionData", "chartPositionEntries") + """
 const feed = {source:'binance',symbol:'XAUUSDT'};
 const chart = {tf:'M1',loadedTf:'M1',info:feed};
 const state = {source:{name:feed.source,symbol:feed.symbol}};
 const panels = {positions:{seq:0}}, queue = [], urls = [], delays = [];
 const getJSON = url => { urls.push(url); return new Promise(resolve => queue.push(resolve)); };
 const panelDue = (_,delay) => {delays.push(delay); return true; };
-const positionsOn = true, safe = fn=>fn(), renderPositionStatus=()=>{}, refreshFocusedPosition=()=>{};
-const nowSeconds=()=>0, updateMarkers=()=>{}, requestPositionRedraw=()=>{}, feedMismatch=()=>false;
+const positionsOn = false, safe = fn=>fn(), renderPositionStatus=()=>{}, refreshFocusedPosition=()=>{};
+const renderChartSignalStatus = ()=>{};
+const nowSeconds=()=>0, updateMarkers=()=>{}, requestPositionRedraw=()=>{}, feedMismatch=()=>false, rowFeedProblem=()=>false;
 class AuthError extends Error {}
-const answer = tf => ({feed:{...feed,timeframe:tf},analysis:{timeframe:tf,ema:[]},
-  overview:[],status:'ready',observed_at:900,rows:[]});
+const at = 1800000000;
+const answer = tf => ({feed:{...feed,timeframe:tf},analysis:{timeframe:tf,ema:[]}, overview:[],status:'ready',
+  observed_at:at, signals:[{timeframe:tf,side:'BUY',signal_time:at,candle_time:at-STEP[tf]}], rows:[]});
 (async () => {
   const first = pollPositionStudy();
   chart.tf = 'M5'; resetPositionFeed();
@@ -302,6 +399,7 @@ const answer = tf => ({feed:{...feed,timeframe:tf},analysis:{timeframe:tf,ema:[]
   queue[1](answer('M5')); await second;
   currentPositionData().entries.push({id:'M5-only'});
   const before = chartPositionEntries(); // M5 data arrived but M1 candles are still loaded
+  const beforeSignals = chartPositionData();
   chart.loadedTf = 'M5';
   queue[0](answer('M1')); await first;
   const accepted = chartPositionEntries().map(row => row.id);
@@ -311,6 +409,7 @@ const answer = tf => ({feed:{...feed,timeframe:tf},analysis:{timeframe:tf,ema:[]
   const fourth = pollPositionStudy(); queue[3](answer('M30')); await fourth;
   queue[2](answer('M15')); await third;
   const finalTf = currentPositionData().feed.timeframe;
+  const finalSignal = chartPositionData().signals[0].timeframe;
   const rows = chartPositionEntries();
   const unsupported = [];
   for (const higher of ['H1', 'H4', 'D1']) {
@@ -320,14 +419,14 @@ const answer = tf => ({feed:{...feed,timeframe:tf},analysis:{timeframe:tf,ema:[]
     pollPositionStudy();
     unsupported.push(currentPositionData());
   }
-  process.stdout.write(JSON.stringify({urls,delays,before,accepted,rows,finalTf,unsupported}));
+  process.stdout.write(JSON.stringify({urls,delays,before,beforeSignals,accepted,rows,finalTf,finalSignal,unsupported}));
 })();
 """
     result = run_node(tmp_path, "study_races.js", script)
     assert result["urls"] == [f"/api/timeframe-positions?tf={tf}" for tf in ("M1", "M5", "M15", "M30")]
     assert all(0 < delay < 60_000 for delay in result["delays"])
     assert result["before"] == [] and result["unsupported"] == [[], None] * 3
-    assert result["finalTf"] == "M30"
+    assert result["beforeSignals"] is None and result["finalSignal"] == result["finalTf"] == "M30"
     assert result["accepted"] == ["M5-only"] and result["rows"] == []
 
 
@@ -336,6 +435,7 @@ def test_position_mode_uses_the_normal_chart_timeframe_controls():
     assert 'id="tf-quick"' in PAGE and 'id="tf-menu"' in PAGE
     assert 'id="study-overview"' not in PAGE and 'data-study=' not in PAGE
     assert 'id="study-ema-key"' not in PAGE and 'class="position-rules"' not in PAGE
+    assert 'id="chart-signal-status"' in PAGE
 
 
 def test_only_one_box_shows_detailed_prices_at_a_time(tmp_path):

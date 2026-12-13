@@ -1535,6 +1535,15 @@ button {
   font-size: 12px;
 }
 
+.chart-signal-status {
+  margin: 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chart-signal-status[data-side="BUY"] { color: var(--up); }
+.chart-signal-status[data-side="SELL"] { color: var(--down); }
+
 .signal-overlay-legend:not([hidden]) {
   display: contents;
 }

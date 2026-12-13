@@ -183,11 +183,13 @@ def replay(
     frames: dict[str, ScoredFrame], *, now: int, checkpoint: dict[str, Any] | None = None,
     cost_usd: float = 0.0, can_enter: Callable[[int], bool] | None = None, stop_policy: str = DEFAULT_STOP,
     entry_timeframes: tuple[str, ...] = ENTRY_TIMEFRAMES,
+    on_signal: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Settle the previous minute before considering signals at its close.
 
     Each timeframe gets one chance when its qualification becomes true. Signals suppressed by
-    an occupied slot are consumed. Simultaneous fresh episodes prefer the longest eligible interval.
+    an occupied slot are still published once via on_signal. Simultaneous fresh episodes prefer
+    the longest eligible interval for the paper position.
     Historical comparisons can restrict the eligible intervals without changing their context votes.
     The checkpoint and every changed row are committed together by the caller.
     """
@@ -234,7 +236,10 @@ def replay(
                     continue
                 first = episodes.get(tf) != side
                 episodes[tf] = side
-                if active is None and first and frame.table.at[at, "atr"] > 0:
-                    active = _propose(frame, at, side, context, costs, stop_policy)
-                    changed[active["id"]] = active
+                if first and frame.table.at[at, "atr"] > 0:
+                    if on_signal is not None:
+                        on_signal({"timeframe": tf, "side": side, "signal_time": at, "candle_time": at - frame.step})
+                    if active is None:
+                        active = _propose(frame, at, side, context, costs, stop_policy)
+                        changed[active["id"]] = active
     return list(changed.values()), {"at": at, "active": active, "episodes": episodes}

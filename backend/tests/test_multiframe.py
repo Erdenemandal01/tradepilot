@@ -71,31 +71,62 @@ def test_shared_slot_priority_skips_busy_episodes_and_resumes_from_checkpoint(mo
     data["M1"].table.loc[T+180, "score"] = 4
     data["M1"].table.loc[T+240, "score"] = 5
     data["M1"].table.loc[T+180, ["high", "close"]] = [103.,102.5]
-    early, check = mt.replay(data, now=T+60)
+    signals = []
+    early, check = mt.replay(data, now=T+60, on_signal=signals.append)
     assert [(r["timeframe"], r["outcome"]["state"]) for r in early] == [("M30",sim.OPEN)]
     assert early[0]["expires_at"] == T+3600
-    next_rows, check = mt.replay(data, now=T+240, checkpoint=check)
+    assert signals == [{"timeframe": tf, "side": "BUY", "signal_time": T,
+                        "candle_time": T - data[tf].step} for tf in reversed(mt.ENTRY_TIMEFRAMES)]
+    next_rows, check = mt.replay(data, now=T+240, checkpoint=check, on_signal=signals.append)
     assert [(r["timeframe"], r["outcome"]["state"]) for r in next_rows] == [("M30",sim.WIN),("M1",sim.PENDING_ENTRY)]
     assert next_rows[0]["outcome"]["exit_time"] == T+120
-    same, again = mt.replay(data, now=T+240, checkpoint=check)
+    assert signals[4:] == [{"timeframe": "M1", "side": "BUY", "signal_time": T+240, "candle_time": T+180}]
+    same, again = mt.replay(data, now=T+240, checkpoint=check, on_signal=signals.append)
     assert same == [] and again == check
+    assert len(signals) == 5
+
+
+def test_busy_position_records_opposite_signal_only_after_all_entry_gates_pass(monkeypatch):
+    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    data = forced_frames()
+    data["M1"].table.loc[T:T+240, "score"] = -5
+    for tf in mt.CONTEXT_TIMEFRAMES:
+        data[tf].table.at[T, "score"] = -3
+    data["M1"].table.loc[T+120:T+180, "score"] = 0
+    active = {"id": "prior", "side": "BUY", "signal_time": T-60, "expires_at": T+60,
+              "entry": 100., "zone_low": 99., "zone_high": 101., "sl_distance": 10., "tp_distance": 10.,
+              "outcome": sim.SimResult("prior", "BUY", T-60, T+60, sim.OPEN, fill_price=100.,
+                                       fill_time=T-60, stop_loss=90., take_profit=110.).to_dict()}
+    signals = []
+    _, checkpoint = mt.replay(data, now=T+240, checkpoint={"at": T-60, "active": active},
+                              can_enter=lambda t: t != T, on_signal=signals.append)
+    assert checkpoint["active"]["id"] == active["id"]
+    assert signals == [
+        {"timeframe": "M1", "side": "SELL", "signal_time": T+60, "candle_time": T},
+        {"timeframe": "M1", "side": "SELL", "signal_time": T+240, "candle_time": T+180},
+    ]
 
 
 def test_conflicting_or_stale_higher_frame_blocks_and_future_close_does_not_rescue_it(monkeypatch):
     monkeypatch.setattr(mt, "probably_closed", lambda t: False)
     data = forced_frames()
+    signals = []
     data["M1"].table.loc[T, "score"] = 5
     data["H4"].table.loc[T,"score"] = -3
-    assert mt.replay(data, now=T)[0] == []
+    assert mt.replay(data, now=T, on_signal=signals.append)[0] == []
     data["H4"].table.loc[T,"score"] = np.nan
-    assert mt.replay(data, now=T)[0] == []
+    assert mt.replay(data, now=T, on_signal=signals.append)[0] == []
     for tf in mt.CONTEXT_TIMEFRAMES:
         data[tf].table.loc[T, "score"] = 0
-    assert mt.replay(data, now=T)[0] == []
+    assert mt.replay(data, now=T, on_signal=signals.append)[0] == []
     data["H4"].table.loc[T, "score"] = 3
-    assert mt.replay(data, now=T, can_enter=lambda t: False)[0] == []
+    assert mt.replay(data, now=T, can_enter=lambda t: False, on_signal=signals.append)[0] == []
+    data["M1"].table.at[T, "atr"] = 0.
+    assert mt.replay(data, now=T, on_signal=signals.append)[0] == []
+    data["M1"].table.at[T, "atr"] = 1.
     monkeypatch.setattr(mt, "probably_closed", lambda t: True)
-    assert mt.replay(data, now=T)[0] == []
+    assert mt.replay(data, now=T, on_signal=signals.append)[0] == []
+    assert not signals
 
 
 @pytest.mark.parametrize("side,sign", [("BUY", 1), ("SELL", -1)])

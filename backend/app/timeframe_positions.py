@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS positions (
 CREATE TABLE IF NOT EXISTS checkpoints (
     source TEXT, symbol TEXT, body TEXT NOT NULL, PRIMARY KEY (source, symbol)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS signals (
+    source TEXT, symbol TEXT, tf TEXT, signal_time INTEGER, side TEXT NOT NULL, origin TEXT,
+    PRIMARY KEY (source, symbol, tf, signal_time)
+) WITHOUT ROWID;
 """
 
 
@@ -165,6 +169,52 @@ class TimeframePositions:
         db.execute("INSERT INTO checkpoints VALUES (?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET "
                    "body=excluded.body", (*self.feed, json.dumps(checkpoint, allow_nan=False)))
 
+    def _save_signals(self, db: sqlite3.Connection, signals: list[dict[str, Any]]) -> None:
+        db.executemany(
+            "INSERT INTO signals VALUES (?,?,?,?,?,?) ON CONFLICT(source,symbol,tf,signal_time) DO NOTHING",
+            ((*self.feed, event["timeframe"], event["signal_time"], event["side"], event.get("origin"))
+             for event in signals),
+        )
+
+    def _seed_position_signals(self, db: sqlite3.Connection) -> None:
+        # Prior builds kept admitted trades and the latest episode sides, but no decision
+        # timestamp or contemporaneous feed-health record for skipped episodes.
+        recorded = db.execute(
+            "SELECT p.tf,p.signal_time,p.id,p.body FROM positions p LEFT JOIN signals s "
+            "USING (source,symbol,tf,signal_time) WHERE p.source=? AND p.symbol=? AND s.signal_time IS NULL",
+            self.feed,
+        )
+        seeds = []
+        for tf, at, key, body in recorded:
+            row = json.loads(body)
+            side = row.get("side")
+            if (tf not in multiframe.ENTRY_TIMEFRAMES or tf != row.get("timeframe") or key != row.get("id")
+                    or at != row.get("signal_time")
+                    or at % timeframe_seconds(tf) or row.get("candle_time") != at - timeframe_seconds(tf)
+                    or side not in ("BUY", "SELL") or row.get("score") != (5 if side == "BUY" else -5)):
+                continue
+            event = {"timeframe": tf, "side": side, "signal_time": at}
+            if key == f"r1-{side}-{at}" and tf == "M15":
+                event["origin"] = "legacy_m15"
+            elif key != f"mt1-{tf}-{side}-{at}":
+                continue
+            seeds.append(event)
+        self._save_signals(db, seeds)
+
+    def _recent_signals(self, db: sqlite3.Connection, tf: str, through: int) -> list[dict[str, Any]]:
+        rows = db.execute(
+            "SELECT signal_time,side,origin FROM signals WHERE source=? AND symbol=? AND tf=? AND signal_time<=? "
+            "ORDER BY signal_time DESC LIMIT ?", (*self.feed, tf, through, DISPLAY_ROWS),
+        )
+        step = timeframe_seconds(tf)
+        events = []
+        for at, side, origin in rows:
+            event = {"timeframe": tf, "side": side, "signal_time": at, "candle_time": at - step}
+            if origin:
+                event["origin"] = origin
+            events.append(event)
+        return events
+
     def _entry_gate(self, now: int, since: int) -> Callable[[int], bool]:
         live_ok = self.feed_status() == "ok" and not self._failed
         news = self.news
@@ -229,6 +279,8 @@ class TimeframePositions:
                         self._state = {**self._state, "failed": set(self._failed)}
                     return
                 checkpoint = self._checkpoint(db)
+                if self._state is None:
+                    self._seed_position_signals(db)
                 cursor = checkpoint.get("at") if checkpoint else None
                 if self._failed and now < self._started + PUBLISH_GRACE:
                     # Let higher-interval histories arrive before permanently consuming
@@ -248,11 +300,13 @@ class TimeframePositions:
                         self._next_store_check = now
                 frames = {tf: self._read_frame(db, tf, through) for tf in multiframe.TIMEFRAMES}
                 prepared = multiframe.prepare(frames, now=through)
+                signals = []
                 rows, checkpoint = multiframe.replay(
                     prepared, now=watermark, checkpoint=checkpoint, cost_usd=self.cost_usd,
-                    can_enter=self._entry_gate(now, cursor or now - HISTORY * 60),
+                    can_enter=self._entry_gate(now, cursor or now - HISTORY * 60), on_signal=signals.append,
                 )
                 self._save_rows(db, rows)
+                self._save_signals(db, signals)
                 self._save_checkpoint(db, checkpoint)
                 history = {
                     tf: [{**json.loads(body), "source": self.feed[0], "source_symbol": self.feed[1]}
@@ -264,6 +318,8 @@ class TimeframePositions:
                 state = {
                     "studies": {tf: prepared[tf].summary(now, points=300) for tf in multiframe.TIMEFRAMES},
                     "rows": history, "observed_at": checkpoint.get("at") or None, "active": checkpoint.get("active"),
+                    "signals": {tf: self._recent_signals(db, tf, checkpoint.get("at") or 0)
+                                for tf in multiframe.ENTRY_TIMEFRAMES},
                     "failed": set(self._failed),
                 }
             with self._lock:
@@ -301,4 +357,5 @@ class TimeframePositions:
             "current": ({"timeframe": active["timeframe"], "side": active["side"],
                          "state": active["outcome"]["state"]} if active else None),
             "rows": snapshot["rows"].get(tf, []) if snapshot else [],
+            "signals": snapshot["signals"].get(tf, []) if snapshot else [],
         }

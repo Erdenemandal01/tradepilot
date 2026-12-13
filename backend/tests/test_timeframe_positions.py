@@ -109,6 +109,10 @@ def test_m30_position_enters_after_existing_three_timeframe_checkpoint_and_survi
     assert plan["timeframe"] == "M30" and plan["signal_time"] == T and plan["score"] == 5
     assert plan["stop_basis"] == mt.ATR_STOP and plan["context_scores"] == {"H1": 5, "H4": 5}
     assert all(job.block(tf)["rows"] == [] for tf in ("M1", "M5", "M15", "H1", "H4"))
+    for tf in ("M5", "M15", "M30"):
+        assert job.block(tf)["signals"] == [{"timeframe": tf, "side": "BUY", "signal_time": T,
+                                             "candle_time": T - timeframe_seconds(tf)}]
+    assert all(job.block(tf)["signals"] == [] for tf in ("M1", "H1", "H4"))
 
     fill = plan["entry"]
     chart.frames["M1"].loc[330] = {"time": T, "open": fill, "low": fill-.01, "high": fill+.01,
@@ -121,6 +125,38 @@ def test_m30_position_enters_after_existing_three_timeframe_checkpoint_and_survi
     assert opened["id"] == plan["id"] and opened["outcome"]["fill_price"] == fill
     assert view["current"] == {"timeframe": "M30", "side": "BUY", "state": "open"}
     assert opened["outcome"]["stop_loss"] == plan["sl"] and opened["outcome"]["take_profit"] == plan["tp"]
+    for tf in ("M5", "M15", "M30"):
+        assert restarted.block(tf)["signals"] == job.block(tf)["signals"]
+
+
+def test_upgrade_seeds_only_proven_position_signals_in_decision_order(tmp_path):
+    clock, chart = [T], Chart()
+    job = service(tmp_path, chart, clock)
+    def stored(prefix, side, offset, score):
+        at = T - offset * 900
+        return {"id": f"{prefix}-{side}-{at}", "timeframe": "M15", "side": side, "score": score,
+                "signal_time": at, "candle_time": at-900}
+    with job._transaction() as db:
+        job._save_rows(db, [
+            stored("mt1-M15", "SELL", 1, -5), stored("r1", "BUY", 2, 5),
+            stored("r1", "SELL", 3, 5), stored("unverified", "BUY", 4, 5),
+            {**stored("mt1-M15", "BUY", 5, 5), "candle_time": T},
+        ])
+        job._save_checkpoint(db, {"at": T, "active": None, "episodes": {}})
+    job.refresh()
+    expected = [
+        {"timeframe": "M15", "side": "SELL", "signal_time": T-900, "candle_time": T-1800},
+        {"timeframe": "M15", "side": "BUY", "signal_time": T-1800, "candle_time": T-2700, "origin": "legacy_m15"},
+    ]
+    assert job.block("M15")["signals"] == expected
+    other = service(tmp_path, chart, clock, symbol="OTHER")
+    with other._transaction() as db:
+        other._save_checkpoint(db, {"at": T, "active": None, "episodes": {}})
+    other.refresh()
+    assert other.block("M15")["signals"] == []
+    restarted = service(tmp_path, chart, clock)
+    restarted.refresh()
+    assert restarted.block("M15")["signals"] == expected
 
 
 def old_trade():
@@ -187,5 +223,5 @@ def test_timeframe_api_is_protected_and_analysis_only_views_have_no_entries(site
     assert member.get(route, params={"tf": "M15"}).json()["status"] == "warming_up"
     assert member.get(route, params={"tf": "M30"}).json()["entry_timeframes"] == ["M1", "M5", "M15", "M30"]
     answer = member.get(route, params={"tf": "H4"}).json()
-    assert answer["rows"] == [] and answer["feed"]["timeframe"] == "H4"
+    assert answer["rows"] == answer["signals"] == [] and answer["feed"]["timeframe"] == "H4"
     assert len(answer["overview"]) == 6
