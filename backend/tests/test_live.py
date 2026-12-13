@@ -887,6 +887,18 @@ def test_while_the_market_is_closed_nothing_is_sent_not_even_from_history(make_w
     assert codes(snap) == ["started"] and world.signal_emails() == []
 
 
+def test_a_signal_decided_after_the_market_closes_is_not_announced(make_world):
+    target = signal_cursors(make_world)[0]
+    closes_at = opens_at(target - 1)
+    world = make_world(closed_hours=lambda t: t >= closes_at + 1)
+    world.poll()
+    world.walk_to(target)
+
+    snap = world.feed.snapshot()
+    assert snap["reasons"]["blocked"] == fl.MARKET_CLOSED
+    assert newest_signal(snap) == 0 and world.signal_emails() == []
+
+
 def test_a_sell_against_the_h1_trend_is_blocked_with_htf_conflict_and_not_sent(make_world):
     world = make_world(1440, candles=TURN)
     world.poll()

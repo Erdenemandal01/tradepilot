@@ -189,6 +189,23 @@ def test_replay_uses_only_h1_candles_that_had_closed_by_then():
     assert shorter[0] == full[0]
 
 
+def test_replay_requires_the_latest_completed_hour_and_recovers_on_the_next_one(monkeypatch):
+    frame = trend(1404).drop(index=1398)
+
+    def score(candles, params):
+        step = params.timeframe_seconds
+        return proposal(BUY, int(candles["time"].iloc[-1]) + step)
+
+    monkeypatch.setattr(fl, "evaluate", score)
+    decisions = fl.replay(frame, "M15", count=6)
+
+    assert decisions[0].h1_score == 4
+    for decision in decisions[1:-1]:
+        assert decision.h1_score is None
+        assert decision.blocked == INSUFFICIENT_BARS
+    assert decisions[-1].sent and decisions[-1].h1_score == 4
+
+
 def test_replay_blocks_everything_while_the_market_is_closed():
     decisions = fl.replay(trend(1400), "M15", count=40, closed_hours=lambda t: True)
     assert not any(d.sent for d in decisions)

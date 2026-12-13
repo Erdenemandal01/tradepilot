@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import sys
@@ -336,13 +337,12 @@ def replay_history(
 
 def cached_replay(closed: pd.DataFrame, cache: Path, window: int) -> tuple[list[SentSignal], Counter[str], bool]:
     """``replay_history``, kept in a JSON file keyed by the candles and the window."""
+    candle_hashes = pd.util.hash_pandas_object(closed, index=False)
     key = {
         "rules_version": RULES_VERSION,
+        "replay_version": 2,  # Require a complete latest H1 candle.
         "window": window,
-        "rows": len(closed),
-        "first": int(closed["time"].iloc[0]),
-        "last": int(closed["time"].iloc[-1]),
-        "close_sum": round(float(closed["close"].sum()), 4),
+        "candles_sha256": hashlib.sha256(candle_hashes.to_numpy().tobytes()).hexdigest(),
     }
     if cache.exists():
         stored = json.loads(cache.read_text(encoding="utf-8"))
