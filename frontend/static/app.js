@@ -2700,7 +2700,9 @@
       chart.api = LWC.createChart(host, {
         autoSize: true, // follows the size of its container
         layout: {
-          background: { type: LWC.ColorType.Solid, color: COLOR.card },
+          // No fill of its own: the plot shows .chart-box, a dark well in the glass card (styles.css). In full
+          // screen that well lies on the solid card colour.
+          background: { type: LWC.ColorType.Solid, color: 'transparent' },
           textColor: COLOR.dim,
           fontFamily: MONO,
           fontSize: 11,

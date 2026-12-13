@@ -85,7 +85,11 @@ Signals only. Full plan: docs/PLAN.md.
   «Судалгаа», #calendar «Календарь», #settings «Тохиргоо»; a section id is never its hash name. One chart, whose
   view is kept across screens; streams and polling run on every screen. Palette: --bg #071818, --panel #0c2220,
   --lime #baf91a accent, --purple #a68aff for the experimental forecast only; app.js COLOR repeats it for the
-  canvas (up #32c8ac, down #f47787, history focus lines lime, never purple).
+  canvas (up #32c8ac, down #f47787, history focus lines lime, never purple). Surfaces are glass (2026-12-13, the
+  owner's request): `.card` = a translucent fill with its blur on `.card::before` (z-index -1) over the fixed light
+  field `body::before` (teal and lime, never purple). Never put backdrop-filter, filter, transform or opacity on
+  `.card` or on an ancestor of one, and no fill on html; --bg, --panel, --page and --card stay solid (sticky cells,
+  the full-screen chart); the chart canvas has no fill and shows `.chart-box` (docs/WEB.md).
 - One build: the server reads frontend/ once at start-up (main.read_frontend) and serves it from memory with
   ?v=<build> links, <meta name="tp-build"> and /api/state "build"; another build's ?v gets 404 other_build;
   Cache-Control no-store everywhere. Restart after any page change in the order stop, check out, start. A /static
