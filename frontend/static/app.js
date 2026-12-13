@@ -87,6 +87,7 @@
     range: 'tradepilot.chart.range', // «Харах хүрээ»: '6h' | '1d' | '2d' | '5d' | 'all'; none: the default zoom
     forecast: 'tradepilot.chart.forecast', // '1': «Туршилтын таамаг» is drawn (off by default)
     ema: 'tradepilot.chart.ema', // '1': «EMA 50 / 100» is drawn over the candles (off by default)
+    positions: 'tradepilot.chart.positions',
     // + a chart layer's name (LAYERS: 'zones', 'ob', 'fvg', 'structure', 'liquidity', 'killzones'): '1' drawn, '0'
     // hidden; none kept: the layer's default («Бүс» on, the rest off)
     layer: 'tradepilot.chart.layer.',
@@ -924,7 +925,14 @@
       state.timeframe = snap.timeframe;
     }
     if (snap.source && typeof snap.source === 'object') {
+      if (state.source.name && (snap.source.name !== state.source.name || snap.source.symbol !== state.source.symbol)) {
+        Object.assign(panels.positions, { data: null, at: 0, busy: false, error: null, retryAt: 0, seq: panels.positions.seq + 1 });
+        safe(clearFocus);
+        state.tick = null;
+        safe(requestCandles);
+      }
       state.source = { name: String(snap.source.name || ''), symbol: String(snap.source.symbol || '') };
+      if (focus.row && feedMismatch(focus.feed)) safe(clearFocus);
     }
 
     // The snapshot starts with a tick of its own. Use it unless the stream already brought a newer one.
@@ -934,6 +942,7 @@
       renderLive();
     }
     renderSnapshotParts();
+    safe(requestPositionRedraw);
 
     if (chart.series && chart.loadedTf && chart.shift !== state.offset * 3600) {
       // The display zone changed: the chart's times must move with it. A load that was to start the view afresh
@@ -969,6 +978,7 @@
       applyBars(tick.bars);
     });
     safe(syncPriceLines);
+    safe(requestPositionRedraw);
     safe(syncForecast); // a candle may have closed: the forecast made before it must go
   }
 
@@ -1506,6 +1516,21 @@
     node.appendChild(el('span', null, names ? (short ? names.short : names.long) : String(condition.id)));
     node.appendChild(el('span', 'cond-value val-' + toneOf(condition.value), fmtScore(condition.value)));
     return node;
+  }
+
+  function positionVoteText(conditions) {
+    const label = 'Симуляцын шалгуур · ';
+    const missing = label + 'Таван нөхцөлийн мэдээлэл бүрэн бус.';
+    const ids = new Set(Object.keys(CONDITIONS));
+    if (!Array.isArray(conditions) || conditions.length !== ids.size) return missing;
+    let long = 0;
+    let short = 0;
+    for (const condition of conditions) {
+      if (!condition || !ids.delete(condition.id) || ![-1, 0, 1].includes(condition.value)) return missing;
+      if (condition.value === 1) long++;
+      if (condition.value === -1) short++;
+    }
+    return label + 'Long ' + long + '/5 · Short ' + short + '/5';
   }
 
   function metaText(reasons) {
@@ -2091,7 +2116,7 @@
     const nodes = [];
     const score = el('div', 'reason-score');
     score.append('Оноо ', el('span', 'tone-' + (toneOf(reasons.score) === 'zero' ? 'muted' : toneOf(reasons.score)), fmtScore(reasons.score)), ' / 5');
-    nodes.push(score);
+    nodes.push(score, el('div', 'meta-line', positionVoteText(reasons.conditions)));
     for (const condition of Array.isArray(reasons.conditions) ? reasons.conditions : []) {
       if (condition && typeof condition === 'object') {
         nodes.push(condNode(condition, false));
@@ -2750,6 +2775,7 @@
       safe(initPriceLabel);
       safe(initAnalysisZones); // «Зах зээлийн шинжилгээ»: the interval's zones under the candles (a series primitive)
       safe(initSmcLayers); // the chart layers «Захиалгын блок (OB)» .. «Идэвхтэй цаг (Kill zone)», off until turned on
+      safe(initPositionOverlay);
       safe(function () {
         // Whether the newest candle is in view decides the «Шууд ханш руу» button.
         chart.api.timeScale().subscribeVisibleLogicalRangeChange(function () {
@@ -2824,6 +2850,7 @@
         }
       }
       chart.info = {
+        source: body.source, symbol: body.symbol,
         history: body && body.history === 'short' ? 'short' : 'full',
         partialFirst: Boolean(body && body.partial_first === true),
         gaps: body && isNum(body.gaps) ? body.gaps : 0,
@@ -3749,10 +3776,11 @@
       return;
     }
     const tf = chart.loadedTf;
-    const log = state.snap && Array.isArray(state.snap.log) ? state.snap.log : [];
+    const log = positionsOn ? chartPositionEntries().map(item => item.picked) :
+      (state.snap && Array.isArray(state.snap.log) ? state.snap.log : []);
     const out = [];
     chart.groupSpots = new Map(); // candle time -> [{key, side}]: where a click opens or closes a group
-    if (tf && chart.bars.length) {
+    if (tf && chart.bars.length && (!positionsOn || log.length)) {
       const first = chart.bars[0].time;
       const last = chart.bars[chart.bars.length - 1].time;
       const groups = new Map();
@@ -3888,6 +3916,179 @@
     safe(updateMarkers);
   }
 
+  // The entry window and the simulated position have independent time bounds.
+  // Their boxes are a series primitive so they follow zoom, pan and the price scale.
+  let positionUpdate = null;
+
+  function requestPositionRedraw() {
+    if (positionUpdate) {
+      positionUpdate();
+    }
+  }
+
+  function initPositionOverlay() {
+    const labels = [];
+    const boxes = { draw: function (target) { drawPositionOverlay(target, labels); } };
+    const words = { draw: function (target) {
+      target.useMediaCoordinateSpace(function (scope) {
+        const ctx = scope.context;
+        ctx.save();
+        for (const label of labels) {
+          ctx.fillStyle = 'rgba(10,32,30,0.92)';
+          ctx.fillRect(label.x, label.y - label.size / 2 - 2, label.width + 6, label.size + 4);
+          ctx.font = label.font;
+          ctx.fillStyle = '#e3f2ec';
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'left';
+          ctx.fillText(label.text, label.x + 3, label.y);
+        }
+        ctx.restore();
+      });
+    } };
+    const views = [
+      { zOrder: function () { return 'bottom'; }, renderer: function () { return boxes; } },
+      { zOrder: function () { return 'top'; }, renderer: function () { return words; } },
+    ];
+    chart.series.attachPrimitive({
+      attached: function (params) { positionUpdate = params.requestUpdate; },
+      detached: function () { positionUpdate = null; },
+      updateAllViews: function () {},
+      paneViews: function () { return views; },
+    });
+  }
+
+  // A UTC instant as a chart slot edge. A missing historical candle takes no space.
+  // Only an end beyond the newest candle (e.g. a live entry's expiry) needs projection.
+  function positionEdge(time, scale) {
+    const bars = chart.bars;
+    const tf = chart.loadedTf;
+    const open = candleOpen(time, tf);
+    const fraction = (time - open) / (nextOpen(open, tf) - open);
+    const indexOf = function (t) { return scale.timeToIndex(toChartTime(t), false); };
+    if (chart.index.has(open)) {
+      const at = indexOf(open);
+      return isNum(at) ? at - 0.5 + fraction : null;
+    }
+    const last = bars[bars.length - 1].time;
+    if (open > last) {
+      const months = MONTHS[tf];
+      let steps;
+      if (months) {
+        const a = new Date(last * 1000);
+        const b = new Date(open * 1000);
+        steps = ((b.getUTCFullYear() - a.getUTCFullYear()) * 12 + b.getUTCMonth() - a.getUTCMonth()) / months;
+      } else {
+        steps = (open - last) / STEP[tf];
+      }
+      const at = indexOf(last);
+      return isNum(at) ? at + steps - 0.5 + fraction : null;
+    }
+    let lo = 0;
+    let hi = bars.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (bars[mid].time < open) { lo = mid + 1; } else { hi = mid; }
+    }
+    const at = indexOf(bars[lo].time);
+    return isNum(at) ? at - 0.5 : null;
+  }
+
+  function positionSpan(start, end, scale, width) {
+    const bars = chart.bars;
+    if (!isNum(start) || !isNum(end) || end < start || !bars.length || end < bars[0].time ||
+        start > nextOpen(bars[bars.length - 1].time, chart.loadedTf)) {
+      return null;
+    }
+    const left = logicalX(scale, positionEdge(Math.max(start, bars[0].time), scale));
+    const right = logicalX(scale, positionEdge(end, scale));
+    if (!isNum(left) || !isNum(right) || right < 0 || left >= width ||
+        (right <= left && (end !== start || !chart.index.has(candleOpen(start, chart.loadedTf))))) {
+      return null;
+    }
+    // At wide zoom a complete trade can be narrower than one pixel. Keep its actual
+    // right edge so adjacent intervals do not paint over one another.
+    return { left: Math.max(0, left), right: Math.min(width, end === start ? left + 1 : right) };
+  }
+
+  function paintPosition(ctx, row, scale, width) {
+    if (!row || (row.side !== 'BUY' && row.side !== 'SELL')) {
+      return;
+    }
+    const long = row.side === 'BUY';
+    const y = function (price) { return isNum(price) ? chart.series.priceToCoordinate(price) : null; };
+    const fill = function (span, a, b, color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(span.left, Math.min(a, b), span.right - span.left, Math.max(1, Math.abs(b - a)));
+    };
+    const span = positionSpan(row.start, row.end, scale, width);
+    const entry = y(row.entry);
+    const tp = y(row.tp);
+    const sl = y(row.sl);
+    const ordered = long ? row.sl < row.entry && row.entry < row.tp : row.tp < row.entry && row.entry < row.sl;
+    const hasPosition = span && ordered && [entry, tp, sl].every(isNum);
+    if (hasPosition) {
+      const alpha = row.filled ? (row.focused ? 0.33 : 0.25) : (row.focused ? 0.18 : 0.12);
+      fill(span, entry, tp, 'rgba(38,188,155,' + alpha + ')');
+      fill(span, entry, sl, 'rgba(238,93,116,' + alpha + ')');
+    }
+    const zone = positionSpan(row.zoneStart, row.zoneEnd, scale, width);
+    const high = y(row.zoneHigh);
+    const low = y(row.zoneLow);
+    if (zone && row.zoneLow <= row.zoneHigh && isNum(high) && isNum(low)) {
+      fill(zone, high, low, 'rgba(246,195,95,0.26)');
+      ctx.fillStyle = 'rgba(246,195,95,0.75)';
+      ctx.fillRect(zone.left, high, zone.right - zone.left, 1);
+      ctx.fillRect(zone.left, low, zone.right - zone.left, 1);
+    }
+    if (hasPosition) {
+      ctx.strokeStyle = 'rgba(230,242,239,0.78)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash(row.filled ? [] : [4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(span.left, entry);
+      ctx.lineTo(span.right, entry);
+      ctx.stroke();
+      const size = Math.round(11 * (chart.fontScale || 1));
+      ctx.font = '600 ' + size + 'px ' + MONO;
+      const side = long ? 'Long' : 'Short';
+      const label = row.label || side;
+      const room = span.right - span.left - 6;
+      const brief = row.qualified ? side + ' · 5/5' : side;
+      let words = label;
+      if (ctx.measureText(words).width > room) words = brief;
+      if (ctx.measureText(words).width > room) words = side;
+      const textWidth = ctx.measureText(words).width;
+      if (textWidth <= room && Math.abs(entry - tp) >= size + 4) {
+        return { text: words, x: span.left, y: entry + Math.sign(tp - entry) * (size / 2 + 2),
+          width: textWidth, size: size, font: ctx.font };
+      }
+    }
+  }
+
+  function drawPositionOverlay(target, labels) {
+    labels.length = 0;
+    if (!positionsOn || !chart.series || !chart.api || !chart.bars.length || chart.loadedTf !== chart.tf) {
+      return;
+    }
+    const rows = positionOverlayRows();
+    if (!rows.length) {
+      return;
+    }
+    const scale = chart.api.timeScale();
+    target.useMediaCoordinateSpace(function (scope) {
+      const ctx = scope.context;
+      ctx.save();
+      try {
+        for (const row of rows) {
+          const label = paintPosition(ctx, row, scale, scope.mediaSize.width);
+          if (label) labels.push(label);
+        }
+      } finally {
+        ctx.restore();
+      }
+    });
+  }
+
   /* TP and SL (dashed) and the entry zone (dotted) while the card is a signal; nothing otherwise. */
   function syncPriceLines() {
     if (!chart.series) {
@@ -3895,7 +4096,7 @@
     }
     const card = state.tick && state.tick.card;
     const on =
-      card && card.kind === 'signal' && isNum(card.tp) && isNum(card.sl) && isNum(card.zone_low) && isNum(card.zone_high);
+      !positionsOn && card && card.kind === 'signal' && isNum(card.tp) && isNum(card.sl) && isNum(card.zone_low) && isNum(card.zone_high);
     const key = on ? [card.time, card.side, card.tp, card.sl, card.zone_low, card.zone_high].join('|') : '';
     if (key === chart.linesKey) {
       return;
@@ -5063,6 +5264,29 @@
   };
   // «EMA 50 / 100»: off until the reader turns it on ('1' kept in this browser).
   const emaPref = { on: readStore(STORE.ema) === '1' };
+  let positionsOn = readStore(STORE.positions) !== '0';
+
+  function syncPositionToggle() {
+    const button = $('positions-toggle');
+    if (button) {
+      button.setAttribute('aria-pressed', String(positionsOn));
+    }
+    show($('positions-legend'), positionsOn);
+  }
+
+  function togglePositions() {
+    positionsOn = !positionsOn;
+    writeStore(STORE.positions, positionsOn ? '1' : '0');
+    syncPositionToggle();
+    safe(syncPriceLines);
+    safe(refreshFocusedPosition);
+    safe(updateMarkers);
+    requestPositionRedraw();
+    if (positionsOn) {
+      safe(renderPositionStatus);
+      safe(panelTick);
+    }
+  }
 
   function toggleEma() {
     emaPref.on = !emaPref.on;
@@ -5289,7 +5513,7 @@
    */
   const PANEL_EVERY_MS = {
     outcomes: 60000, legs: 120000, swing: 120000, backtest: 1800000, grades: 120000, recent: 60000, today: 60000,
-    e1: 120000, quality: 120000,
+    e1: 120000, quality: 120000, positions: 60000,
   };
   // «Шууд самбар»: the newest announced signals («Сүүлийн дохио», /api/outcomes limit) and today's count from
   // the journal (the same rows as «Дохионы түүх» with «Өнөөдөр» and «Зөвхөн зарласан»).
@@ -5333,7 +5557,8 @@
     e1: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
     // «Дохионы чанар» on «Судалгаа»: GET /api/quality (all time, both sides; S1 is observed only, never announced).
     quality: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
-    legs: { map: new Map(), at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0 },
+    legs: { map: new Map(), recent: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0 },
+    positions: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null },
     swing: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, signalKey: null, viewKey: '', detailsOpen: false },
     bt: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, viewKey: '', helpOpen: false },
     // GET /api/stats "by_grade" (Phase 8): the announced signals' outcomes per stored grade, all time.
@@ -5811,6 +6036,8 @@
       throw new Error('legs: not the expected answer'); // a failure (asked again later), never "no legs"
     }
     const map = panels.legs.map;
+    panels.legs.recent = { feed: body.feed, rows: body.rows };
+    if (!positionsOn) safe(refreshFocusedPosition);
     if (map.size > 5000) {
       map.clear();
     }
@@ -5879,6 +6106,20 @@
     const legs = panels.legs;
     if (panelDue(legs, PANEL_EVERY_MS.legs)) {
       runPanelJob(legs, outcomesUrl('7d', 'all', 'all'), takeLegs);
+    }
+    const positions = panels.positions;
+    // The feed can publish a candle before the journal worker finishes archiving it.
+    const positionData = positions.data;
+    const awaitingArchive = positionData && isNum(panels.candle) &&
+      (positionData.observedAt === null || positionData.observedAt < panels.candle + STEP.M15);
+    if (positionsOn && panelDue(positions, awaitingArchive ? PANEL_AFTER_CLOSE_MS : PANEL_EVERY_MS.positions)) {
+      runPanelJob(positions, '/api/positions', takePositions).then(function () {
+        safe(renderPositionStatus);
+        safe(refreshFocusedPosition);
+        safe(updateMarkers);
+        safe(requestPositionRedraw);
+      });
+      safe(renderPositionStatus);
     }
     // «Шууд самбар»: the three newest announced signals and today's count, asked for on every screen
     // (small answers: limit) so the screen is current the moment it shows.
@@ -6790,7 +7031,7 @@
       return;
     }
     const message = $('recent-msg');
-    const refused = feedMismatch(job.data && job.data.feed);
+    const refused = rowFeedProblem(row, job.data && job.data.feed);
     if (refused) {
       if (message) {
         message.className = 'result is-bad';
@@ -8201,6 +8442,8 @@
   const focus = {
     row: null, lines: [], levels: null, pendingMove: false, suggest: null, autoTf: false, switchedFrom: null, autoTarget: null,
     autoFirst: null, // the first loaded candle before the last automatic switch
+    original: null, serialMissing: false,
+    feed: null,
   };
 
   /*
@@ -8216,6 +8459,7 @@
     const out = {
       side: row.side, time: time, zone_low: row.zone_low, zone_high: row.zone_high, sl: row.sl, tp: row.tp, entry: row.entry,
       sim: null, state: null, netR: null,
+      expires: row.expires_at, origin: row.origin, decidedAt: row.decided_at, uncertainAt: null, score: row.score,
     };
     if ((out.side !== 'BUY' && out.side !== 'SELL') || ![out.time, out.zone_low, out.zone_high, out.sl, out.tp].every(isNum)) {
       return null;
@@ -8224,6 +8468,7 @@
     if (o) {
       out.state = typeof o.state === 'string' ? o.state : null;
       out.netR = isNum(o.net_r) ? o.net_r : null;
+      out.uncertainAt = o.uncertain_time;
       if ([o.fill_price, o.fill_time, o.take_profit, o.stop_loss].every(isNum)) {
         const exited = isNum(o.exit_price) && isNum(o.exit_time) && Boolean(pick(EXIT_WORDS, o.exit_reason));
         out.sim = {
@@ -8235,38 +8480,156 @@
     return out;
   }
 
-  function focusSignal(row, autoTf) {
-    const picked = focusRowOf(row);
+  function positionOverlayRow(picked, focused, observedAt) {
+    if (!picked || !isNum(picked.expires) || picked.expires <= picked.time ||
+        picked.zone_low <= 0 || picked.zone_high < picked.zone_low) {
+      return null;
+    }
+    const sim = picked.sim;
+    const entry = sim ? sim.fill : picked.entry;
+    const tp = sim ? sim.tp : picked.tp;
+    const sl = sim ? sim.sl : picked.sl;
+    if (![entry, tp, sl].every(isNum) || Math.min(entry, tp, sl) <= 0 ||
+        !(picked.side === 'BUY' ? sl < entry && entry < tp : picked.side === 'SELL' && tp < entry && entry < sl)) {
+      return null;
+    }
+    const dispatched = (picked.origin === 'live' || picked.origin === 'late') && isNum(picked.decidedAt)
+      ? Math.max(picked.time, picked.decidedAt) : picked.time;
+    // A recorded fill can be at the candle open, a few seconds before the live dispatch.
+    const zoneStart = sim ? Math.min(dispatched, sim.fillTime) : dispatched;
+    const windowEnd = picked.state === 'uncertain' && isNum(picked.uncertainAt)
+      ? Math.min(picked.expires, Math.max(zoneStart, picked.uncertainAt)) : picked.expires;
+    const zoneEnd = sim ? sim.fillTime : windowEnd;
+    if (zoneEnd < zoneStart || zoneStart < picked.time || zoneStart >= picked.expires || (sim && zoneEnd >= picked.expires)) {
+      return null;
+    }
+    let end = sim ? sim.exitTime : zoneEnd;
+    if (sim && end === null) {
+      if (picked.state === 'uncertain') {
+        end = picked.uncertainAt;
+      } else if (picked.state === 'open') {
+        end = isNum(observedAt) ? Math.max(sim.fillTime, observedAt) : sim.fillTime;
+      }
+    }
+    const start = sim ? sim.fillTime : zoneStart;
+    if (!isNum(end) || end < start) {
+      return null;
+    }
+    let status = sim ? 'симуляц' : 'төлөвлөгөө';
+    if (picked.state === 'no_entry') status = 'оролтгүй';
+    if (picked.state === 'uncertain') status = sim ? 'симуляц · тодорхойгүй' : 'тодорхойгүй';
+    const qualified = picked.score === (picked.side === 'BUY' ? 5 : -5);
+    const label = (picked.side === 'BUY' ? 'Long' : 'Short') + (qualified ? ' · 5/5 · ' : ' · ') + status;
+    const zoneOnly = !sim && (picked.state === 'no_entry' || picked.state === 'uncertain');
+    const position = zoneOnly ? { start: null, end: null, entry: null, tp: null, sl: null } : { start, end, entry, tp, sl };
+    return {
+      ...position, side: picked.side, zoneStart, zoneEnd,
+      zoneLow: picked.zone_low, zoneHigh: picked.zone_high, filled: Boolean(sim), focused, qualified, label,
+    };
+  }
+
+  function takePositions(body) {
+    const feed = body && body.feed;
+    if (!feed || typeof feed.source !== 'string' || !feed.source || typeof feed.symbol !== 'string' || !feed.symbol ||
+        typeof feed.timeframe !== 'string' || !feed.timeframe || !Array.isArray(body.rows) ||
+        (body.observed_at !== null && !isNum(body.observed_at))) {
+      throw new Error('positions: not the expected answer');
+    }
+    const entries = [];
+    for (const row of body.rows) {
+      if (!row || rowFeedProblem(row, feed)) continue;
+      const picked = focusRowOf(row);
+      const box = positionOverlayRow(picked, false, body.observed_at);
+      if (box) entries.push({ id: row.id, picked, box });
+    }
+    if (body.rows.length && !entries.length) throw new Error('positions: no drawable rows in answer');
+    panels.positions.data = { feed, entries, observedAt: body.observed_at };
+  }
+
+  function currentPositionData() {
+    const data = panels.positions.data;
+    return data && data.feed.source === state.source.name && data.feed.symbol === state.source.symbol &&
+      data.feed.timeframe === state.timeframe ? data : null;
+  }
+
+  function chartPositionEntries() {
+    const data = currentPositionData();
+    return data && chart.info && chart.info.source === data.feed.source && chart.info.symbol === data.feed.symbol
+      ? data.entries : [];
+  }
+
+  function positionOverlayRows() {
+    return chartPositionEntries().map(function (item) {
+      return item.picked === focus.row ? { ...item.box, focused: true } : item.box;
+    });
+  }
+
+  function renderPositionStatus() {
+    const job = panels.positions;
+    const data = currentPositionData();
+    let words = '';
+    if (job.error) words = (data ? staleWords(job) + ' · ' : '') + panelErrorText(job.error);
+    else if (!data) words = 'Байрлалуудыг ачаалж байна…';
+    else if (!data.entries.length) {
+      words = data.observedAt === null ? 'Хаагдсан M15 лааны мэдээлэл хүлээж байна.' :
+        'Дараалсан байрлал алга. Дараагийн 5/5 дохиог хүлээж байна.';
+    }
+    setText($('positions-status'), words);
+  }
+
+  function refreshFocusedPosition() {
+    if (focus.original) focusSignal(focus.original, focus.autoTf, true);
+  }
+
+  function focusSignal(row, autoTf, refresh) {
+    let picked = focusRowOf(row);
     if (!picked || !chart.series) {
       return;
     }
-    focus.row = picked;
-    focus.autoTf = Boolean(autoTf);
-    focus.switchedFrom = null;
-    focus.autoTarget = null;
-    focus.autoFirst = null;
-    focus.lines = removeLines(focus.lines);
-    const style = window.LightweightCharts.LineStyle;
-    const prices = [picked.zone_low, picked.zone_high];
-    const sim = picked.sim;
-    if (sim) {
-      addLine(focus.lines, sim.tp, COLOR.historyTp, style.LargeDashed, true, 'TP (симуляц)');
-      addLine(focus.lines, sim.sl, COLOR.historySl, style.LargeDashed, true, 'SL (симуляц)');
-      addLine(focus.lines, sim.fill, COLOR.history, style.Solid, true, 'Орсон');
-      prices.push(sim.tp, sim.sl, sim.fill);
-      if (sim.exit !== null) {
-        prices.push(sim.exit);
-      }
-    } else {
-      addLine(focus.lines, picked.tp, COLOR.historyTp, style.LargeDashed, true, 'TP (жишиг)');
-      addLine(focus.lines, picked.sl, COLOR.historySl, style.LargeDashed, true, 'SL (жишиг)');
-      prices.push(picked.tp, picked.sl);
+    focus.original = row;
+    const data = positionsOn && currentPositionData();
+    const match = data && !rowFeedProblem(row, data.feed) && data.entries.find(item =>
+      item.picked.side === picked.side && item.picked.time === picked.time && (!row.id || item.id === row.id));
+    focus.serialMissing = positionsOn && !match;
+    if (match) picked = match.picked;
+    if (!positionsOn && !isNum(row.signal_time)) {
+      const recent = panels.legs.recent;
+      const journal = recent && recent.feed && recent.rows.find(item => item && item.side === picked.side &&
+        item.signal_time === picked.time && !rowFeedProblem(item, recent.feed));
+      if (journal) picked = focusRowOf(journal) || picked;
     }
-    addLine(focus.lines, picked.zone_high, COLOR.history, style.Dotted, false, '');
-    addLine(focus.lines, picked.zone_low, COLOR.history, style.Dotted, false, '');
-    focus.levels = { min: Math.min.apply(null, prices), max: Math.max.apply(null, prices) };
-    focus.pendingMove = true;
+    focus.row = picked;
+    focus.feed = { source: row.source || state.source.name, symbol: row.source_symbol || state.source.symbol };
+    if (!refresh) {
+      focus.autoTf = Boolean(autoTf);
+      focus.switchedFrom = null;
+      focus.autoTarget = null;
+      focus.autoFirst = null;
+    }
+    focus.lines = removeLines(focus.lines);
+    focus.levels = null;
+    if (!positionsOn) {
+      const style = window.LightweightCharts.LineStyle;
+      const prices = [picked.zone_low, picked.zone_high];
+      const sim = picked.sim;
+      if (sim) {
+        addLine(focus.lines, sim.tp, COLOR.historyTp, style.LargeDashed, true, 'TP (симуляц)');
+        addLine(focus.lines, sim.sl, COLOR.historySl, style.LargeDashed, true, 'SL (симуляц)');
+        addLine(focus.lines, sim.fill, COLOR.history, style.Solid, true, 'Орсон');
+        prices.push(sim.tp, sim.sl, sim.fill);
+        if (sim.exit !== null) prices.push(sim.exit);
+      } else {
+        addLine(focus.lines, picked.tp, COLOR.historyTp, style.LargeDashed, true, 'TP (жишиг)');
+        addLine(focus.lines, picked.sl, COLOR.historySl, style.LargeDashed, true, 'SL (жишиг)');
+        prices.push(picked.tp, picked.sl);
+      }
+      addLine(focus.lines, picked.zone_high, COLOR.history, style.Dotted, false, '');
+      addLine(focus.lines, picked.zone_low, COLOR.history, style.Dotted, false, '');
+      focus.levels = { min: Math.min.apply(null, prices), max: Math.max.apply(null, prices) };
+    }
+    if (!refresh) focus.pendingMove = true;
     safe(updateMarkers); // the fill and the exit as points on their candles
+    safe(requestPositionRedraw);
     focusAfterLoad();
     safe(markFocusedRows);
   }
@@ -8279,7 +8642,7 @@
     const row = focus.row;
     const tf = chart.loadedTf;
     const list = [];
-    if (!row || !tf) {
+    if (!row || !tf || focus.serialMissing) {
       return list;
     }
     const inLog = log.some(function (item) { return item && item.side === row.side && item.time === row.time; });
@@ -8315,6 +8678,9 @@
       focus.lines = removeLines(focus.lines);
     }
     focus.row = null;
+    focus.feed = null;
+    focus.original = null;
+    focus.serialMissing = false;
     focus.levels = null;
     focus.pendingMove = false;
     focus.suggest = null;
@@ -8323,6 +8689,7 @@
     focus.autoTarget = null;
     focus.autoFirst = null;
     safe(updateMarkers);
+    safe(requestPositionRedraw);
     renderFocusBar();
     safe(markFocusedRows);
   }
@@ -8408,10 +8775,13 @@
       return;
     }
     const now = estimatedNow();
-    let text = 'Түүхийн дохио: ' + row.side + ' · ' + fmtStamp(row.time, now) + ' · орох бүс ' + fmtPrice(row.zone_low) + EN_DASH +
-      fmtPrice(row.zone_high);
+    let text = 'Түүхийн дохио: ' + row.side + ' · ' + fmtStamp(row.time, now);
+    if (!focus.serialMissing) text += ' · орох бүс ' + fmtPrice(row.zone_low) + EN_DASH + fmtPrice(row.zone_high);
     const sim = row.sim;
-    if (sim) {
+    if (focus.serialMissing) {
+      text += currentPositionData() ? ' · Графикт ачаалсан дараалсан байрлалуудын дунд энэ дохио алга.' :
+        ' · Дараалсан байрлалын мэдээлэл хүлээгдэж байна.';
+    } else if (sim) {
       text +=
         ' · орсон ' + fmtPrice(sim.fill) + ' (' + fmtStamp(sim.fillTime, now) + ') · TP ' + fmtPrice(sim.tp) + ' · SL ' +
         fmtPrice(sim.sl) + ' (орсон үнээс)' +
@@ -12762,6 +13132,8 @@
         }
       });
       on('forecast-toggle', 'click', toggleForecast);
+      on('positions-toggle', 'click', togglePositions);
+      syncPositionToggle();
       on('ema-toggle', 'click', toggleEma); // «EMA 50 / 100»: lines over the candles, a view only
       // The chart layers «Бүс» .. «Идэвхтэй цаг (Kill zone)»: each button turns its layer on or off (a view only).
       on('chart-layers', 'click', function (event) {

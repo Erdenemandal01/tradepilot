@@ -293,7 +293,7 @@ def test_a_schema_2_file_is_backed_up_then_gets_the_shadow_tables_once(tmp_path)
     assert dump(journal.backup) == original  # the untouched schema-2 file
     journal.close()
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5  # 2 -> 5 (shadow tables, grades, diagnostics)
+        assert db.execute("PRAGMA user_version").fetchone()[0] == jr.SCHEMA_VERSION
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"shadow_outcomes", "meta"} <= tables
         assert db.execute("SELECT COUNT(*) FROM shadow_outcomes").fetchone()[0] == 0  # nothing back-filled
@@ -326,7 +326,7 @@ def test_a_failed_schema_3_step_leaves_the_schema_2_file_as_it_was(tmp_path, mon
         assert "shadow_outcomes" not in tables and "meta" not in tables
 
 
-def test_a_schema_1_file_goes_to_3_in_one_step_with_one_backup(tmp_path):
+def test_a_schema_1_file_migrates_in_one_step_with_one_backup(tmp_path):
     path = tmp_path / "signals.db"
     v1_file(path)
     journal = jr.Journal(path, BINANCE)
@@ -335,7 +335,7 @@ def test_a_schema_1_file_goes_to_3_in_one_step_with_one_backup(tmp_path):
     journal.close()
     assert len([p for p in tmp_path.iterdir() if "-backup-" in p.name]) == 1
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == jr.SCHEMA_VERSION
 
 
 def test_api_outcomes_carries_the_shadow_block_and_api_state_never_does(site):

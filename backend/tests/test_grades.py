@@ -79,7 +79,7 @@ def test_a_schema_3_file_is_backed_up_then_its_rows_become_legacy_b(tmp_path):
     assert started is not None
     journal.close()
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == jr.SCHEMA_VERSION
         assert db.execute("SELECT value FROM meta WHERE key = 'shadow.E1.started_at'").fetchone()[0] == "1.0"  # kept
 
 

@@ -140,6 +140,14 @@ def v4_file(path) -> None:
         db.execute("PRAGMA user_version = 4")
 
 
+def v5_file(path) -> None:
+    v4_file(path)
+    with sqlite3.connect(path) as db:
+        for sql, args in jr._V5_STEPS:
+            db.execute(sql, args)
+        db.execute("PRAGMA user_version = 5")
+
+
 def everything(path) -> dict[str, Any]:
     found = dump(path)
     with sqlite3.connect(path) as db:
@@ -150,8 +158,8 @@ def everything(path) -> dict[str, Any]:
     return found
 
 
-@pytest.mark.parametrize("version, build", [(1, v1_file), (2, v2_file), (3, v3_file), (4, v4_file)])
-def test_every_older_file_goes_to_schema_5_with_one_backup_and_no_back_fill(tmp_path, version, build):
+@pytest.mark.parametrize("version, build", [(1, v1_file), (2, v2_file), (3, v3_file), (4, v4_file), (5, v5_file)])
+def test_every_older_file_migrates_with_one_backup_and_no_back_fill(tmp_path, version, build):
     path = tmp_path / "signals.db"
     build(path)
     original = dump(path)
@@ -164,10 +172,11 @@ def test_every_older_file_goes_to_schema_5_with_one_backup_and_no_back_fill(tmp_
     assert journal.s1_evaluation() is None
     journal.close()
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == jr.SCHEMA_VERSION == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == jr.SCHEMA_VERSION
         columns = [r[1] for r in db.execute("PRAGMA table_info(signal_diagnostics)")]
         assert columns == ["source", "source_symbol", "timeframe", "id", *jr.DIAG_COLUMNS]
         assert db.execute("SELECT COUNT(*) FROM signal_diagnostics").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM position_candles").fetchone()[0] == 0
         keys = {r[0] for r in db.execute("SELECT key FROM meta")}
         assert not keys & {jr.DIAG_STARTED_KEY, jr.S1_STARTED_KEY, jr.S1_EVALUATION_KEY}
     after = everything(path)
@@ -211,11 +220,11 @@ def test_a_failed_schema_5_step_leaves_the_schema_4_file_as_it_was(tmp_path, mon
         assert "signal_diagnostics" not in tables
 
 
-def test_a_file_newer_than_schema_5_is_refused(tmp_path):
+def test_a_file_newer_than_the_current_schema_is_refused(tmp_path):
     path = tmp_path / "signals.db"
     with sqlite3.connect(path) as db:
-        db.execute("PRAGMA user_version = 6")
-    with pytest.raises(RuntimeError, match="schema 6"):
+        db.execute(f"PRAGMA user_version = {jr.SCHEMA_VERSION + 1}")
+    with pytest.raises(RuntimeError, match=f"schema {jr.SCHEMA_VERSION + 1}"):
         jr.Journal(path, BINANCE).rows()
 
 

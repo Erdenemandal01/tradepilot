@@ -853,6 +853,14 @@ def create_app(
             "by_grade": grades,
         }
 
+    @api.get("/positions")
+    def positions() -> dict[str, Any]:
+        """The chart's sequential TP/SL positions, with one pending entry or filled trade at a time."""
+        try:
+            return journal.positions(feed.now(), settings.outcome_cost_usd)
+        except sqlite3.Error as error:
+            raise journal_unavailable(error) from None
+
     @api.get("/outcomes")
     def outcomes(
         period: str = "7d", side: str = "all", origin: str = "all", limit: int | None = None, before: str | None = None

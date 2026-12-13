@@ -13,7 +13,7 @@ from backend.app import main
 from backend.app import journal as jr
 from backend.app.core.signal import BUY
 from backend.tests.test_journal import decision
-from backend.tests.test_outcomes_web import ORIGIN, SUMMARY, check, open_market, wait_for
+from backend.tests.test_outcomes_web import ORIGIN, SUMMARY, check, open_market, settled_rows, wait_for
 from backend.tests.test_web import site  # noqa: F401 - the fixture
 
 
@@ -60,7 +60,7 @@ def test_outcomes_can_be_limited_to_the_announced_signals(site):
     s = site()
     s.load()
     journal: jr.Journal = s.app.state.journal
-    rows = wait_for(lambda: journal.rows())
+    rows = settled_rows(journal)
     member = s.member()
     every = member.get("/api/outcomes", params={"period": "all", "side": "all", "origin": "all"}).json()
     announced = member.get("/api/outcomes", params={"period": "all", "side": "all", "origin": "announced"}).json()
