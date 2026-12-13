@@ -927,6 +927,8 @@
     if (snap.source && typeof snap.source === 'object') {
       if (state.source.name && (snap.source.name !== state.source.name || snap.source.symbol !== state.source.symbol)) {
         resetPositionFeed(true);
+        resetRangeConeRequest();
+        safe(syncRangeCone);
         safe(clearFocus);
         state.tick = null;
         safe(requestCandles);
@@ -2946,6 +2948,7 @@
     safe(syncEma); // «EMA 50 / 100» over these candles (a new interval, a reload, another display zone)
     safe(syncAnalysisZones); // the zones of this interval («Зах зээлийн шинжилгээ»), now that its candles are here
     safe(focusAfterLoad); // an old signal asked for on another timeframe: move to it now
+    safe(syncRangeCone);
   }
 
   function rememberBar(bar) {
@@ -3116,6 +3119,7 @@
     }
     safe(updatePriceLabel);
     safe(syncEma); // the forming candle moved, or one closed: the lines' newest point follows it
+    safe(syncRangeCone);
   }
 
   // ------------------------------------------------- the chart's own candle stream
@@ -4533,6 +4537,231 @@
     failed: 'тооцоолж чадсангүй',
     waiting: 'шинэ лааны таамгийг хүлээж байна',
   };
+
+  // The H1 range cone uses the same source as the candles. Its projected time slots
+  // belong to a hidden line series, so they cannot enter OHLC, volume or signal data.
+  const rangeCone = {
+    on: false, slots: null, drawn: null, slotKey: '', update: null, focusNext: false,
+    priorRange: null, coneRange: null,
+    job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0 },
+  };
+  const CONE_BANDS = [
+    ['p025', 'p975', 'rgba(87,143,193,0.18)', '#739dbe'],
+    ['p10', 'p90', 'rgba(55,161,201,0.23)', '#6ab5d3'],
+    ['p25', 'p75', 'rgba(43,185,153,0.35)', '#79d9c1'],
+  ];
+
+  function readRangeCone(body) {
+    if (!body || !body.feed || body.feed.source !== state.source.name || body.feed.symbol !== state.source.symbol ||
+        body.feed.timeframe !== 'H1' || typeof body.available !== 'boolean' || body.horizon_hours !== 24 ||
+        !Number.isInteger(body.samples) || body.samples < 0) throw new Error('range cone: incompatible response');
+    if (!body.available) return body;
+    if (!Number.isSafeInteger(body.as_of) || body.as_of % 3600 !== 0 || !isNum(body.anchor) || body.anchor <= 0 ||
+        body.samples < 30 || !Array.isArray(body.points) || body.points.length !== 25 || !Array.isArray(body.targets)) {
+      throw new Error('range cone: incomplete forecast');
+    }
+    for (const [h, p] of body.points.entries()) {
+      if (!p || p.hour !== h || p.time !== body.as_of + h * 3600) throw new Error('range cone: invalid time');
+      const q = [p.p025, p.p10, p.p25, p.p50, p.p75, p.p90, p.p975];
+      if (q.some((v, i) => !isNum(v) || v <= 0 || (i && v < q[i - 1]) || (!h && v !== body.anchor))) {
+        throw new Error('range cone: invalid quantiles');
+      }
+    }
+    const end = body.points[24], sides = new Set();
+    for (const t of body.targets) {
+      if (!t || sides.has(t.side) || !['lower', 'upper'].includes(t.side) ||
+          t.price !== (t.side === 'upper' ? end.p90 : end.p10) ||
+          (t.side === 'upper' ? t.price <= body.anchor : t.price >= body.anchor) ||
+          t.total !== body.samples || !Number.isInteger(t.hits) || t.hits < 0 || t.hits > t.total ||
+          !isNum(t.probability) || Math.abs(t.probability - t.hits / t.total) > 0.000001) {
+        throw new Error('range cone: invalid touch count');
+      }
+      sides.add(t.side);
+    }
+    return body;
+  }
+
+  function drawRangeCone(target) {
+    const data = rangeCone.drawn;
+    if (!data) return;
+    const scale = chart.api.timeScale();
+    const xs = data.points.map(p => scale.timeToCoordinate(toChartTime(p.time)));
+    if (!xs.every(isNum)) return;
+    target.useMediaCoordinateSpace(({context: ctx}) => {
+      const trace = (values, reverse, begin) => {
+        for (let i = 0; i < values.length; i++) {
+          const j = reverse ? values.length - 1 - i : i;
+          if (!i && begin) ctx.moveTo(xs[j], values[j]); else ctx.lineTo(xs[j], values[j]);
+        }
+      };
+      const ys = key => data.points.map(p => chart.series.priceToCoordinate(p[key]));
+      ctx.save();
+      for (const [low, high, fill, border] of CONE_BANDS) {
+        const bottom = ys(low), top = ys(high);
+        if (!top.every(isNum) || !bottom.every(isNum)) continue;
+        ctx.beginPath();
+        trace(top, false, true);
+        trace(bottom, true, false);
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      const median = ys('p50');
+      if (median.every(isNum)) {
+        ctx.beginPath();
+        trace(median, false, true);
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = '#c2e8e0';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
+  }
+
+  function initRangeCone() {
+    const LWC = window.LightweightCharts;
+    rangeCone.slots = chart.api.addSeries(LWC.LineSeries, {
+      visible: false, lastValueVisible: false, priceLineVisible: false, autoscaleInfoProvider: () => null,
+    });
+    const renderer = {draw: drawRangeCone};
+    const views = [{zOrder: () => 'bottom', renderer: () => renderer}];
+    chart.series.attachPrimitive({
+      attached: p => { rangeCone.update = p.requestUpdate; },
+      detached: () => { rangeCone.update = null; },
+      paneViews: () => views,
+      autoscaleInfo: (from, to) => {
+        const data = rangeCone.drawn;
+        if (!data) return null;
+        const start = chart.api.timeScale().timeToIndex(toChartTime(data.as_of), false);
+        if (!isNum(start)) return null;
+        const visible = data.points.filter(p => start + p.hour >= Math.floor(from) && start + p.hour <= Math.ceil(to));
+        return visible.length ? {priceRange: {minValue: Math.min(...visible.map(p => p.p025)),
+          maxValue: Math.max(...visible.map(p => p.p975))}} : null;
+      },
+    });
+  }
+
+  function plotRangeCone(data) {
+    if (!rangeCone.slots) {
+      if (!data || !chart.api || !chart.series) return;
+      initRangeCone();
+    }
+    const key = data ? data.as_of + '|' + chart.shift : '';
+    const scale = chart.api.timeScale();
+    const changed = rangeCone.drawn !== data || rangeCone.slotKey !== key;
+    if (!changed && !rangeCone.focusNext) return;
+    const previous = scale.getVisibleLogicalRange();
+    if (changed) {
+      rangeCone.drawn = data;
+      if (key !== rangeCone.slotKey) {
+        rangeCone.slotKey = key;
+        rangeCone.slots.setData(data ? data.points.map(p => ({time: toChartTime(p.time), value: p.p50})) : []);
+        if (!data && previous && rangeCone.coneRange) {
+          // A user who has panned/zoomed since opening the cone keeps that view.
+          const unchanged = Math.abs(previous.from - rangeCone.coneRange.from) < 1 &&
+            Math.abs(previous.to - rangeCone.coneRange.to) < 1;
+          scale.setVisibleLogicalRange(unchanged ? rangeCone.priorRange : previous);
+          rangeCone.priorRange = rangeCone.coneRange = null;
+          rangeCone.focusNext = rangeCone.on && unchanged;
+        }
+      }
+      if (rangeCone.update) rangeCone.update();
+    }
+    if (data && rangeCone.focusNext && previous && scale.width() > 0) {
+      const end = scale.timeToIndex(toChartTime(data.points[24].time), false);
+      if (isNum(end)) {
+        const width = Math.max(48, Math.min(120, previous.to - previous.from));
+        rangeCone.priorRange = previous;
+        rangeCone.coneRange = {from: end + 2 - width, to: end + 2};
+        scale.setVisibleLogicalRange(rangeCone.coneRange);
+        rangeCone.focusNext = false;
+      }
+    }
+  }
+
+  const CONE_REASONS = {
+    insufficient_history: '24 цагийн тасралтгүй түүхэн цонх хүрэлцэхгүй байна',
+    invalid_history: 'Цагийн лааны өгөгдөл бүрэн бус байна.',
+    unavailable: 'Эх үүсвэрээс цагийн лаа авах боломжгүй байна.',
+    warming_up: 'Цагийн лааны түүх ачаалж байна.',
+    stale: 'Цагийн лааны мэдээлэл хоцорсон.',
+  };
+
+  function syncRangeCone() {
+    const on = rangeCone.on;
+    const button = $('range-cone-toggle');
+    if (button) {
+      button.disabled = !on && !tfSupported('H1');
+      button.setAttribute('aria-pressed', String(on));
+    }
+    show($('range-cone-summary'), on);
+    const job = rangeCone.job, data = job.data;
+    let status = '', drawn = null;
+    if (on) {
+      const bars = chart.bars;
+      const last = bars[bars.length - 1];
+      const closed = last && last.closed === false ? bars[bars.length - 2] : last;
+      if (job.error) status = panelErrorText(job.error);
+      else if (state.lost || (state.tick && ['late', 'down'].includes(state.tick.feed))) status = 'Ханшийн мэдээлэл хоцорсон.';
+      else if (!data) status = '24 цагийн хүрээг тооцоолж байна…';
+      else if (!data.available) {
+        status = CONE_REASONS[data.reason] || '24 цагийн хүрээ бэлэн болоогүй байна.';
+        if (data.reason === 'insufficient_history') status += ' (' + data.samples + '/30).';
+      } else if (chart.loadedTf !== 'H1' || chart.tf !== 'H1' || !chart.info || !closed || closed.closed === false ||
+          chart.info.source !== data.feed.source || chart.info.symbol !== data.feed.symbol ||
+          state.source.name !== data.feed.source || state.source.symbol !== data.feed.symbol || chart.stale ||
+          data.as_of !== closed.time + 3600 || closed.close !== data.anchor ||
+          nowSeconds() < data.as_of || nowSeconds() >= data.as_of + 3600) {
+        status = 'Хамгийн сүүлийн хаагдсан H1 лааны хүрээг хүлээж байна.';
+      } else {
+        drawn = data;
+        status = '24 цагийн дараах хаалтын хүрээ · ' + fmtDateTime(data.points[24].time) + ' ' + tzText() +
+          ' · ' + data.samples + ' түүхэн өдрийн тархалт';
+      }
+    }
+    plotRangeCone(drawn);
+    setText($('range-cone-status'), status);
+    show($('range-cone-ranges'), Boolean(drawn));
+    show($('range-cone-targets'), Boolean(drawn && drawn.targets.length));
+    show($('range-cone-check'), Boolean(drawn && drawn.feed.source === 'binance' && drawn.feed.symbol === 'XAUUSDT'));
+    if (drawn) {
+      const end = drawn.points[24];
+      for (const [coverage, lo, hi] of [[50,'p25','p75'], [80,'p10','p90'], [95,'p025','p975']]) {
+        setText($('cone-range-' + coverage), fmtPrice(end[lo]) + '–' + fmtPrice(end[hi]));
+      }
+      setText($('cone-median'), fmtPrice(end.p50));
+      setText($('range-cone-targets'), '24 цагт нэг удаа ч болов хүрсэн түүхэн давтамж · ' + drawn.targets.map(t =>
+        (t.side === 'upper' ? 'Дээд ' : 'Доод ') + fmtPrice(t.price) + ' — ' +
+        fmtPct(t.probability) + ' (' + t.hits + '/' + t.total + ')').join(' · '));
+    }
+  }
+
+  function resetRangeConeRequest() {
+    const job = rangeCone.job;
+    Object.assign(job, {seq: job.seq + 1, at: 0, busy: false, data: null, retryAt: 0, error: null});
+  }
+
+  function pollRangeCone() {
+    if (!rangeCone.on) return;
+    syncRangeCone();
+    const job = rangeCone.job;
+    if (!state.source.name || !panelDue(job, 15000)) return;
+    return runPanelJob(job, '/api/range-cone', body => { job.data = readRangeCone(body); }).then(syncRangeCone);
+  }
+
+  function toggleRangeCone() {
+    if (!rangeCone.on && !tfSupported('H1')) return;
+    rangeCone.on = !rangeCone.on;
+    resetRangeConeRequest();
+    rangeCone.focusNext = rangeCone.on;
+    if (rangeCone.on && chart.tf !== 'H1') pickTimeframe('H1');
+    syncRangeCone();
+    if (rangeCone.on) pollRangeCone();
+  }
   const FORECAST_MORE = {
     no_model: ' Сургах тушаал: python -m backend.scripts.train_forecast. Дараа нь вэб аппыг дахин асаана.',
     not_enough_candles: ' Таамаг гаргахад урт, тасралтгүй M15 түүх хэрэгтэй.',
@@ -5493,6 +5722,7 @@
     if (!tfSupported(tf) || (tf === chart.tf && (chart.loadedTf === tf || chart.loading))) {
       return;
     }
+    if (rangeCone.on && tf !== 'H1') toggleRangeCone();
     chart.tf = tf;
     resetPositionFeed();
     writeStore(STORE.tf, tf);
@@ -6158,6 +6388,7 @@
       runPanelJob(legs, outcomesUrl('7d', 'all', 'all'), takeLegs);
     }
     pollPositionStudy();
+    pollRangeCone();
     // «Шууд самбар»: the three newest announced signals and today's count, asked for on every screen
     // (small answers: limit) so the screen is current the moment it shows.
     const recent = panels.recent;
@@ -13319,6 +13550,7 @@
         }
       });
       on('forecast-toggle', 'click', toggleForecast);
+      on('range-cone-toggle', 'click', toggleRangeCone);
       on('positions-toggle', 'click', togglePositions);
       on('chart-signal-strip', 'click', handleSignalPick);
       syncPositionToggle();

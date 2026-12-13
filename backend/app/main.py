@@ -896,6 +896,11 @@ def create_app(
         except ValueError as error:
             raise HTTPException(status_code=400, detail="unsupported analysis timeframe") from error
 
+    @api.get("/range-cone")
+    def range_cone() -> dict[str, Any]:
+        """Hourly closing-price bands and historical target touches over the next 24 hours."""
+        return timeframe_positions.range_cone()
+
     @api.get("/outcomes")
     def outcomes(
         period: str = "7d", side: str = "all", origin: str = "all", limit: int | None = None, before: str | None = None

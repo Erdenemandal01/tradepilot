@@ -162,6 +162,9 @@
 <span class="swatch swatch-forecast" aria-hidden="true"></span>
 <span>Туршилтын таамаг</span>
 </button>
+<button type="button" id="range-cone-toggle" class="tool-btn" aria-pressed="false" aria-controls="range-cone-summary" title="1 цагийн графикт дараагийн 24 цагийн боломжит хаалтын хүрээг харуулах">
+<span class="swatch swatch-cone" aria-hidden="true"></span><span>24 цагийн хүрээ</span>
+</button>
 <button type="button" id="ema-toggle" class="tool-btn ema-toggle" aria-pressed="false" aria-describedby="ema-note" title="Харагдаж буй интервалын лааны хаалтаас EMA 50 (улаан), EMA 100 (цэнхэр) шугамыг тооцож зурна. Сүүлийн цэг нь бүрэлдэж буй лаатай хамт хөдөлж, лаа хаагдахад тогтоно. Шугам нь хаалтын ханшийн дундаж: худалдан авагч, худалдагчийг тусад нь хэмждэггүй. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
 <span class="swatch swatch-ema" aria-hidden="true"></span>
 <span>EMA 50 / 100</span>
@@ -222,6 +225,17 @@
 </div>
 <p id="chart-signal-status" class="chart-signal-status" role="status" hidden></p>
 <p id="positions-status" class="positions-status" role="status" hidden></p>
+<section id="range-cone-summary" class="range-cone-summary" aria-label="24 цагийн үнийн хүрээ" hidden>
+<p id="range-cone-status" role="status"></p>
+<div id="range-cone-ranges" class="range-cone-ranges" hidden>
+<span class="cone-band-inner">50% <b id="cone-range-50"></b></span>
+<span class="cone-band-mid">80% <b id="cone-range-80"></b></span>
+<span class="cone-band-outer">95% <b id="cone-range-95"></b></span>
+<span>Медиан <b id="cone-median"></b></span>
+</div>
+<p id="range-cone-targets" hidden></p>
+<p id="range-cone-check" hidden>Binance XAUUSDT · 2026.09.01–12.12-ны 00:00 UTC шалгалтад 80% хүрээнд 103 хаалтын 75 нь багтсан (72.8%).</p>
+</section>
 <div id="focus-bar" class="focus-bar" role="status" hidden>
 <span id="focus-text" class="focus-text"></span>
 <button type="button" id="focus-switch" class="btn btn-small" hidden>M15 руу шилжих</button>

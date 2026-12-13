@@ -1535,6 +1535,31 @@ button {
   font-size: 12px;
 }
 
+.swatch-cone {
+  width: 14px;
+  height: 10px;
+  background: linear-gradient(to right, #27617c, #62d3ba);
+  clip-path: polygon(0 50%, 100% 0, 100% 100%);
+}
+.range-cone-summary {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-left: 2px solid #62a9ce;
+  background: var(--panel);
+  font-size: 12px;
+}
+.range-cone-summary p { margin: 0; }
+.range-cone-ranges:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 15px;
+  margin: 5px 0;
+  font-variant-numeric: tabular-nums;
+}
+.cone-band-inner { color: #87e2ce; }
+.cone-band-mid { color: #7dc4e2; }
+.cone-band-outer { color: #92adc6; }
+
 .chart-signal-strip {
   display: flex;
   flex-wrap: wrap;

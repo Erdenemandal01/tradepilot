@@ -576,6 +576,12 @@ H1 by default) are kept in the browser's local storage. Choosing quickly is
 safe: every load carries a number and only the newest one may fill the chart,
 and only the newest choice's chart stream is drawn.
 
+## 24-hour price range (`GET /api/range-cone`)
+
+This authenticated endpoint serves a cached empirical distribution for the chart feed, starting at the last closed H1 candle. Every response identifies the feed, its symbol and H1 interval. On success, `as_of` is the UTC close time, `anchor` its closing price, and `samples` the number of complete 24-hour historical windows used. The 25 `points` contain elapsed hours 0–24, UTC times, and price quantiles `p025, p10, p25, p50, p75, p90, p975`. The `targets` use the terminal 80% interval boundaries and contain the target price, side, number of historical touches, sample count and observed frequency from 0 to 1. If data is stale, missing or insufficient, `available` is false and the chart shows the reason.
+
+The H1 control draws a fan on the time axis and lists the day-end bands and touch rates. The feature uses the active feed's OHLC history. The existing four-candle M15 forecast and shared paper positions run independently. [Walk-forward evaluation](reports/2026-12-13-range-cone.md)
+
 ## The forecast (`prediction` in `GET /api/state`)
 
 A forecast of the next four M15 closes, shown beside the signals. It never
