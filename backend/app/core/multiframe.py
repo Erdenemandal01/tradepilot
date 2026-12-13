@@ -14,9 +14,9 @@ from backend.app.core import simulate as sim
 from backend.app.core import structure
 from backend.app.core.pricecheck import probably_closed
 
-ENTRY_TIMEFRAMES = ("M1", "M5", "M15")
-CONTEXT_TIMEFRAMES = ("M30", "H1", "H4")
-TIMEFRAMES = ENTRY_TIMEFRAMES + CONTEXT_TIMEFRAMES
+TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1", "H4")
+ENTRY_TIMEFRAMES = TIMEFRAMES[:4]
+CONTEXT_TIMEFRAMES = TIMEFRAMES[3:]  # M30 also confirms entries on shorter intervals.
 _OHLC = ("open", "high", "low", "close")
 ATR_STOP = "atr"
 SWING_STOP = "confirmed_swing"
@@ -101,11 +101,13 @@ def prepare(frames: dict[str, pd.DataFrame], *, now: int) -> dict[str, ScoredFra
     return result
 
 
-def _context(frames: dict[str, ScoredFrame], at: int, side: str) -> dict[str, int] | None:
+def _context(frames: dict[str, ScoredFrame], at: int, side: str, entry_step: int) -> dict[str, int] | None:
     votes = {}
     aligned = False
     for tf in CONTEXT_TIMEFRAMES:
         frame = frames[tf]
+        if frame.step <= entry_step:
+            continue
         score = frame.score_at(at // frame.step * frame.step)
         if score is None:
             return None
@@ -180,15 +182,20 @@ def bootstrap_legacy(row: dict[str, Any], observed_at: int) -> dict[str, Any]:
 def replay(
     frames: dict[str, ScoredFrame], *, now: int, checkpoint: dict[str, Any] | None = None,
     cost_usd: float = 0.0, can_enter: Callable[[int], bool] | None = None, stop_policy: str = DEFAULT_STOP,
+    entry_timeframes: tuple[str, ...] = ENTRY_TIMEFRAMES,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Settle the previous minute before considering signals at its close.
 
     Each timeframe gets one chance when its qualification becomes true. Signals suppressed by
-    an occupied slot are consumed. Simultaneous fresh episodes prefer M15, then M5, then M1.
+    an occupied slot are consumed. Simultaneous fresh episodes prefer the longest eligible interval.
+    Historical comparisons can restrict the eligible intervals without changing their context votes.
     The checkpoint and every changed row are committed together by the caller.
     """
     if stop_policy not in (ATR_STOP, SWING_STOP, TIMEFRAME_STOP):
         raise ValueError("unknown stop policy")
+    if any(tf not in ENTRY_TIMEFRAMES for tf in entry_timeframes):
+        raise ValueError("unsupported entry timeframe")
+    priority = [tf for tf in reversed(ENTRY_TIMEFRAMES) if tf in entry_timeframes]
     checkpoint = checkpoint or {}
     at = checkpoint.get("at")
     active = checkpoint.get("active")
@@ -215,13 +222,13 @@ def replay(
             if at is not None and minute_open != at:
                 episodes.clear()
             at = minute_open + sim.FINE_SECONDS
-            for tf in reversed(ENTRY_TIMEFRAMES):
+            for tf in priority:
                 frame = frames[tf]
                 if at % frame.step:
                     continue
                 score = frame.score_at(at)
                 side = sg.BUY if score == len(sg.CONDITION_IDS) else sg.SELL if score == -len(sg.CONDITION_IDS) else None
-                context = _context(frames, at, side) if side and not probably_closed(at) else None
+                context = _context(frames, at, side, frame.step) if side and not probably_closed(at) else None
                 if context is None or (can_enter is not None and not can_enter(at)):
                     episodes.pop(tf, None)
                     continue

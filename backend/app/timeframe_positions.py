@@ -231,8 +231,8 @@ class TimeframePositions:
                 checkpoint = self._checkpoint(db)
                 cursor = checkpoint.get("at") if checkpoint else None
                 if self._failed and now < self._started + PUBLISH_GRACE:
-                    # At startup the main feed may still be loading its M15 history. Don't
-                    # permanently consume simultaneous M1/M5 episodes before M15 can compete.
+                    # Let higher-interval histories arrive before permanently consuming
+                    # simultaneous lower-interval episodes in the shared slot.
                     watermark = min(watermark, cursor or 0)
                     self._next_store_check = self._started + PUBLISH_GRACE
                 through = now

@@ -60,7 +60,7 @@ Binance USDⓈ-M XAUUSDT-ийн 2026 оны 7–11 сарын нийт 220,320 �
 from pathlib import Path
 import pandas as pd
 from backend.app.core import candles, multiframe
-from backend.scripts.compare_timeframe_stops import metrics
+from backend.scripts.compare_timeframe_stops import STUDY_ENTRY_TIMEFRAMES, metrics
 
 folder = Path("data/research-sl-20261213")
 warm = pd.read_csv(folder / "XAUUSDT-M1.csv")
@@ -71,6 +71,19 @@ frames = {tf: candles.aggregate(history, "M1", tf) for tf in multiframe.TIMEFRAM
 prepared = multiframe.prepare({**frames, "M1": history}, now=end)
 for policy in (multiframe.SWING_STOP, multiframe.TIMEFRAME_STOP, multiframe.ATR_STOP):
     rows, _ = multiframe.replay(prepared, now=end, checkpoint={"at": start - 60},
-                                can_enter=lambda at: start <= at < end, cost_usd=0.30, stop_policy=policy)
+                                can_enter=lambda at: start <= at < end, cost_usd=0.30, stop_policy=policy,
+                                entry_timeframes=STUDY_ENTRY_TIMEFRAMES)
     print(policy, metrics(rows))
+```
+
+## 30 минутын оролт
+
+30м дээр урьдчилан сонгосон SL нь орсон үнээс 1.5 ATR, TP нь 2 ATR. Дээрх 12 өдрийн өгөгдөлд 1ц, 4ц-ийн чиглэлээр батлагдсан 30м-ийн 27 шинэ дохионоос нэг байрлалын хязгаарын дагуу 11 нь симуляцад орсон. Таван Long байрлалын нэг нь TP, дөрөв нь SL хүрсэн. Зургаан Short байрлалын гурав нь TP, гурав нь SL хүрсэн. Зардлын дараах дундаж −0.165R байв.
+
+Дээр бэлдсэн лаан дээр дөрвөн хугацаа нэг байрлал хуваалцах одоогийн дүрмээр уг дүнг давтаж болно.
+
+```python
+rows, _ = multiframe.replay(prepared, now=end, checkpoint={"at": start - 60},
+                            can_enter=lambda at: start <= at < end, cost_usd=0.30)
+print(metrics([row for row in rows if row["timeframe"] == "M30"]))
 ```

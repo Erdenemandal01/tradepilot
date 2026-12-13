@@ -4290,7 +4290,7 @@
       el(
         'p',
         'tf-foot',
-        '1м, 5м, 15м дээр симуляцын оролт нээнэ. 30м, 1ц, 4ц нь том хугацааны чиглэлийг өгнө.'
+        '1м, 5м, 15м, 30м дээр симуляцын оролт нээнэ. 30м-ийн оролтыг 1ц, 4ц-ийн чиглэлээр шалгана.'
       )
     );
     menu.replaceChildren.apply(menu, parts);
@@ -5290,7 +5290,7 @@
   };
   // «EMA 50 / 100»: off until the reader turns it on ('1' kept in this browser).
   const emaPref = { on: readStore(STORE.ema) === '1' };
-  const ENTRY_INTERVALS = ['M1', 'M5', 'M15'];
+  const ENTRY_INTERVALS = ['M1', 'M5', 'M15', 'M30'];
   let positionsOn = readStore(STORE.positions) !== '0';
 
   function syncPositionToggle() {

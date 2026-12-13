@@ -72,10 +72,10 @@ def test_shared_slot_priority_skips_busy_episodes_and_resumes_from_checkpoint(mo
     data["M1"].table.loc[T+240, "score"] = 5
     data["M1"].table.loc[T+180, ["high", "close"]] = [103.,102.5]
     early, check = mt.replay(data, now=T+60)
-    assert [(r["timeframe"], r["outcome"]["state"]) for r in early] == [("M15",sim.OPEN)]
-    assert early[0]["expires_at"] == T+1800
+    assert [(r["timeframe"], r["outcome"]["state"]) for r in early] == [("M30",sim.OPEN)]
+    assert early[0]["expires_at"] == T+3600
     next_rows, check = mt.replay(data, now=T+240, checkpoint=check)
-    assert [(r["timeframe"], r["outcome"]["state"]) for r in next_rows] == [("M15",sim.WIN),("M1",sim.PENDING_ENTRY)]
+    assert [(r["timeframe"], r["outcome"]["state"]) for r in next_rows] == [("M30",sim.WIN),("M1",sim.PENDING_ENTRY)]
     assert next_rows[0]["outcome"]["exit_time"] == T+120
     same, again = mt.replay(data, now=T+240, checkpoint=check)
     assert same == [] and again == check
@@ -96,6 +96,40 @@ def test_conflicting_or_stale_higher_frame_blocks_and_future_close_does_not_resc
     assert mt.replay(data, now=T, can_enter=lambda t: False)[0] == []
     monkeypatch.setattr(mt, "probably_closed", lambda t: True)
     assert mt.replay(data, now=T)[0] == []
+
+
+@pytest.mark.parametrize("side,sign", [("BUY", 1), ("SELL", -1)])
+def test_m30_requires_an_independent_higher_vote_and_uses_its_own_closed_candle(monkeypatch, side, sign):
+    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    frames = forced_frames()
+    frames["M30"].table.at[T, "score"] = 5 * sign
+    frames["H1"].table.at[T, "score"] = 0
+    for h4 in (0, -3 * sign, np.nan):
+        frames["H4"].table.at[T, "score"] = h4
+        assert not mt.replay(frames, now=T, checkpoint={"at": T - 60})[0]
+    frames["H4"].table.at[T, "score"] = 3 * sign
+    (trade,), _ = mt.replay(frames, now=T + 60, checkpoint={"at": T - 60})
+    assert trade["timeframe"] == "M30" and trade["side"] == side
+    assert trade["context_scores"] == {"H1": 0, "H4": 3 * sign}
+    assert trade["candle_time"] == T - 1800 and trade["expires_at"] == T + 3600
+    assert trade["outcome"]["state"] == sim.OPEN
+    fill = trade["outcome"]["fill_price"]
+    assert trade["outcome"]["stop_loss"] == pytest.approx(fill - sign * 1.5 * trade["atr"])
+
+
+def test_historical_three_interval_replay_still_uses_m30_as_context(monkeypatch):
+    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    frames = forced_frames()
+    original_intervals = ("M1", "M5", "M15")
+    for tf in original_intervals:
+        frames[tf].table.at[T, "score"] = 5
+    frames["H1"].table.at[T, "score"] = 3
+    frames["H4"].table.at[T, "score"] = 0
+    frames["M30"].table.at[T, "score"] = -5
+    assert not mt.replay(frames, now=T, checkpoint={"at": T-60}, entry_timeframes=original_intervals)[0]
+    frames["M30"].table.at[T, "score"] = 5
+    (trade,), _ = mt.replay(frames, now=T, checkpoint={"at": T-60}, entry_timeframes=original_intervals)
+    assert trade["timeframe"] == "M15" and trade["context_scores"] == {"M30": 5, "H1": 3, "H4": 0}
 
 
 def test_adopted_m15_keeps_its_real_fill_and_id_and_blocks_the_first_m1_setup(monkeypatch):
@@ -176,6 +210,7 @@ def test_structure_changes_stop_only_and_applies_its_distance_to_observed_fill(m
     ("M1", mt.SWING_STOP, 98.05),
     ("M5", mt.SWING_STOP, 98.05),
     ("M15", mt.ATR_STOP, 98.5),
+    ("M30", mt.ATR_STOP, 98.5),
 ])
 def test_default_stop_matches_chart_and_paper_entry_for_each_timeframe(monkeypatch, tf, expected_basis, expected_sl):
     monkeypatch.setattr(mt, "probably_closed", lambda t: False)

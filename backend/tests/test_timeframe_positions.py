@@ -43,8 +43,8 @@ def test_selected_study_uses_its_own_closes_and_waits_for_boundary_context(tmp_p
     answer = job.block("M5")
     assert answer["observed_at"] == T - 60
     assert answer["feed"] == {"source": "example", "symbol": "TEST", "timeframe": "M5"}
-    assert answer["entry_timeframes"] == ["M1", "M5", "M15"]
-    assert [s["timeframe"] for s in answer["overview"]] == list(mt.TIMEFRAMES)
+    assert answer["entry_timeframes"] == ["M1", "M5", "M15", "M30"]
+    assert [s["timeframe"] for s in answer["overview"]] == ["M1", "M5", "M15", "M30", "H1", "H4"]
     assert answer["analysis"]["ema"][-1]["time"] == T - 300
     assert not job.block("H4")["analysis"]["ready"]
     with sqlite3.connect(job.path) as db:
@@ -60,7 +60,7 @@ def test_selected_study_uses_its_own_closes_and_waits_for_boundary_context(tmp_p
         assert answer["status"] == "ready" and answer["analysis"]["ready"]
         assert answer["analysis"]["ema"][-1]["time"] == T - timeframe_seconds(tf)
         assert len(answer["analysis"]["conditions"]) == 5
-        if tf in mt.CONTEXT_TIMEFRAMES:
+        if tf in ("H1", "H4"):
             assert answer["rows"] == []
     clock[0] += 60
     assert job.block("M1")["status"] == "stale" and job.block("H4")["status"] == "ready"
@@ -97,6 +97,30 @@ def test_new_entries_obey_live_feed_health_and_the_news_decision_known_at_each_c
     allow = job._entry_gate(T, T-600)
     assert not allow(T-120) and allow(T-60) and not allow(T)
     assert checked == [(T-60, False), (T, True)]
+
+
+def test_m30_position_enters_after_existing_three_timeframe_checkpoint_and_survives_restart(tmp_path):
+    clock, chart = [T], Chart()
+    job = service(tmp_path, chart, clock)
+    with job._transaction() as db:
+        job._save_checkpoint(db, {"at": T - 60, "active": None, "episodes": {"M1": "BUY"}})
+    job.refresh()
+    (plan,) = job.block("M30")["rows"]
+    assert plan["timeframe"] == "M30" and plan["signal_time"] == T and plan["score"] == 5
+    assert plan["stop_basis"] == mt.ATR_STOP and plan["context_scores"] == {"H1": 5, "H4": 5}
+    assert all(job.block(tf)["rows"] == [] for tf in ("M1", "M5", "M15", "H1", "H4"))
+
+    fill = plan["entry"]
+    chart.frames["M1"].loc[330] = {"time": T, "open": fill, "low": fill-.01, "high": fill+.01,
+                                   "close": fill, "closed": True}
+    clock[0] += 60
+    restarted = service(tmp_path, chart, clock)
+    restarted.refresh()
+    view = restarted.block("M30")
+    (opened,) = view["rows"]
+    assert opened["id"] == plan["id"] and opened["outcome"]["fill_price"] == fill
+    assert view["current"] == {"timeframe": "M30", "side": "BUY", "state": "open"}
+    assert opened["outcome"]["stop_loss"] == plan["sl"] and opened["outcome"]["take_profit"] == plan["tp"]
 
 
 def old_trade():
@@ -161,6 +185,7 @@ def test_timeframe_api_is_protected_and_analysis_only_views_have_no_entries(site
     member = s.member()
     assert member.get(route, params={"tf": "D1"}).status_code == 400
     assert member.get(route, params={"tf": "M15"}).json()["status"] == "warming_up"
+    assert member.get(route, params={"tf": "M30"}).json()["entry_timeframes"] == ["M1", "M5", "M15", "M30"]
     answer = member.get(route, params={"tf": "H4"}).json()
     assert answer["rows"] == [] and answer["feed"]["timeframe"] == "H4"
     assert len(answer["overview"]) == 6

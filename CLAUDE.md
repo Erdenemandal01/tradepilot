@@ -74,8 +74,8 @@ Signals only. Full plan: docs/PLAN.md.
 - Times are UTC Unix seconds everywhere.
 - Lightweight Charts v5 API: chart.addSeries(CandlestickSeries, ...), createSeriesMarkers(...).
 - Chart selection (M1 to MN12, backend/app/chart.py) changes the view. Announced signals use M15
-  with the H1 filter. The chart paper account evaluates M1/M5/M15 for entries and M30/H1/H4
-  for context in the background, with one slot per feed. Longer candles require real shorter
+  with the H1 filter. The chart paper account evaluates M1/M5/M15/M30 for entries with one slot per feed.
+  M30/H1/H4 confirm the faster entries, and H1/H4 confirm M30. Longer candles require real shorter
   candles across the full bucket. A forecast is drawn only for a real prediction output.
 - The forecast (core/forecast.py, backend/app/forecast.py) is shown beside the signals and never
   creates, flips, blocks or grades one. It is shown only from a fitted model file and always with

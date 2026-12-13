@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import pytest
+
 from backend.tests.test_page_text import PAGE, js_parts, run_node
 
 
-def test_long_and_short_draw_opposite_sides_of_entry_without_adding_candles(tmp_path):
+@pytest.mark.parametrize("timeframe", ["M15", "M30"])
+def test_long_and_short_draw_opposite_sides_of_entry_without_adding_candles(tmp_path, timeframe):
     script = js_parts("pick", "isNum", "DASH", "ENTRY_INTERVALS", "STEP", "MONTHS", "WEEK_OFFSET", "MONO", "candleOpen", "nextOpen",
                       "fmtPrice", "positionZoneLabel", "toChartTime", "logicalX", "positionEdge", "positionSpan", "paintPosition",
-                      "initPositionOverlay", "drawPositionOverlay") + """
-const at = 1800000000, step = 900;
+                      "initPositionOverlay", "drawPositionOverlay") + f"\nconst tf = '{timeframe}';\n" + """
+const at = 1800000000, step = STEP[tf];
 const bars = [0, 1, 2].map(i => ({time: at + i * step}));
 let primitive = null, positionsOn = true, row = null;
-const chart = {bars, tf: 'M15', loadedTf: 'M15', shift: 8 * 3600,
+const chart = {bars, tf, loadedTf: tf, shift: 8 * 3600,
   index: new Map(bars.map((bar, i) => [bar.time, i])),
   series: {priceToCoordinate: p => 200 - p, attachPrimitive: p => { primitive = p; }}};
 const scale = {
@@ -58,8 +61,7 @@ chart.loadedTf = 'H1';
 const switching = draw('BUY', 118, 94);
 chart.tf = 'H1';
 const higher = draw('BUY', 118, 94);
-chart.tf = 'M15';
-chart.loadedTf = 'M15';
+chart.tf = chart.loadedTf = tf;
 positionsOn = false;
 process.stdout.write(JSON.stringify([long, short, entered, bars.length, [switching, higher, missed, draw('BUY', 118, 94)],
                                      pending, firstClose, nextClose, shortActive]));
@@ -67,7 +69,7 @@ process.stdout.write(JSON.stringify([long, short, entered, bars.length, [switchi
     long, short, entered, candle_count, blank_draws, pending, first, later, active_short = run_node(
         tmp_path, "position_paint.js", script)
     assert candle_count == 3 and blank_draws == [[], [], [], []]
-    # Both plans start at the same closed M15 signal and end two intervals later,
+    # Both plans start at the same closed candle and end two intervals later,
     # even though the last edge is in the chart's empty space.
     def rectangle(calls, top, height):
         return next(row for row in calls if row[2] == top and row[4] == height)
@@ -304,23 +306,28 @@ const answer = tf => ({feed:{...feed,timeframe:tf},analysis:{timeframe:tf,ema:[]
   queue[0](answer('M1')); await first;
   const accepted = chartPositionEntries().map(row => row.id);
   chart.tf = chart.loadedTf = 'M15'; resetPositionFeed();
-  const third = pollPositionStudy(); queue[2](answer('M15')); await third;
+  const third = pollPositionStudy();
+  chart.tf = chart.loadedTf = 'M30'; resetPositionFeed();
+  const fourth = pollPositionStudy(); queue[3](answer('M30')); await fourth;
+  queue[2](answer('M15')); await third;
+  const finalTf = currentPositionData().feed.timeframe;
   const rows = chartPositionEntries();
   const unsupported = [];
-  for (const higher of ['M30', 'H1', 'H4', 'D1']) {
+  for (const higher of ['H1', 'H4', 'D1']) {
     chart.tf = higher;
     unsupported.push(chartPositionEntries());
     resetPositionFeed();
     pollPositionStudy();
     unsupported.push(currentPositionData());
   }
-  process.stdout.write(JSON.stringify({urls,delays,before,accepted,rows,unsupported}));
+  process.stdout.write(JSON.stringify({urls,delays,before,accepted,rows,finalTf,unsupported}));
 })();
 """
     result = run_node(tmp_path, "study_races.js", script)
-    assert result["urls"] == [f"/api/timeframe-positions?tf={tf}" for tf in ("M1", "M5", "M15")]
+    assert result["urls"] == [f"/api/timeframe-positions?tf={tf}" for tf in ("M1", "M5", "M15", "M30")]
     assert all(0 < delay < 60_000 for delay in result["delays"])
-    assert result["before"] == [] and result["unsupported"] == [[], None] * 4
+    assert result["before"] == [] and result["unsupported"] == [[], None] * 3
+    assert result["finalTf"] == "M30"
     assert result["accepted"] == ["M5-only"] and result["rows"] == []
 
 

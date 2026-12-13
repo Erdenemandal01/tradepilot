@@ -6,7 +6,7 @@ CSV columns: time (UTC Unix seconds), open, high, low, close. Optional native fi
 higher timeframes are built only from complete, gap-free buckets of the M1 file.
 All supplied series must belong to the same instrument and feed. No news filter
 is replayed without a point-in-time news archive. Market hours and all price
-conditions are the same for both policies.
+conditions are the same for both policies. The original comparison used M1/M5/M15 entries.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ import pandas as pd
 
 from backend.app.core import candles, multiframe, simulate
 from backend.app.core.backtest import max_drawdown
+
+STUDY_ENTRY_TIMEFRAMES = ("M1", "M5", "M15")
 
 
 def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -62,12 +64,13 @@ def comparison(frames: dict[str, pd.DataFrame], cost: float) -> dict[str, Any]:
     holdout = start + ((end - start) // 60 * 7 // 10) * 60
     policies = {}
     for policy in (multiframe.ATR_STOP, multiframe.SWING_STOP):
-        rows, _ = multiframe.replay(prepared, now=end, checkpoint={"at": start - 60}, cost_usd=cost, stop_policy=policy)
+        rows, _ = multiframe.replay(prepared, now=end, checkpoint={"at": start - 60}, cost_usd=cost,
+                                    stop_policy=policy, entry_timeframes=STUDY_ENTRY_TIMEFRAMES)
         held_out = [r for r in rows if r["signal_time"] >= holdout]
         policies[policy] = {
             "all": metrics(rows), "holdout": metrics(held_out),
             "holdout_by_timeframe": {
-                tf: metrics([r for r in held_out if r["timeframe"] == tf]) for tf in multiframe.ENTRY_TIMEFRAMES
+                tf: metrics([r for r in held_out if r["timeframe"] == tf]) for tf in STUDY_ENTRY_TIMEFRAMES
             },
         }
     base, swing = (policies[p]["holdout"] for p in (multiframe.ATR_STOP, multiframe.SWING_STOP))
