@@ -1529,6 +1529,36 @@ button {
   flex: none;
 }
 
+.positions-legend {
+  margin: 4px 0 8px;
+}
+
+.swatch-positions,
+.swatch-position-entry,
+.swatch-profit-box,
+.swatch-risk-box {
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.swatch-positions {
+  background: linear-gradient(to bottom, var(--up) 48%, var(--down) 52%);
+}
+
+.swatch-position-entry {
+  background: rgba(246, 195, 95, 0.26);
+  border-block: 1px solid rgba(246, 195, 95, 0.75);
+}
+
+.swatch-profit-box {
+  background: var(--up);
+}
+
+.swatch-risk-box {
+  background: var(--down);
+}
+
 .swatch-buy {
   width: 0;
   height: 0;
