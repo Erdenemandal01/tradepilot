@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from backend.app.core import rangecone
+from backend.app.core import candles, rangecone
 
 
 HOUR = 3600
@@ -91,3 +91,47 @@ def test_invalid_history_is_unavailable_and_a_flat_price_has_no_directional_targ
     flat.loc[10, "low"] = np.inf
     invalid = rangecone.forecast(flat, now=END)
     assert invalid["reason"] == "invalid_history" and invalid["points"] == [] and invalid["targets"] == []
+
+
+# Independent calendar frequencies so a projected month or week must end on
+# the actual chart boundary, including the leap day in February 2028.
+CHART_CASES = {
+    "M1": ("1min", 30), "M2": ("2min", 15), "M3": ("3min", 10),
+    "M5": ("5min", 6), "M10": ("10min", 6), "M15": ("15min", 4),
+    "M30": ("30min", 2), "M45": ("45min", 4),
+    "H1": ("1h", 24), "H2": ("2h", 12), "H3": ("3h", 8), "H4": ("4h", 6),
+    "D1": ("D", 7), "W1": ("W-MON", 4),
+    "MN1": ("MS", 3), "MN3": ("3MS", 2), "MN6": ("6MS", 2), "MN12": ("12MS", 1),
+}
+
+
+@pytest.mark.parametrize("tf", CHART_CASES)
+def test_forecast_runs_on_each_native_chart_and_projects_real_candle_boundaries(tf):
+    frequency, steps = CHART_CASES[tf]
+    as_of = pd.Timestamp("2028-01-01" if tf.startswith("MN") else "2028-01-03", tz="UTC")
+    start = pd.date_range(end=as_of, periods=30 * steps + 2, freq=frequency)[:-1]
+    times = [int(d.timestamp()) for d in start]
+    bars = pd.DataFrame({"time": times, "open": 100., "high": 111., "low": 89., "close": 100.})
+    projected = [int(d.timestamp()) for d in pd.date_range(start=as_of, periods=steps + 1, freq=frequency)]
+    # Evaluate in the middle of the new chart candle. An extreme forming
+    # candle and a wrongly pre-marked closed future one cannot move the range.
+    future = pd.DataFrame({"time": projected[:2], "open": 300., "high": 499., "low": 298., "close": 444.})
+    result = rangecone.forecast(pd.concat([bars, future], ignore_index=True), tf=tf, now=sum(projected[:2]) // 2)
+    assert set(CHART_CASES) == set(candles.CHART_TIMEFRAMES) == set(rangecone.HORIZON_STEPS)
+    assert result["timeframe"] == tf
+    assert result["available"] and result["samples"] == 30 and result["anchor"] == 100.
+    assert result["horizon_steps"] == steps and result["as_of"] == projected[0]
+    assert result["horizon_seconds"] == projected[-1] - projected[0]
+    assert [(p["step"], p["time"]) for p in result["points"]] == list(enumerate(projected))
+    assert all(p["p50"] == 100. for p in result["points"])
+
+    # An incomplete path cannot provide a 30th sample. For a one-bar path the
+    # deleted first bar is the first base; no other window uses it.
+    thin = rangecone.forecast(bars.iloc[1:], tf=tf, now=projected[0])
+    assert thin["reason"] == "insufficient_history" and thin["samples"] == 29
+    assert thin["timeframe"] == tf and thin["horizon_steps"] == steps and not thin["points"]
+
+    unconfirmed = bars.assign(closed=True)
+    unconfirmed.loc[unconfirmed.index[-1], "closed"] = False
+    stale = rangecone.forecast(unconfirmed, tf=tf, now=projected[0])
+    assert stale["reason"] == "stale" and stale["as_of"] == times[-1]

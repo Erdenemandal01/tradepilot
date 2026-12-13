@@ -1549,6 +1549,11 @@ button {
   font-size: 12px;
 }
 .range-cone-summary p { margin: 0; }
+.range-cone-summary .range-cone-guide {
+  margin-top: 5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
 .range-cone-ranges:not([hidden]) {
   display: flex;
   flex-wrap: wrap;

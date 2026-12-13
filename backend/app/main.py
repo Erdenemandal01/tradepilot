@@ -897,9 +897,11 @@ def create_app(
             raise HTTPException(status_code=400, detail="unsupported analysis timeframe") from error
 
     @api.get("/range-cone")
-    def range_cone() -> dict[str, Any]:
-        """Hourly closing-price bands and historical target touches over the next 24 hours."""
-        return timeframe_positions.range_cone()
+    def range_cone(tf: str = "H1") -> dict[str, Any]:
+        """Closing-price bands and historical target touches for the selected chart interval."""
+        if tf not in chart.timeframes():
+            raise HTTPException(status_code=422, detail="a timeframe this source can show")
+        return timeframe_positions.range_cone(tf)
 
     @api.get("/outcomes")
     def outcomes(

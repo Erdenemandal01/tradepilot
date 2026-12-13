@@ -13,7 +13,7 @@ from typing import Any, Callable, Iterator
 import pandas as pd
 
 from backend.app.chart import ChartCandles, ChartUnavailable
-from backend.app.core import filters, multiframe, rangecone
+from backend.app.core import candles, filters, multiframe, rangecone
 from backend.app.core.candles import timeframe_seconds
 from backend.app.news.filter import NewsFilter
 
@@ -61,6 +61,11 @@ class TimeframePositions:
         self._next: dict[str, float] = {}
         self._failed: set[str] = set()
         self._menu = set(chart.timeframes())
+        self._last_cone_inputs: dict[str, list[tuple[Any, ...]]] = {}
+        # Only selected chart-only intervals read the chart cache. Independent locks
+        # keep a slow history request away from the paper worker and other intervals.
+        self._chart_cone_locks = {tf: threading.Lock() for tf in self._menu.difference(multiframe.TIMEFRAMES)}
+        self._chart_cones: dict[str, tuple[int, list[tuple], dict[str, Any]]] = {}
         self._state: dict[str, Any] | None = None
         self._last_watermark: int | None = None
         self._next_store_check = 0
@@ -285,7 +290,14 @@ class TimeframePositions:
                     if self._state is None or (received and received[-1][0] + timeframe_seconds(tf) >
                                                (self._state["studies"][tf]["as_of"] or 0)):
                         trends_to_refresh.add(tf)
-                if self._state is not None and not changed and not trends_to_refresh and watermark == self._last_watermark:
+                cones = self._state["range_cones"].copy() if self._state else {}
+                cone_changes = self._menu.intersection(multiframe.TIMEFRAMES).difference(cones) | changed
+                for tf, rows in batches.items():
+                    # Another worker may already have saved a correction with the same timestamp.
+                    if self._last_cone_inputs.get(tf) != rows:
+                        cone_changes.add(tf)
+                if (self._state is not None and not changed and not trends_to_refresh and not cone_changes
+                        and watermark == self._last_watermark):
                     with self._lock:
                         self._error = False
                         self._state = {**self._state, "failed": set(self._failed)}
@@ -330,14 +342,11 @@ class TimeframePositions:
                 studies = {tf: prepared[tf].summary(now, points=300) for tf in multiframe.ENTRY_TIMEFRAMES}
                 histories = {tf: self._recent_signals(db, tf, checkpoint.get("at") or 0)
                              for tf in multiframe.ENTRY_TIMEFRAMES}
-                cone_bars = None
                 for tf in multiframe.TREND_TIMEFRAMES:
                     if tf in trends_to_refresh:
                         # Calculating from the durable native history keeps episodes stable when the
                         # source's 1500-candle window slides and when M1 is unavailable or catching up.
                         native = self._read_frame(db, tf, now, limit=-1)
-                        if tf == "H1":
-                            cone_bars = native.tail(HISTORY)
                         trend = multiframe.prepare({tf: native}, now=now)[tf]
                         studies[tf] = trend.summary(now, points=300)
                         histories[tf] = trend.trend_signals(limit=DISPLAY_ROWS)
@@ -350,38 +359,78 @@ class TimeframePositions:
                     "rows": history, "observed_at": checkpoint.get("at") or None, "active": checkpoint.get("active"),
                     "failed": set(self._failed),
                 }
+                cone_frames = {}
+                for tf in cone_changes:
+                    # Minute history can grow beyond the chart's initial 1500 candles.
+                    # Always anchor at the live close, even during a paper replay backlog.
+                    required = rangecone.HORIZON_STEPS[tf] * rangecone.MAX_SAMPLES + 1
+                    cone_frames[tf] = (frames[tf].tail(required) if through == now and required <= HISTORY else
+                                       self._read_frame(db, tf, now, limit=required))
             # The account checkpoint is already committed. A failed chart-only calculation
             # cannot withhold trade updates or damage the next minute's replay.
-            if cone_bars is None:
-                state["range_cone"] = self._state["range_cone"]
-            else:
-                try:
-                    state["range_cone"] = rangecone.forecast(cone_bars, now=now)
-                except Exception:
-                    log.exception("could not calculate the hourly range cone")
-                    state["range_cone"] = rangecone.unavailable("unavailable")
+            for tf, bars in cone_frames.items():
+                cones[tf] = self._forecast(tf, bars, now)
+            state["range_cones"] = cones
             with self._lock:
                 self._state = state
                 self._error = False
+            self._last_cone_inputs.update(batches)
             self._last_watermark = watermark
 
-    def range_cone(self) -> dict[str, Any]:
-        """Read the last completed H1 calculation without fetching prices in the request."""
-        with self._lock:
-            snapshot, error = self._state, self._error
-        now = int(self.now())
-        if error or "H1" not in self._menu:
-            cone = rangecone.unavailable("unavailable")
-        elif snapshot is None:
-            cone = rangecone.unavailable("warming_up")
-        elif (snapshot["published_at"] > now or "H1" in snapshot["failed"] or self.feed_status() != "ok"):
-            cone = rangecone.unavailable("unavailable")
+    @staticmethod
+    def _forecast(tf: str, bars: pd.DataFrame, now: int) -> dict[str, Any]:
+        try:
+            return rangecone.forecast(bars, now=now, tf=tf)
+        except Exception:
+            log.exception("could not calculate %s range cone", tf)
+            return rangecone.unavailable("unavailable", tf=tf)
+
+    def _chart_cone(self, tf: str) -> dict[str, Any]:
+        """Use the selected chart's own candle origin, including its calendar and gap rules."""
+        with self._chart_cone_locks[tf]:
+            # Base close, historical windows and the current forming bar.
+            required = rangecone.HORIZON_STEPS[tf] * rangecone.MAX_SAMPLES + 2
+            try:
+                response = self.chart.candles(tf, required)
+            except (ChartUnavailable, ValueError):
+                return rangecone.unavailable("unavailable", tf=tf)
+            if (response.get("source", self.feed[0]) != self.feed[0] or
+                    response.get("symbol", self.feed[1]) != self.feed[1] or response.get("timeframe", tf) != tf):
+                return rangecone.unavailable("unavailable", tf=tf)
+            now = int(self.now())
+            current_open = int(candles.opens(pd.Series([now]), tf).iat[0])
+            bars = response["bars"][1:] if response.get("partial_first") else response["bars"]
+            rows = [tuple(bar[key] for key in COLUMNS) for bar in bars if bar["closed"] and bar["time"] < current_open]
+            cached = self._chart_cones.get(tf)
+            if cached and cached[0] == current_open and cached[1] == rows:
+                return cached[2]
+            result = self._forecast(tf, pd.DataFrame.from_records(rows, columns=COLUMNS), now)
+            self._chart_cones[tf] = (current_open, rows, result)
+            return result
+
+    def range_cone(self, tf: str = "H1") -> dict[str, Any]:
+        """The selected interval's range; the six background studies need no chart request."""
+        if tf not in self._menu or tf not in rangecone.HORIZON_STEPS:
+            raise ValueError("unsupported range timeframe")
+        if tf in self._chart_cone_locks:
+            cone = (self._chart_cone(tf) if self.feed_status() == "ok" else
+                    rangecone.unavailable("unavailable", tf=tf))
         else:
-            cone = snapshot["range_cone"]
-            at = cone["as_of"]
-            if at is not None and now >= at + timeframe_seconds("H1"):
-                cone = rangecone.unavailable("stale", as_of=at)
-        return {**cone, "feed": {"source": self.feed[0], "symbol": self.feed[1], "timeframe": "H1"}}
+            with self._lock:
+                snapshot, error = self._state, self._error
+            now = int(self.now())
+            if error or (snapshot and (snapshot["published_at"] > now or tf in snapshot["failed"])):
+                cone = rangecone.unavailable("unavailable", tf=tf)
+            elif snapshot is None:
+                cone = rangecone.unavailable("warming_up", tf=tf)
+            else:
+                cone = snapshot["range_cones"][tf]
+                at = cone["as_of"]
+                if at is not None and now >= at + timeframe_seconds(tf):
+                    cone = rangecone.unavailable("stale", tf=tf, as_of=at)
+        if cone["available"] and self.feed_status() != "ok":
+            cone = rangecone.unavailable("unavailable", tf=tf)
+        return {**cone, "feed": {"source": self.feed[0], "symbol": self.feed[1], "timeframe": tf}}
 
     def block(self, tf: str) -> dict[str, Any]:
         if tf not in multiframe.TIMEFRAMES:

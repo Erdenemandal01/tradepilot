@@ -576,11 +576,11 @@ H1 by default) are kept in the browser's local storage. Choosing quickly is
 safe: every load carries a number and only the newest one may fill the chart,
 and only the newest choice's chart stream is drawn.
 
-## 24-hour price range (`GET /api/range-cone`)
+## Chart price ranges (`GET /api/range-cone?tf=M1`)
 
-This authenticated endpoint serves a cached empirical distribution for the chart feed, starting at the last closed H1 candle. Every response identifies the feed, its symbol and H1 interval. On success, `as_of` is the UTC close time, `anchor` its closing price, and `samples` the number of complete 24-hour historical windows used. The 25 `points` contain elapsed hours 0–24, UTC times, and price quantiles `p025, p10, p25, p50, p75, p90, p975`. The `targets` use the terminal 80% interval boundaries and contain the target price, side, number of historical touches, sample count and observed frequency from 0 to 1. If data is stale, missing or insufficient, `available` is false and the chart shows the reason.
+This authenticated endpoint uses the chart interval supplied in `tf` (default `H1`). Each response identifies the source, symbol and interval. On success, `as_of` and `anchor` give the UTC time and price of the latest confirmed close. `samples` counts complete historical paths, `horizon_steps` counts projected candles, and `horizon_seconds` measures the actual time to the endpoint. The points start at step zero and carry their UTC times and closing-price quantiles `p025, p10, p25, p50, p75, p90, p975`. The H1 response retains its original 24-hour fields. Weeks use Monday UTC and calendar projections follow actual month boundaries.
 
-The H1 control draws a fan on the time axis and lists the day-end bands and touch rates. The feature uses the active feed's OHLC history. The existing four-candle M15 forecast and shared paper positions run independently. [Walk-forward evaluation](reports/2026-12-13-range-cone.md)
+The enabled overlay follows chart interval changes. Its terminal 80% interval supplies the upper and lower targets. Each target reports the number and fraction of paths whose highs or lows reached the corresponding relative level before the horizon elapsed. An unavailable response supplies a reason, including insufficient history or stale data. The forecast draws from historical candles on the active feed and is independent of paper entries. [Horizons and empirical evaluation](reports/2026-12-14-chart-ranges.md)
 
 ## The forecast (`prediction` in `GET /api/state`)
 
