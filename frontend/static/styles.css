@@ -1572,8 +1572,8 @@ button {
 }
 
 .swatch-position-entry {
-  background: rgba(246, 195, 95, 0.26);
-  border-block: 1px solid rgba(246, 195, 95, 0.75);
+  background: rgba(255, 194, 60, 0.42);
+  border-block: 2px solid #ffd16a;
 }
 
 .swatch-profit-box {
