@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from backend.tests.test_page_text import FAKE_DOM, js_parts, run_node
+from backend.tests.test_page_text import PAGE, js_parts, run_node
 
 
 def test_long_and_short_draw_opposite_sides_of_entry_without_adding_candles(tmp_path):
-    script = js_parts("pick", "isNum", "DASH", "STEP", "MONTHS", "WEEK_OFFSET", "MONO", "candleOpen", "nextOpen",
+    script = js_parts("pick", "isNum", "DASH", "ENTRY_INTERVALS", "STEP", "MONTHS", "WEEK_OFFSET", "MONO", "candleOpen", "nextOpen",
                       "fmtPrice", "positionZoneLabel", "toChartTime", "logicalX", "positionEdge", "positionSpan", "paintPosition",
                       "initPositionOverlay", "drawPositionOverlay") + """
 const at = 1800000000, step = 900;
@@ -21,10 +21,11 @@ const scale = {
 };
 chart.api = {timeScale: () => scale};
 const calls = [];
-let dash = [], text = [];
+let dash = [], text = [], paths = [], path = [];
 const ctx = {
-  save() {}, restore() {}, fillText(s) { text.push(s); },
-  beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, setLineDash(parts) { dash = parts; },
+  save() {}, restore() {}, fillText(s, x, y) { text.push({s, x, y}); },
+  beginPath() { path = []; }, moveTo(x,y) { path.push([x,y]); }, lineTo(x,y) { path.push([x,y]); },
+  stroke() { paths.push({points:path, dash}); }, setLineDash(parts) { dash = parts; },
   measureText(s) { return {width: 6 * s.length}; },
   fillRect(x, y, w, h) { calls.push([this.fillStyle, x, y, w, h]); }
 };
@@ -32,7 +33,6 @@ const target = {useMediaCoordinateSpace: f => f({context: ctx, mediaSize: {width
 const plan = {start: at + step, end: at + 3 * step, zoneStart: at + step, zoneEnd: at + 3 * step,
   zoneLow: 99, zoneHigh: 101, entry: 100, focused: false};
 function positionOverlayRows() { return [row]; }
-function drawTimeframeAnalysis() {}
 initPositionOverlay();
 function draw(side, tp, sl, filled = false, extra = {}) {
   calls.length = 0;
@@ -40,28 +40,33 @@ function draw(side, tp, sl, filled = false, extra = {}) {
   for (const view of primitive.paneViews()) view.renderer().draw(target);
   return calls.slice();
 }
-const long = draw('BUY', 118, 94), short = draw('SELL', 82, 106), planDash = dash;
-const entered = draw('BUY', 118, 94, true), filledDash = dash;
-const historicalLabels = text.slice();
-function drawActive(filled, closes) {
-  text = [];
+const long = draw('BUY', 118, 94), short = draw('SELL', 82, 106);
+const entered = draw('BUY', 118, 94, true);
+function drawActive(filled, closes, side = 'BUY') {
+  text = []; paths = [];
   const end = plan.start + closes * step;
-  const shapes = draw('BUY', 118, 94, filled, {active: true, qualified: true, end, zoneEnd: end});
-  return {shapes, labels: text.slice()};
+  const shapes = draw(side, side === 'BUY' ? 140 : 60, side === 'BUY' ? 74.5 : 125.5,
+                      filled, {active: true, detail:true, end, zoneEnd: end});
+  return {shapes, labels: text.slice(), paths: paths.slice(),
+          visibleRange:primitive.autoscaleInfo(0, 2), outsideRange:primitive.autoscaleInfo(6, 8)};
 }
 const pending = drawActive(false, 1);
 const firstClose = drawActive(true, 1), nextClose = drawActive(true, 2);
+const shortActive = drawActive(true, 2, 'SELL');
+const missed = draw('BUY', null, null, false, {start:null, end:null, entry:null});
 chart.loadedTf = 'H1';
 const switching = draw('BUY', 118, 94);
+chart.tf = 'H1';
+const higher = draw('BUY', 118, 94);
+chart.tf = 'M15';
 chart.loadedTf = 'M15';
 positionsOn = false;
-process.stdout.write(JSON.stringify([long, short, entered, bars.length, switching, draw('BUY', 118, 94),
-                                     planDash, filledDash, historicalLabels, pending, firstClose, nextClose]));
+process.stdout.write(JSON.stringify([long, short, entered, bars.length, [switching, higher, missed, draw('BUY', 118, 94)],
+                                     pending, firstClose, nextClose, shortActive]));
 """
-    long, short, entered, candle_count, switching, hidden, plan_dash, filled_dash, labels, pending, first, later = run_node(
+    long, short, entered, candle_count, blank_draws, pending, first, later, active_short = run_node(
         tmp_path, "position_paint.js", script)
-    assert candle_count == 3 and switching == hidden == []
-    assert plan_dash and filled_dash == [] and labels == ["Long", "Short", "Long"]
+    assert candle_count == 3 and blank_draws == [[], [], [], []]
     # Both plans start at the same closed M15 signal and end two intervals later,
     # even though the last edge is in the chart's empty space.
     def rectangle(calls, top, height):
@@ -77,10 +82,19 @@ process.stdout.write(JSON.stringify([long, short, entered, bars.length, switchin
     assert rectangle(long, 99, 2)[1:] == rectangle(short, 99, 2)[1:]
     # The trade itself is only 18 pixels wide at first. The active label still
     # reports both prices, and the fill band grows at the same price coordinates.
-    for painted, width, wording in [(pending, 18, "Орох бүс"), (first, 18, "Орсон бүс"), (later, 36, "Орсон бүс")]:
+    for painted, width in [(pending, 18), (first, 18), (later, 36), (active_short, 36)]:
         assert rectangle(painted["shapes"], 99, 2)[3] == width
-        label_text = " ".join(painted["labels"])
-        assert wording in label_text and "99.00" in label_text and "101.00" in label_text
+        side, stop = ("Short", 125.5) if painted is active_short else ("Long", 74.5)
+        label_text = " ".join(label["s"] for label in painted["labels"])
+        assert side in label_text and "99.00" in label_text and "101.00" in label_text
+        stop_label = next(label for label in painted["labels"] if label["s"] == f"SL {stop:.2f}")
+        assert stop_label["y"] == 200 - stop
+        target = 60 if side == "Short" else 140
+        assert painted["visibleRange"] == {"priceRange": {"minValue": min(stop, target), "maxValue": max(stop, target)}}
+        assert painted["outsideRange"] is None
+        entry_path = next(path for path in painted["paths"]
+                          if len(path["points"]) == 2 and all(point[1] == 100 for point in path["points"]))
+        assert bool(entry_path["dash"]) == (painted is pending)
 
 
 def test_a_logged_plan_and_a_filled_journal_trade_use_their_own_times_and_prices(tmp_path):
@@ -110,13 +124,13 @@ process.stdout.write(JSON.stringify([summary(plan, false), summary(filled, true)
     assert plan == [False, False, at, at + 1800, 100, 88, 106, at, at + 1800, 99, 101]
     assert filled == [True, True, at + 900, at + 3600, 100.5, 88.5, 106.5, at, at + 3600, 99, 101]
     assert open_end == at + 7200 and unobserved_end == at + 900
-    assert not missed["filled"] and "оролтгүй" in missed["label"]
+    assert not missed["filled"] and not missed["active"]
     assert all(missed[field] is None for field in ("start", "end", "entry", "tp", "sl"))
     assert (missed["zoneStart"], missed["zoneEnd"]) == (at, at + 1800)
 
 
 def test_refresh_extends_the_same_filled_entry_band_until_its_exit(tmp_path):
-    script = js_parts("pick", "isNum", "STUDY_INTERVALS", "ENTRY_INTERVALS", "EXIT_WORDS", "focusRowOf", "positionOverlayRow", "takePositions",
+    script = js_parts("pick", "isNum", "ENTRY_INTERVALS", "EXIT_WORDS", "focusRowOf", "positionOverlayRow", "takePositions",
                       "rowFeedProblem", "feedMismatch") + """
 const at = 1800000000, step = 900;
 const feed = {source: 'binance', symbol: 'XAUUSDT', timeframe: 'M15'};
@@ -173,7 +187,7 @@ process.stdout.write(JSON.stringify([span(2, 3), span(1, 4), span(-2, 5), span(4
 def test_chart_and_focus_only_draw_positions_admitted_by_the_serial_simulation(tmp_path):
     script = js_parts("pick", "isNum", "DASH", "EXIT_WORDS", "focusRowOf", "positionOverlayRow",
                       "positionOverlayRows", "rowFeedProblem", "feedMismatch", "takePositions",
-                      "STUDY_INTERVALS", "ENTRY_INTERVALS", "chartStudyData",
+                      "ENTRY_INTERVALS",
                       "currentPositionData", "chartPositionEntries", "focusSignal", "refreshFocusedPosition",
                       "updateMarkers", "focusMarkers", "togglePositions") + """
 const at = 1800000000;
@@ -204,7 +218,7 @@ const window = {LightweightCharts: {LineStyle: {}}}, addLine = (lines, price) =>
 function sourceFull() { return state.source.name + ' ' + state.source.symbol; }
 function read() {
   updateMarkers();
-  return {boxes: positionOverlayRows().map(p => [p.focused, p.entry, p.end, p.label]),
+  return {boxes: positionOverlayRows().map(p => [p.focused, p.entry, p.end, p.sl, p.detail]),
           sides: markers.map(m => m.side || m.id), lines: focus.lines.length};
 }
 focusSignal(skipped);
@@ -231,54 +245,43 @@ process.stdout.write(JSON.stringify([loading, ignored, accepted, otherVersion, o
 """
     loading, ignored, accepted, other_version, off, on, wrong_chart, empty = run_node(tmp_path, "position_selection.js", script)
     assert loading == wrong_chart == empty == {"boxes": [], "sides": [], "lines": 0}
-    label = "Long · 5/5 · симуляц · тодорхойгүй"
-    assert ignored == other_version == on == {"boxes": [[False, 100.5, 1_800_002_700, label]], "sides": ["BUY"], "lines": 0}
-    assert accepted == {"boxes": [[True, 100.5, 1_800_002_700, label]], "sides": ["BUY", "focus:fill"], "lines": 0}
+    assert ignored == other_version == on == {"boxes": [[False, 100.5, 1_800_002_700, 94.5, True]], "sides": [], "lines": 0}
+    assert accepted == {"boxes": [[True, 100.5, 1_800_002_700, 94.5, True]], "sides": [], "lines": 0}
     assert off["sides"] == ["BUY", "SELL"] and off["lines"] == 4
 
 
 def test_position_status_distinguishes_empty_history_from_a_failed_refresh(tmp_path):
-    script = js_parts("STUDY_INTERVALS", "ENTRY_INTERVALS", "pick", "isNum", "DASH", "fmtPrice", "positionZoneLabel", "renderPositionStatus") + """
-let data = null, words = [];
-const chart = {tf:'M15'}, renderStudyOverview=()=>{}, show=()=>{};
-const panels = {positions: {error: null}};
-const currentPositionData = () => data, $ = () => ({}), setText = (_, text) => words.push(text);
-const panelErrorText = () => 'error', staleWords = () => 'stale';
-renderPositionStatus();
-panels.positions.error = {kind: 'timeout'};
-renderPositionStatus();
-data = {entries: [], analysis:{ready:false}, overview:['M30','H1','H4'].map(timeframe=>({timeframe,ready:true,side:'HOLD'})), observedAt: null}; panels.positions.error = null;
-renderPositionStatus();
-data.observedAt = 1800000000;
-data.analysis.ready = true;
-renderPositionStatus();
-data.entries.push({});
-renderPositionStatus();
-const active = {active: true, qualified: true, side: 'SELL', zoneLow: 99, zoneHigh: 101, entry: 100, sl: 106.1, stopBasis:'atr', stopAtr:1.5};
-data.entries = [{box: {...active, filled: false}}];
-renderPositionStatus();
-data.entries[0].box = {...active, filled:true, sl:105.9, stopBasis:'confirmed_swing'};
-renderPositionStatus();
-panels.positions.error = {kind: 'timeout'};
-renderPositionStatus();
-process.stdout.write(JSON.stringify(words));
+    script = js_parts("ENTRY_INTERVALS", "renderPositionStatus") + """
+let data = null, words = '';
+const chart = {tf:'M15'}, panels = {positions: {error: null}};
+const currentPositionData = () => data, $ = id => ({id}), setText = (_, value) => {words = value};
+const panelErrorText = () => 'error', staleWords = () => 'stale', show = () => {};
+let positionsOn = true;
+function status() { renderPositionStatus(); return words; }
+const loading = status();
+panels.positions.error = {kind:'timeout'};
+const error = status();
+panels.positions.error = null;
+data = {entries: [], status:'ready', observedAt:1800000000};
+const empty = status();
+data.entries = [{box:{side:'SELL', active:true, filled:true, sl:105.9}}];
+const filled = status();
+panels.positions.error = {kind:'timeout'};
+const stale = status();
+chart.tf = 'H4';
+const higher = status();
+process.stdout.write(JSON.stringify({loading,error,empty,filled,stale,higher}));
 """
-    loading, error, no_candles, waiting, idle, pending, filled, stale = run_node(tmp_path, "position_status.js", script)
-    assert [loading, error, no_candles, waiting, idle, stale] == [
-        "M15 · Шинжилгээ ачаалж байна…", "error", "M15 · Шинжилгээнд 300 дараалсан хаалт хэрэгтэй.",
-        "M15 · Дараагийн тохирох 5/5 дохиог хүлээж байна.", "M15 · Дараагийн тохирох 5/5 дохиог хүлээж байна.", "stale · error",
-    ]
-    assert "Орох бүс" in pending and "Орсон бүс" in filled
-    assert all("99.00" in status and "101.00" in status for status in (pending, filled))
-    assert "100.00" in filled
-    assert "Төлөвлөсөн SL 106.10 (1.5 × ATR)" in pending
-    assert "Байрлалын SL 105.90 (батлагдсан оргил)" in filled
+    result = run_node(tmp_path, "position_status.js", script)
+    assert result["loading"] and result["empty"] and result["loading"] != result["empty"]
+    assert result["error"] == "error" and result["stale"] == "stale · error"
+    assert result["filled"] == result["higher"] == ""
 
 
 def test_interval_switch_discards_inflight_results_and_never_requests_unsupported_timeframes(tmp_path):
-    script = js_parts("ENTRY_INTERVALS", "STUDY_INTERVALS", "PANEL_EVERY_MS", "isNum", "runPanelJob",
+    script = js_parts("ENTRY_INTERVALS", "PANEL_EVERY_MS", "isNum", "runPanelJob",
                       "pollPositionStudy", "resetPositionFeed", "takePositions", "currentPositionData",
-                      "chartStudyData", "chartPositionEntries") + """
+                      "chartPositionEntries") + """
 const feed = {source:'binance',symbol:'XAUUSDT'};
 const chart = {tf:'M1',loadedTf:'M1',info:feed};
 const state = {source:{name:feed.source,symbol:feed.symbol}};
@@ -289,75 +292,56 @@ const positionsOn = true, safe = fn=>fn(), renderPositionStatus=()=>{}, refreshF
 const nowSeconds=()=>0, updateMarkers=()=>{}, requestPositionRedraw=()=>{}, feedMismatch=()=>false;
 class AuthError extends Error {}
 const answer = tf => ({feed:{...feed,timeframe:tf},analysis:{timeframe:tf,ema:[]},
-  overview:[],status:'ready',observed_at:900,rows:[{timeframe:'M1',id:'old'}]});
+  overview:[],status:'ready',observed_at:900,rows:[]});
 (async () => {
   const first = pollPositionStudy();
-  chart.tf = 'H4'; resetPositionFeed();
+  chart.tf = 'M5'; resetPositionFeed();
   const second = pollPositionStudy();
-  queue[1](answer('H4')); await second;
-  const before = chartStudyData(); // H4 data arrived but M1 candles are still loaded
-  chart.loadedTf = 'H4';
+  queue[1](answer('M5')); await second;
+  currentPositionData().entries.push({id:'M5-only'});
+  const before = chartPositionEntries(); // M5 data arrived but M1 candles are still loaded
+  chart.loadedTf = 'M5';
   queue[0](answer('M1')); await first;
-  const tf = chartStudyData().feed.timeframe;
+  const accepted = chartPositionEntries().map(row => row.id);
+  chart.tf = chart.loadedTf = 'M15'; resetPositionFeed();
+  const third = pollPositionStudy(); queue[2](answer('M15')); await third;
   const rows = chartPositionEntries();
-  chart.tf = 'D1'; resetPositionFeed(); pollPositionStudy();
-  process.stdout.write(JSON.stringify({urls,delays,before,tf,rows,unsupported:currentPositionData()}));
+  const unsupported = [];
+  for (const higher of ['M30', 'H1', 'H4', 'D1']) {
+    chart.tf = higher;
+    unsupported.push(chartPositionEntries());
+    resetPositionFeed();
+    pollPositionStudy();
+    unsupported.push(currentPositionData());
+  }
+  process.stdout.write(JSON.stringify({urls,delays,before,accepted,rows,unsupported}));
 })();
 """
     result = run_node(tmp_path, "study_races.js", script)
-    assert result["urls"] == ["/api/timeframe-positions?tf=M1", "/api/timeframe-positions?tf=H4"]
+    assert result["urls"] == [f"/api/timeframe-positions?tf={tf}" for tf in ("M1", "M5", "M15")]
     assert all(0 < delay < 60_000 for delay in result["delays"])
-    assert result["before"] is result["unsupported"] is None
-    assert result["tf"] == "H4" and result["rows"] == []
+    assert result["before"] == [] and result["unsupported"] == [[], None] * 4
+    assert result["accepted"] == ["M5-only"] and result["rows"] == []
 
 
-def test_context_chart_draws_only_its_own_closed_candle_analysis(tmp_path):
-    script = js_parts("ENTRY_INTERVALS", "isNum", "STEP", "drawTimeframeAnalysis") + """
-const chart = {tf:'H1', bars:[0,3600,10800], index:new Set([0,3600,10800]),
-  api:{timeScale:()=>({timeToCoordinate:t=>t/3600})}, series:{priceToCoordinate:v=>200-v}};
-const study = {ready:true,side:'BUY',as_of:14400,levels:{zone_low:99,zone_high:101},
-  ema:[0,3600,10800].map((time,i)=>({time,ema20:100+i,ema50:90+i}))};
-let positionsOn = true, status = 'ready', lines=[], moves=[], fills=[], bounds=[];
-const toChartTime=t=>t, chartStudyData=()=>({analysis:study,status});
-const positionSpan=(start,end)=>{bounds.push([start,end]);return {left:4,right:6}};
-const ctx={save(){},restore(){},beginPath(){},stroke(){},setLineDash(){}, moveTo:x=>moves.push(x),
-  lineTo:x=>lines.push(x),fillRect:(x,y,w,h)=>fills.push([x,y,w,h])};
-const target={useMediaCoordinateSpace:f=>f({context:ctx,mediaSize:{width:400}})};
-drawTimeframeAnalysis(target);
-const high = [moves,lines,fills,bounds];
-bounds=[]; fills=[];
-status='stale'; drawTimeframeAnalysis(target);
-chart.tf='M5';status='ready';drawTimeframeAnalysis(target);
-process.stdout.write(JSON.stringify({high,unexpected:fills}));
+def test_position_mode_uses_the_normal_chart_timeframe_controls():
+    assert 'id="positions-toggle"' in PAGE
+    assert 'id="tf-quick"' in PAGE and 'id="tf-menu"' in PAGE
+    assert 'id="study-overview"' not in PAGE and 'data-study=' not in PAGE
+    assert 'id="study-ema-key"' not in PAGE and 'class="position-rules"' not in PAGE
+
+
+def test_only_one_box_shows_detailed_prices_at_a_time(tmp_path):
+    script = js_parts("isNum", "positionOverlayRows") + """
+const entries = [{picked:{},box:{sl:null,filled:false}}, {picked:{},box:{sl:98,active:true}},
+                 {picked:{},box:{sl:108,filled:true}}, {picked:{},box:{sl:95,filled:true}}];
+const chartPositionEntries = () => entries, focus = {row:null};
+const stops = () => positionOverlayRows().filter(row=>row.detail).map(row=>row.sl);
+const active = stops();
+focus.row = entries[3].picked;
+const focused = stops();
+focus.row = entries[0].picked;
+entries[1].box.active = false;
+process.stdout.write(JSON.stringify([active,focused,stops()]));
 """
-    result = run_node(tmp_path, "study_drawing.js", script)
-    moves, lines, fills, bounds = result["high"]
-    assert moves[:4] == [0, 3, 0, 3] and lines[:2] == [1, 1]  # the missing H1 candle breaks each EMA
-    assert fills[0] == [4, 99, 2, 2] and bounds == [[14400, 21600]]
-    assert result["unexpected"] == []  # no context rectangle on a fast trade chart or stale context data
-
-
-def test_current_candle_readiness_counts_each_named_condition_once(tmp_path):
-    script = FAKE_DOM + js_parts("CONDITIONS", "positionVoteText", "renderReasons", "el") + """
-const state = {snap: null}, view = {reasonsKey: null};
-const renderSnapBox = () => {}, fmtScore = String, toneOf = () => 'muted', metaText = () => '';
-const condNode = () => el('span');
-const ids = Object.keys(CONDITIONS);
-const rows = values => values.map((value, i) => ({id: ids[i], value}));
-function reason(conditions) {
-  state.snap = {reasons: {conditions, score: 3}};
-  renderReasons();
-  return $('reasons-body').children.find(node => node.textContent.startsWith('Симуляцын шалгуур')).textContent;
-}
-const mixed = rows([1, 1, -1, 1, 1]);
-const duplicate = [...mixed.slice(0, -1), mixed[0]];
-const unknown = [...mixed.slice(0, -1), {id: 'other', value: 1}];
-process.stdout.write(JSON.stringify([reason(mixed), reason(rows([-1, -1, -1, -1, -1])),
-  reason(rows([0, 1, -1, 0, 0])), reason(mixed.slice(1)), reason(duplicate), reason(unknown),
-  reason(rows([1, 1, 1, 1, '1'])), reason(null)]));
-"""
-    actual = run_node(tmp_path, "vote_counts.js", script)
-    prefix = "Симуляцын шалгуур · "
-    assert actual[:3] == [prefix + "Long 4/5 · Short 1/5", prefix + "Long 0/5 · Short 5/5",
-                          prefix + "Long 1/5 · Short 1/5"]
-    assert actual[3:] == [prefix + "Таван нөхцөлийн мэдээлэл бүрэн бус."] * 5
+    assert run_node(tmp_path, "position_details.js", script) == [[98], [95], [108]]

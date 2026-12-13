@@ -461,6 +461,7 @@ def test_no_data_error_stale_and_insufficient_states_say_so_with_a_retry_in_node
 
 def test_a_row_click_switches_the_interval_and_highlights_its_nearest_zones_in_node(tmp_path):
     script = analysis_script() + (
+        "analysisChart.zonesOn = true;\n"
         "const out = {};\n"
         f"analysisJob.data = analysisAnswer({json.dumps(answer())}, '1h');\n"
         "renderAnalysis();\n"
@@ -601,6 +602,7 @@ def chart_script() -> str:
 
 def test_the_chart_draws_the_intervals_zones_from_when_they_were_known_with_their_state_in_node(tmp_path):
     script = chart_script() + (
+        "analysisChart.zonesOn = true;\n"
         "const out = {};\n"
         "initAnalysisZones();\n"
         "out.zorder = analysisChart.primitive.paneViews()[0].zOrder();\n"
@@ -1096,6 +1098,7 @@ def test_a_row_message_follows_the_next_answer_like_a_target_message_in_node(tmp
     down = answer(status="stale", feed="down", price=None)
     down["timeframes"][2] = row("M15", True, "up", None, None, [BROKEN, RESISTANCE, SUPPORT])
     script = analysis_script() + (
+        "analysisChart.zonesOn = true;\n"
         "const out = {};\n"
         f"const good = {json.dumps(answer())};\n"
         "analysisJob.data = analysisAnswer(good, '1h'); renderAnalysis();\n"

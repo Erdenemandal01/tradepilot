@@ -2535,9 +2535,9 @@ On the chart:
     a narrow window).
 
 - Chart layers (2026-12-08, the owner's request from a "9 Smart Money Concepts" roadmap): one row of on / off
-  buttons, `#chart-layers` in «Туршилтын давхарга»: «Бүс» (the analysis zones, on by default as before the row),
+  buttons, `#chart-layers` in «Туршилтын давхарга»: «Бүс» (the analysis zones),
   «Захиалгын блок (OB)», «Үнийн цоорхой (FVG)», «Бүтэц (BOS / CHoCH)», «Хөрвөх чадвар (Liquidity)» and «Идэвхтэй
-  цаг (Kill zone)» (off by default). Each button has `aria-pressed` and its choice is kept in this browser as
+  цаг (Kill zone)». Each layer starts off and remembers the user's selection. Each button has `aria-pressed` and its choice is kept in this browser as
   '1' / '0' under `tradepilot.chart.layer.<zones|ob|fvg|structure|liquidity|killzones>`; on a phone the buttons
   sit two to a row. A view only: nothing here touches the signal card, the rule, SL / TP, a notification, the
   journal or the tab title; SMC is popular but unproven (docs/reports/2026-12-08-smc-research.md: no SMC rule

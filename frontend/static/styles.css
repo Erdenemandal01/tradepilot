@@ -1529,92 +1529,21 @@ button {
   flex: none;
 }
 
-.positions-legend {
+.positions-status {
   margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
-.study-overview {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  width: 100%;
-}
-.study-group {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(56px, 1fr));
-  gap: 3px;
-}
-.study-heading {
-  grid-column: 1 / -1;
-  font-weight: 600;
-}
-.study-group button {
-  padding: 4px 7px;
-  color: var(--text);
-  background: transparent;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  font: inherit;
-  cursor: pointer;
-}
-.study-group button span { display: block; font-size: 11px; color: var(--muted); }
-.study-group button[data-side="BUY"] span { color: var(--up); }
-.study-group button[data-side="SELL"] span { color: var(--down); }
-.study-group button[aria-pressed="true"] { border-color: var(--up); }
-.study-group button:disabled { opacity: .55; cursor: default; }
-.study-keys { display: flex; flex-wrap: wrap; gap: 4px 12px; }
-.study-line { width: 15px; height: 0; border-top: 2px solid #7bdcf4; }
-.study-line.slow { border-top: 2px dashed #c7b2f7; }
-
-.position-rules {
-  flex-basis: 100%;
-}
-
-.position-rules summary {
-  cursor: pointer;
-  width: fit-content;
-}
-
-.position-rules table {
-  margin-top: 8px;
-  border-collapse: collapse;
-  text-align: left;
-}
-
-.position-rules caption {
-  text-align: left;
-  padding-bottom: 4px;
-}
-
-.position-rules th,
-.position-rules td {
-  padding: 3px 10px 3px 0;
-}
-
-.swatch-positions,
-.swatch-position-entry,
-.swatch-profit-box,
-.swatch-risk-box {
-  width: 14px;
-  height: 10px;
-  border-radius: 2px;
+.signal-overlay-legend:not([hidden]) {
+  display: contents;
 }
 
 .swatch-positions {
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
   background: linear-gradient(to bottom, var(--up) 48%, var(--down) 52%);
-}
-
-.swatch-position-entry {
-  background: rgba(255, 194, 60, 0.42);
-  border-block: 2px solid #ffd16a;
-}
-
-.swatch-profit-box {
-  background: var(--up);
-}
-
-.swatch-risk-box {
-  background: var(--down);
 }
 
 .swatch-buy {

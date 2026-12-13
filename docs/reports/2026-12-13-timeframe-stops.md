@@ -39,3 +39,38 @@ Binance USDⓈ-M XAUUSDT-ийн 2026 оны 7–11 сарын нийт 220,320 �
 ```powershell
 .\.venv\Scripts\python.exe -m backend.scripts.compare_timeframe_stops --m1 data/research-sl-20261213/XAUUSDT-M1.csv --cost 0.30 --output data/research-sl-20261213/result.json
 ```
+
+## 12-р сарын 1–12-ны бие даасан шалгалт
+
+Өмнөх шалгалтаар 15м-ийн SL хүрэлт нэмэгдсэн тул зөвхөн 15м дээр 1.5 ATR хэрэглэх хувилбарыг дараагийн 12 бүтэн UTC өдрийн өгөгдөл дээр шалгав. 7–11 сарын өгөгдлөөр индикаторуудыг бэлдээд 12-р сарын 1-ний 00:00 UTC-д нээлттэй байрлалгүй эхлүүлэв. 12 өдрийн архивын SHA-256 утгыг тулгасан бөгөөд 17,280 дараалсан минут бүрэн байв. Ижил 2 ATR зорилт, нэг байрлалын хязгаар, 0.30 USDT зардлыг хэрэглэв. Тухайн үеийн мэдээний шүүлтүүрийг сэргээж тооцоогүй. [Binance өдрийн архив](https://data.binance.vision/?prefix=data/futures/um/daily/klines/XAUUSDT/1m/)
+
+| SL дүрэм | TP / SL | SL хүрсэн хувь | Дундаж цэвэр үр дүн | Хамгийн их уналт |
+|---|---:|---:|---:|---:|
+| Бүх хугацаанд батлагдсан эргэлт | 82 / 93 | 53.14% | −0.070R | 31.18R |
+| 1м, 5м батлагдсан эргэлт · 15м 1.5 ATR | 81 / 87 | 51.79% | −0.030R | 24.23R |
+| Бүх хугацаанд 1.5 ATR | 72 / 96 | 57.14% | −0.065R | 22.75R |
+
+Урьдчилан тогтоосон босгоор хоёр гол хувилбар тус бүрд 100-аас олон арилжаа хаагдсан. Холимог дүрэмд SL хүрсэн хувь буурч, дундаж цэвэр үр дүн өсөж, хамгийн их уналт багассан тул шинэ симуляцын оролтуудад сонгов. Нэг алдагдлын дундаж −1.059R-ээс −1.055R болж, хамгийн их нэг удаагийн алдагдал хоёр хувилбарт хоёуланд нь −1.156R байв. Хувилбар тус бүрд нэг 1м лаан дотор TP, SL хоёул хүрсэн тул дээрх тооцооноос хассан.
+
+15м дангаараа хоёр хувилбарт 23 хаалт тутмын 11-д SL хүрсэн. Байрлалын үргэлжлэх хугацаа өөрчлөгдөхөд дараа нь авах боломжтой 1м, 5м дохио мөн өөрчлөгдсөн. Нийлбэр дүнгийн ялгаа энэ 12 өдрийн түүвэрт хамаарна.
+
+Өмнөх CSV болон дараагийн 12 өдрийн CSV-ийг ашиглан энэ хүснэгтийг төслийн үндсэн хавтаснаас давтан тооцож болно.
+
+```python
+from pathlib import Path
+import pandas as pd
+from backend.app.core import candles, multiframe
+from backend.scripts.compare_timeframe_stops import metrics
+
+folder = Path("data/research-sl-20261213")
+warm = pd.read_csv(folder / "XAUUSDT-M1.csv")
+sample = pd.read_csv(folder / "XAUUSDT-M1-dec01-12.csv")
+history = candles.validate(pd.concat([warm, sample], ignore_index=True), "M1")
+start, end = int(sample.time.iloc[0]), int(sample.time.iloc[-1]) + 60
+frames = {tf: candles.aggregate(history, "M1", tf) for tf in multiframe.TIMEFRAMES if tf != "M1"}
+prepared = multiframe.prepare({**frames, "M1": history}, now=end)
+for policy in (multiframe.SWING_STOP, multiframe.TIMEFRAME_STOP, multiframe.ATR_STOP):
+    rows, _ = multiframe.replay(prepared, now=end, checkpoint={"at": start - 60},
+                                can_enter=lambda at: start <= at < end, cost_usd=0.30, stop_policy=policy)
+    print(policy, metrics(rows))
+```

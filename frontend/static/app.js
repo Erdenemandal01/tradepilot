@@ -1518,21 +1518,6 @@
     return node;
   }
 
-  function positionVoteText(conditions) {
-    const label = 'Симуляцын шалгуур · ';
-    const missing = label + 'Таван нөхцөлийн мэдээлэл бүрэн бус.';
-    const ids = new Set(Object.keys(CONDITIONS));
-    if (!Array.isArray(conditions) || conditions.length !== ids.size) return missing;
-    let long = 0;
-    let short = 0;
-    for (const condition of conditions) {
-      if (!condition || !ids.delete(condition.id) || ![-1, 0, 1].includes(condition.value)) return missing;
-      if (condition.value === 1) long++;
-      if (condition.value === -1) short++;
-    }
-    return label + 'Long ' + long + '/5 · Short ' + short + '/5';
-  }
-
   function metaText(reasons) {
     return (
       'H1 оноо ' + fmtScore(reasons.h1_score) +
@@ -2116,7 +2101,7 @@
     const nodes = [];
     const score = el('div', 'reason-score');
     score.append('Оноо ', el('span', 'tone-' + (toneOf(reasons.score) === 'zero' ? 'muted' : toneOf(reasons.score)), fmtScore(reasons.score)), ' / 5');
-    nodes.push(score, el('div', 'meta-line', positionVoteText(reasons.conditions)));
+    nodes.push(score);
     for (const condition of Array.isArray(reasons.conditions) ? reasons.conditions : []) {
       if (condition && typeof condition === 'object') {
         nodes.push(condNode(condition, false));
@@ -3776,11 +3761,10 @@
       return;
     }
     const tf = chart.loadedTf;
-    const log = positionsOn ? chartPositionEntries().map(item => item.picked) :
-      (tf === state.timeframe && state.snap && Array.isArray(state.snap.log) ? state.snap.log : []);
     const out = [];
-    chart.groupSpots = new Map(); // candle time -> [{key, side}]: where a click opens or closes a group
-    if (tf && chart.bars.length && (log.length || (!positionsOn && tf === state.timeframe))) {
+    chart.groupSpots = new Map();
+    if (!positionsOn && tf && tf === state.timeframe && chart.bars.length) {
+      const log = state.snap && Array.isArray(state.snap.log) ? state.snap.log : [];
       const first = chart.bars[0].time;
       const last = chart.bars[chart.bars.length - 1].time;
       const groups = new Map();
@@ -3799,7 +3783,7 @@
         if (at < first || at > last || !chart.index.has(at)) {
           continue;
         }
-        const leg = positionsOn ? null : legOf(row.side, row.time);
+        const leg = legOf(row.side, row.time);
         const key = leg ? 'leg|' + row.side + '|' + leg : 'one|' + row.side + '|' + at;
         let group = groups.get(key);
         if (!group) {
@@ -3927,20 +3911,18 @@
 
   function initPositionOverlay() {
     const labels = [];
-    const boxes = { draw: function (target) { drawTimeframeAnalysis(target); drawPositionOverlay(target, labels); } };
+    const boxes = { draw: function (target) { drawPositionOverlay(target, labels); } };
     const words = { draw: function (target) {
       target.useMediaCoordinateSpace(function (scope) {
         const ctx = scope.context;
         ctx.save();
         for (const label of labels) {
-          ctx.fillStyle = label.zone ? '#392b15' : 'rgba(10,32,30,0.92)';
+          const colors = label.kind === 'sl' ? ['#461f2a', '#ff9dae'] :
+            label.kind === 'tp' ? ['#123d35', '#82e1c6'] : ['#392b15', '#ffe2a1'];
+          ctx.fillStyle = colors[0];
           ctx.fillRect(label.x, label.y - label.size / 2 - 2, label.width + 6, label.size + 4);
-          if (label.zone) {
-            ctx.fillStyle = '#ffd16a';
-            ctx.fillRect(label.x, label.y - label.size / 2 - 2, 2, label.size + 4);
-          }
+          ctx.fillStyle = colors[1];
           ctx.font = label.font;
-          ctx.fillStyle = label.zone ? '#ffe7ae' : '#e3f2ec';
           ctx.textBaseline = 'middle';
           ctx.textAlign = 'left';
           ctx.fillText(label.text, label.x + 3, label.y);
@@ -3954,6 +3936,19 @@
     ];
     chart.series.attachPrimitive({
       attached: function (params) { positionUpdate = params.requestUpdate; },
+      autoscaleInfo: function (from, to) {
+        if (!positionsOn || !chart.bars.length) return null;
+        const row = positionOverlayRows().find(item => item.detail);
+        if (!row || row.end < chart.bars[0].time) return null;
+        const scale = chart.api.timeScale();
+        const left = positionEdge(row.zoneStart, scale);
+        const right = positionEdge(row.end, scale);
+        if (!isNum(left) || !isNum(right) || right < from - 0.5 || left > to + 0.5) return null;
+        return { priceRange: {
+          minValue: Math.min(row.zoneLow, row.sl, row.tp),
+          maxValue: Math.max(row.zoneHigh, row.sl, row.tp),
+        } };
+      },
       detached: function () { positionUpdate = null; },
       updateAllViews: function () {},
       paneViews: function () { return views; },
@@ -4016,14 +4011,12 @@
   function positionZoneLabel(row) {
     const side = row.side === 'BUY' ? 'Long' : 'Short';
     const name = row.filled ? 'Орсон бүс' : 'Орох бүс';
-    return side + (row.qualified ? ' · 5/5 · ' : ' · ') + name + ' ' +
+    return side + ' · ' + name + ' ' +
       fmtPrice(row.zoneLow) + '–' + fmtPrice(row.zoneHigh);
   }
 
   function paintPosition(ctx, row, scale, width, height) {
-    if (!row || (row.side !== 'BUY' && row.side !== 'SELL')) {
-      return;
-    }
+    if (!row || !isNum(row.start) || (row.side !== 'BUY' && row.side !== 'SELL')) return [];
     const long = row.side === 'BUY';
     const y = function (price) { return isNum(price) ? chart.series.priceToCoordinate(price) : null; };
     const fill = function (span, a, b, color) {
@@ -4061,41 +4054,49 @@
       ctx.lineTo(span.right, entry);
       ctx.stroke();
     }
+    // Price tags belong to one position at a time. Historical boxes keep their actual time spans.
+    const labels = [];
+    if (!(row.detail ?? (row.active || row.focused))) return labels;
     const size = Math.round(11 * (chart.fontScale || 1));
+    const chipHeight = size + 4;
     ctx.font = '600 ' + size + 'px ' + MONO;
-    if (row.active && hasZone && Math.max(high, low) >= 0 && Math.min(high, low) <= height && height >= size + 4) {
-      // An immediate fill can be narrower than its price label. Anchor the label to the band
-      // and let it use available pane space without widening the actual price or time range.
-      let words = positionZoneLabel(row);
-      if (ctx.measureText(words).width + 6 > width) words = row.filled ? 'Орсон бүс' : 'Орох бүс';
-      const textWidth = ctx.measureText(words).width;
-      if (textWidth + 6 <= width) {
-        const pad = size / 2 + 2;
-        const top = Math.min(high, low);
-        const y = top >= 2 * pad + 2 ? top - pad - 2 : Math.max(low, high) + pad + 2;
-        return { text: words, x: Math.min(width - textWidth - 6, Math.max(zone.left, zone.right - textWidth - 6)),
-          y: Math.min(height - pad, Math.max(pad, y)), width: textWidth, size, font: ctx.font, zone: true };
+    function addTag(kind, text, edge, timeSpan) {
+      if (!isNum(edge) || edge < 0 || edge > height || height < chipHeight) return false;
+      const textWidth = ctx.measureText(text).width;
+      const chipWidth = textWidth + 6;
+      if (chipWidth > width) return false;
+      const center = Math.max(chipHeight / 2, Math.min(height - chipHeight / 2, edge));
+      // Keep the price ordinate when levels are close. Try either side of the box before
+      // dropping a lower-priority tag, without stretching the box or shifting the stop.
+      const anchors = [Math.max(timeSpan.left, timeSpan.right - chipWidth), timeSpan.right + 3, timeSpan.left - chipWidth - 3];
+      for (const tag of labels) anchors.push(tag.x + tag.width + 9, tag.x - chipWidth - 3);
+      for (const anchor of anchors) {
+        const left = Math.max(0, Math.min(width - chipWidth, anchor));
+        if (labels.some(tag => Math.abs(tag.y - center) < chipHeight + 2 &&
+            left < tag.x + tag.width + 8 && left + chipWidth + 2 > tag.x)) continue;
+        labels.push({ kind, text, x: left, y: center, width: textWidth, size, font: ctx.font });
+        return true;
       }
+      return false;
     }
     if (hasPosition) {
-      const side = long ? 'Long' : 'Short';
-      const label = row.label || side;
-      const room = span.right - span.left - 6;
-      const brief = row.qualified ? side + ' · 5/5' : side;
-      let words = label;
-      if (ctx.measureText(words).width > room) words = brief;
-      if (ctx.measureText(words).width > room) words = side;
-      const textWidth = ctx.measureText(words).width;
-      if (textWidth <= room && Math.abs(entry - tp) >= size + 4) {
-        return { text: words, x: span.left, y: entry + Math.sign(tp - entry) * (size / 2 + 2),
-          width: textWidth, size: size, font: ctx.font };
+      ctx.fillStyle = '#f48b9b';
+      ctx.fillRect(span.left, sl - 0.75, span.right - span.left, 1.5);
+      addTag('sl', 'SL ' + fmtPrice(row.sl), sl, span);
+    }
+    if (hasZone && Math.max(high, low) >= 0 && Math.min(high, low) <= height) {
+      const bandY = Math.max(0, Math.min(height, (high + low) / 2));
+      if (!addTag('entry', positionZoneLabel(row), bandY, zone)) {
+        addTag('entry', long ? 'Long' : 'Short', bandY, zone);
       }
     }
+    if (hasPosition) addTag('tp', 'TP ' + fmtPrice(row.tp), tp, span);
+    return labels;
   }
 
   function drawPositionOverlay(target, labels) {
     labels.length = 0;
-    if (!positionsOn || !chart.series || !chart.api || !chart.bars.length || chart.loadedTf !== chart.tf) {
+    if (!positionsOn || !ENTRY_INTERVALS.includes(chart.tf) || !chart.series || !chart.api || !chart.bars.length || chart.loadedTf !== chart.tf) {
       return;
     }
     const rows = positionOverlayRows();
@@ -4107,60 +4108,13 @@
       const ctx = scope.context;
       ctx.save();
       try {
-        // Rows arrive newest first. Keep the active price label on top at a narrow zoom.
+        // Rows arrive newest first. Draw later trades above older ones at a shared pixel.
         for (let i = rows.length - 1; i >= 0; i--) {
-          const label = paintPosition(ctx, rows[i], scale, scope.mediaSize.width, scope.mediaSize.height);
-          if (label) labels.push(label);
+          labels.push(...paintPosition(ctx, rows[i], scale, scope.mediaSize.width, scope.mediaSize.height));
         }
       } finally {
         ctx.restore();
       }
-    });
-  }
-
-  function drawTimeframeAnalysis(target) {
-    if (!positionsOn || !chart.api || !chart.series || !chart.bars.length) return;
-    const data = chartStudyData();
-    if (!data || !data.analysis) return;
-    const study = data.analysis;
-    const scale = chart.api.timeScale();
-    target.useMediaCoordinateSpace(function ({context: ctx, mediaSize}) {
-      ctx.save();
-      try {
-        // Only existing chart slots are plotted. An absent or non-adjacent candle breaks the line.
-        for (const [key, color] of [['ema20', '#7bdcf4'], ['ema50', '#c7b2f7']]) {
-          ctx.beginPath();
-          ctx.strokeStyle = color;
-          ctx.lineWidth = 1.5;
-          ctx.setLineDash(key === 'ema20' ? [] : [5, 3]);
-          let previous = null;
-          for (const point of study.ema) {
-            const x = chart.index.has(point.time) ? scale.timeToCoordinate(toChartTime(point.time)) : null;
-            const y = isNum(point[key]) ? chart.series.priceToCoordinate(point[key]) : null;
-            if (!isNum(x) || !isNum(y)) {
-              previous = null;
-              continue;
-            }
-            if (previous !== null && point.time === previous + STEP[chart.tf]) ctx.lineTo(x, y);
-            else ctx.moveTo(x, y);
-            previous = point.time;
-          }
-          ctx.stroke();
-        }
-        const levels = study.levels;
-        if (ENTRY_INTERVALS.includes(chart.tf) || data.status !== 'ready' || !study.ready || !levels ||
-            !isNum(study.as_of) || !isNum(levels.zone_low) || !isNum(levels.zone_high) ||
-            levels.zone_high < levels.zone_low || !['BUY', 'SELL'].includes(study.side)) return;
-        const span = positionSpan(study.as_of, study.as_of + 2 * STEP[chart.tf], scale, mediaSize.width);
-        const high = chart.series.priceToCoordinate(levels.zone_high), low = chart.series.priceToCoordinate(levels.zone_low);
-        if (span && isNum(high) && isNum(low)) {
-          ctx.fillStyle = 'rgba(123,220,244,0.22)';
-          ctx.fillRect(span.left, Math.min(high, low), span.right - span.left, Math.max(1, Math.abs(low - high)));
-          ctx.fillStyle = '#7bdcf4';
-          ctx.fillRect(span.left, high, span.right - span.left, 1);
-          ctx.fillRect(span.left, low, span.right - span.left, 1);
-        }
-      } finally { ctx.restore(); }
     });
   }
 
@@ -4290,11 +4244,10 @@
     if (!note) {
       return;
     }
-    const words = ENTRY_INTERVALS.includes(chart.tf) ? 'Симуляцын оролт' :
-      STUDY_INTERVALS.includes(chart.tf) ? 'Зөвхөн шинжилгээ' : 'Лааны харагдац';
-    setText(note, words);
-    note.title = chart.tf + ' · ' + words;
-    show(note, true);
+    const signalTf = state.timeframe;
+    const other = !positionsOn && signalTf && chart.tf !== signalTf;
+    setText(note, other ? 'Дохионы интервал ' + signalTf : '');
+    show(note, Boolean(other));
   }
 
   /* Day, week and month candles carry a date on the time axis, shorter ones a time of day. */
@@ -5338,7 +5291,6 @@
   // «EMA 50 / 100»: off until the reader turns it on ('1' kept in this browser).
   const emaPref = { on: readStore(STORE.ema) === '1' };
   const ENTRY_INTERVALS = ['M1', 'M5', 'M15'];
-  const STUDY_INTERVALS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4'];
   let positionsOn = readStore(STORE.positions) !== '0';
 
   function syncPositionToggle() {
@@ -5346,7 +5298,9 @@
     if (button) {
       button.setAttribute('aria-pressed', String(positionsOn));
     }
-    show($('positions-legend'), positionsOn);
+    show($('signal-overlay-legend'), !positionsOn);
+    safe(renderTfNote);
+    safe(renderPositionStatus);
   }
 
   function togglePositions() {
@@ -5357,10 +5311,7 @@
     safe(refreshFocusedPosition);
     safe(updateMarkers);
     requestPositionRedraw();
-    if (positionsOn) {
-      safe(renderPositionStatus);
-      safe(panelTick);
-    }
+    if (positionsOn) safe(panelTick);
   }
 
   function toggleEma() {
@@ -8525,9 +8476,8 @@
     const time = isNum(row.signal_time) ? row.signal_time : row.time;
     const out = {
       side: row.side, time: time, zone_low: row.zone_low, zone_high: row.zone_high, sl: row.sl, tp: row.tp, entry: row.entry,
-      sim: null, state: null, netR: null, stopBasis: row.stop_basis,
-      stopAtr: isNum(row.atr) && row.atr > 0 && isNum(row.sl_distance) ? row.sl_distance / row.atr : null,
-      expires: row.expires_at, origin: row.origin, decidedAt: row.decided_at, uncertainAt: null, score: row.score,
+      sim: null, state: null, netR: null,
+      expires: row.expires_at, origin: row.origin, decidedAt: row.decided_at, uncertainAt: null,
     };
     if ((out.side !== 'BUY' && out.side !== 'SELL') || ![out.time, out.zone_low, out.zone_high, out.sl, out.tp].every(isNum)) {
       return null;
@@ -8582,18 +8532,12 @@
     if (!isNum(end) || end < start) {
       return null;
     }
-    let status = sim ? 'симуляц' : 'төлөвлөгөө';
-    if (picked.state === 'no_entry') status = 'оролтгүй';
-    if (picked.state === 'uncertain') status = sim ? 'симуляц · тодорхойгүй' : 'тодорхойгүй';
-    const qualified = picked.score === (picked.side === 'BUY' ? 5 : -5);
-    const label = (picked.side === 'BUY' ? 'Long' : 'Short') + (qualified ? ' · 5/5 · ' : ' · ') + status;
     const zoneOnly = !sim && (picked.state === 'no_entry' || picked.state === 'uncertain');
     const position = zoneOnly ? { start: null, end: null, entry: null, tp: null, sl: null } : { start, end, entry, tp, sl };
     return {
       ...position, side: picked.side, zoneStart, zoneEnd: end,
       active: sim ? picked.state === 'open' : picked.state === 'pending_entry',
-      zoneLow: picked.zone_low, zoneHigh: picked.zone_high, filled: Boolean(sim), focused, qualified, label,
-      stopBasis: picked.stopBasis, stopAtr: picked.stopAtr,
+      zoneLow: picked.zone_low, zoneHigh: picked.zone_high, filled: Boolean(sim), focused,
     };
   }
 
@@ -8604,7 +8548,7 @@
 
   function pollPositionStudy() {
     const tf = chart.tf, job = panels.positions;
-    if (!positionsOn || !STUDY_INTERVALS.includes(tf) || !panelDue(job, PANEL_EVERY_MS.positions)) return;
+    if (!positionsOn || !ENTRY_INTERVALS.includes(tf) || !panelDue(job, PANEL_EVERY_MS.positions)) return;
     const pending = runPanelJob(job, '/api/timeframe-positions?tf=' + encodeURIComponent(tf), function (body) {
       takePositions(body, tf);
     });
@@ -8612,7 +8556,6 @@
     return pending.then(function () {
       safe(renderPositionStatus);
       safe(refreshFocusedPosition);
-      safe(updateMarkers);
       safe(requestPositionRedraw);
     });
   }
@@ -8620,23 +8563,21 @@
   function takePositions(body, tf) {
     const feed = body && body.feed;
     if (!feed || typeof feed.source !== 'string' || !feed.source || typeof feed.symbol !== 'string' || !feed.symbol || feedMismatch(feed) ||
-        feed.timeframe !== tf || !STUDY_INTERVALS.includes(tf) || !Array.isArray(body.rows) ||
-        !Array.isArray(body.overview) || !body.analysis || body.analysis.timeframe !== tf ||
-        !Array.isArray(body.analysis.ema) || !['ready', 'warming_up', 'stale', 'unavailable'].includes(body.status) ||
+        feed.timeframe !== tf || !ENTRY_INTERVALS.includes(tf) || !Array.isArray(body.rows) ||
+        !['ready', 'warming_up', 'stale', 'unavailable'].includes(body.status) ||
         (body.observed_at !== null && !isNum(body.observed_at))) {
       throw new Error('timeframe positions: not the expected answer');
     }
     const entries = [];
-    for (const row of ENTRY_INTERVALS.includes(tf) ? body.rows : []) {
+    for (const row of body.rows) {
       if (!row || row.timeframe !== tf || rowFeedProblem(row, feed, tf)) continue;
       const picked = focusRowOf(row);
       const box = positionOverlayRow(picked, false, body.observed_at);
       if (box) entries.push({ id: row.id, picked, box });
     }
-    if (ENTRY_INTERVALS.includes(tf) && body.rows.length && !entries.length) throw new Error('positions: no drawable rows in answer');
+    if (body.rows.length && !entries.length) throw new Error('positions: no drawable rows in answer');
     panels.positions.data = {
-      feed, entries, observedAt: body.observed_at, analysis: body.analysis, overview: body.overview,
-      current: body.current, status: body.status,
+      feed, entries, current: body.current, status: body.status,
     };
   }
 
@@ -8646,93 +8587,36 @@
       data.feed.timeframe === chart.tf ? data : null;
   }
 
-  function chartStudyData() {
-    const data = currentPositionData();
-    return data && chart.loadedTf === chart.tf && chart.info && chart.info.source === data.feed.source &&
-      chart.info.symbol === data.feed.symbol ? data : null;
-  }
-
   function chartPositionEntries() {
-    const data = chartStudyData();
-    return data && ENTRY_INTERVALS.includes(chart.tf) ? data.entries : [];
+    const data = currentPositionData();
+    return data && ENTRY_INTERVALS.includes(chart.tf) && chart.loadedTf === chart.tf && chart.info &&
+      chart.info.source === data.feed.source && chart.info.symbol === data.feed.symbol ? data.entries : [];
   }
 
   function positionOverlayRows() {
-    return chartPositionEntries().map(function (item) {
-      return item.picked === focus.row ? { ...item.box, focused: true } : item.box;
-    });
+    const entries = chartPositionEntries();
+    const selected = entries.find(item => item.picked === focus.row && isNum(item.box.sl));
+    const detail = selected || entries.find(item => item.box.active) || entries.find(item => item.box.filled);
+    return entries.map(item => ({ ...item.box, focused: item === selected, detail: item === detail }));
   }
 
   function renderPositionStatus() {
-    const job = panels.positions;
-    const data = currentPositionData();
-    const tf = chart.tf, entry = ENTRY_INTERVALS.includes(tf);
-    const supported = STUDY_INTERVALS.includes(tf);
-    renderStudyOverview(data);
-    show($('study-entry-key'), entry);
-    show($('study-ema-key'), supported);
+    const node = $('positions-status');
+    const tf = chart.tf;
     let words = '';
-    if (!supported) words = tf + ' дээр лаа харуулж байна. Шинжилгээ харах хугацаагаа дээрээс сонгоно уу.';
-    else if (job.error) words = (data ? staleWords(job) + ' · ' : '') + panelErrorText(job.error);
-    else if (!data) words = tf + ' · Шинжилгээ ачаалж байна…';
-    else if (data.status === 'stale') words = tf + ' · Лааны мэдээлэл хоцорсон.';
-    else if (data.status === 'unavailable') words = tf + ' · Лааны мэдээлэл авах боломжгүй.';
-    else if (!data.analysis.ready) words = tf + ' · Шинжилгээнд 300 дараалсан хаалт хэрэгтэй.';
-    else if (!entry) {
-      const a = data.analysis, lv = a.levels;
-      const zone = data.status === 'ready' && a.side !== 'HOLD' && lv && isNum(lv.zone_low) && isNum(lv.zone_high);
-      words = tf + ' · Зөвхөн чиглэлийн шинжилгээ' +
-        (zone ? ' · Цэнхэр бүс ' + fmtPrice(lv.zone_low) + '–' + fmtPrice(lv.zone_high) : '');
-    } else {
-      const current = data.entries.length ? data.entries[0].box : null;
-      if (current && current.active) {
-        words = positionZoneLabel(current);
-        if (current.filled) words += ' · Орсон ханш ' + fmtPrice(current.entry);
-        if (isNum(current.sl)) {
-          words += ' · ' + (current.filled ? 'Байрлалын SL ' : 'Төлөвлөсөн SL ') + fmtPrice(current.sl);
-          if (current.stopBasis === 'atr') words += isNum(current.stopAtr) ? ' (' + Number(current.stopAtr.toFixed(2)) + ' × ATR)' : ' (ATR)';
-          if (current.stopBasis === 'confirmed_swing') words += current.side === 'BUY' ? ' (батлагдсан ёроол)' : ' (батлагдсан оргил)';
-        }
-      } else if (data.current) words = data.current.timeframe + ' дээрх оролтын үр дүнг хүлээж байна.';
-      else {
-        const context = STUDY_INTERVALS.filter(interval => !ENTRY_INTERVALS.includes(interval))
-          .map(interval => data.overview.find(item => item.timeframe === interval));
-        const side = data.analysis.side;
-        if (context.some(item => !item || !item.ready)) words = tf + ' · Том хугацааны гурван шинжилгээ бүрэн болохыг хүлээж байна.';
-        else if (Math.abs(data.analysis.score) === 5 && (context.some(item => item.side !== side && item.side !== 'HOLD') ||
-            !context.some(item => item.side === side))) words = tf + ' · 5/5. Том хугацааны чиглэл оролтыг дэмжээгүй.';
-        else words = tf + ' · Дараагийн тохирох 5/5 дохиог хүлээж байна.';
-      }
+    if (positionsOn && ENTRY_INTERVALS.includes(tf)) {
+      const job = panels.positions;
+      const data = currentPositionData();
+      if (job.error) words = (data ? staleWords(job) + ' · ' : '') + panelErrorText(job.error);
+      else if (!data) words = 'Байрлал ачаалж байна…';
+      else if (data.status === 'stale') words = 'Лааны мэдээлэл хоцорсон.';
+      else if (data.status === 'unavailable') words = 'Лааны мэдээлэл авах боломжгүй.';
+      else if (data.status === 'warming_up') words = 'Хаагдсан лааны түүх цуглуулж байна.';
+      else if (data.current && ENTRY_INTERVALS.includes(data.current.timeframe) && data.current.timeframe !== tf) words = data.current.timeframe + ' дээр оролт идэвхтэй байна.';
+      else if (!data.entries.some(item => item.box.active)) words = 'Дараагийн оролтыг хүлээж байна.';
     }
-    setText($('positions-status'), words);
-  }
-
-  function renderStudyOverview(data) {
-    const host = $('study-overview');
-    if (!host) return;
-    for (const btn of host.querySelectorAll('[data-study]')) {
-      const tf = btn.dataset.study;
-      const info = data && data.overview.find(item => item && item.timeframe === tf);
-      const ready = info && info.ready && !panels.positions.error && isNum(info.score);
-      const direction = ready && info.side;
-      const available = tfSupported(tf);
-      const stateText = direction === 'BUY' ? 'Өсөх' : direction === 'SELL' ? 'Буурах' : 'Саармаг';
-      const bias = ready ? stateText + ' ' + fmtScore(info.score) : !available ? 'Боломжгүй' :
-        info && info.reason === 'stale' ? 'Хоцорсон' : '—';
-      btn.disabled = !available;
-      btn.setAttribute('aria-pressed', String(tf === chart.tf));
-      btn.dataset.side = direction || '';
-      setText(btn.querySelector('span'), bias);
-      btn.title = tf + ' · ' + (ENTRY_INTERVALS.includes(tf) ? 'Симуляцын оролт' : 'Зөвхөн шинжилгээ') +
-        (info && isNum(info.as_of) ? ' · ' + fmtStamp(info.as_of, nowSeconds()) + ' хаалт' : '');
-    }
-    const votes = data && data.analysis.ready && !panels.positions.error && Array.isArray(data.analysis.conditions) ?
-      data.analysis.conditions : [];
-    for (const cell of $('positions-legend').querySelectorAll('[data-study-condition]')) {
-      const condition = votes.find(item => item.id === cell.dataset.studyCondition);
-      const vote = condition && condition.value;
-      setText(cell, vote === 1 ? 'Өсөх' : vote === -1 ? 'Буурах' : vote === 0 ? 'Саармаг' : '—');
-    }
+    setText(node, words);
+    show(node, Boolean(words));
   }
 
   function refreshFocusedPosition() {
@@ -8937,7 +8821,9 @@
     let text = 'Түүхийн дохио: ' + row.side + ' · ' + fmtStamp(row.time, now);
     if (!focus.serialMissing) text += ' · орох бүс ' + fmtPrice(row.zone_low) + EN_DASH + fmtPrice(row.zone_high);
     const sim = row.sim;
-    if (focus.serialMissing) {
+    if (focus.serialMissing && positionsOn && !ENTRY_INTERVALS.includes(chart.tf)) {
+      text += ' · Байрлалыг дохионы интервал дээр харуулна.';
+    } else if (focus.serialMissing) {
       text += currentPositionData() ? ' · Графикт ачаалсан дараалсан байрлалуудын дунд энэ дохио алга.' :
         ' · Дараалсан байрлалын мэдээлэл хүлээгдэж байна.';
     } else if (sim) {
@@ -9126,7 +9012,7 @@
     linesKey: '',
     lineLevels: null, // {min, max} of those lines
     levels: null, // {min, max} kept inside the chart's price range (allLevels): the highlight and the lines
-    zonesOn: true, // the «Бүс» layer toggle (syncLayers): off, no zone is drawn and a row click says so
+    zonesOn: false, // the «Бүс» layer toggle (syncLayers): off, no zone is drawn and a row click says so
     afterSync: null, // run after every syncAnalysisZones: the other chart layers of the same answer (syncSmcLayers)
   };
 
@@ -10444,8 +10330,7 @@
    * - A way of looking and nothing else. Nothing here touches the signal card, the rule, SL / TP, a notification, the
    *   journal or the tab title. Smart Money Concepts are popular but unproven: whether a rule built on them helps is
    *   measured apart (pre-registered, research/2026-12-08-smc), and only the owner decides about the live rule.
-   * - «Бүс» is the zones of «Зах зээлийн шинжилгээ» (on by default, as before the row): off, the zones primitive draws
-   *   none (analysisChart.zonesOn) and a row click says that the layer is off.
+   * - «Бүс» toggles the zones of «Зах зээлийн шинжилгээ». It starts off alongside the other optional layers.
    * - The other five (off by default) draw from the same GET /api/analysis answer the panel takes, never a request of
    *   their own: the row of the interval on screen, its "smc" {breaks, order_blocks, fvgs, liquidity, sweeps}, and the
    *   answer's "kill_zones". The page works out no structure of its own. Until the server sends them nothing is drawn
@@ -10462,7 +10347,7 @@
    * - A failure costs the layers only: every part runs under safe(), the primitive draws under try / catch.
    */
   const LAYERS = [
-    ['zones', 'Бүс', true],
+    ['zones', 'Бүс', false],
     ['ob', 'Захиалгын блок (OB)', false],
     ['fvg', 'Үнийн цоорхой (FVG)', false],
     ['structure', 'Бүтэц (BOS / CHoCH)', false],
@@ -13292,10 +13177,6 @@
       });
       on('forecast-toggle', 'click', toggleForecast);
       on('positions-toggle', 'click', togglePositions);
-      on('study-overview', 'click', function (event) {
-        const button = event.target.closest('button[data-study]');
-        if (button && !button.disabled) pickTimeframe(button.dataset.study);
-      });
       syncPositionToggle();
       on('ema-toggle', 'click', toggleEma); // «EMA 50 / 100»: lines over the candles, a view only
       // The chart layers «Бүс» .. «Идэвхтэй цаг (Kill zone)»: each button turns its layer on or off (a view only).

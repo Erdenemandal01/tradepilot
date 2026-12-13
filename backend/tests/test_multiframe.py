@@ -172,6 +172,48 @@ def test_structure_changes_stop_only_and_applies_its_distance_to_observed_fill(m
     assert snapshot["stop_pivot"] == swing["stop_pivot"] and snapshot["levels"]["stop_loss"] == swing["sl"]
 
 
+@pytest.mark.parametrize("tf,expected_basis,expected_sl", [
+    ("M1", mt.SWING_STOP, 98.05),
+    ("M5", mt.SWING_STOP, 98.05),
+    ("M15", mt.ATR_STOP, 98.5),
+])
+def test_default_stop_matches_chart_and_paper_entry_for_each_timeframe(monkeypatch, tf, expected_basis, expected_sl):
+    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    frames = forced_frames()
+    frame = frames[tf]
+    frame.table.loc[:, ["open", "high", "low", "close"]] = [100., 100.25, 99.75, 100.]
+    frame.table.at[T - 2 * frame.step, "low"] = 98.2
+    frame.table.at[T, "score"] = 5
+
+    (trade,), _ = mt.replay(frames, now=T, checkpoint={"at": T - 60})
+    chart = frame.summary(T)
+    assert trade["stop_basis"] == chart["stop_basis"] == expected_basis
+    assert trade["sl"] == chart["levels"]["stop_loss"] == pytest.approx(expected_sl)
+    assert trade["stop_pivot"] == chart["stop_pivot"]
+    assert (trade["stop_pivot"] is None) == (expected_basis == mt.ATR_STOP)
+
+
+def test_existing_m15_swing_stop_survives_switch_to_timeframe_default(monkeypatch):
+    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    frames = forced_frames()
+    m15 = frames["M15"].table
+    m15.loc[:, ["open", "high", "low", "close"]] = [100., 100.25, 99.75, 100.]
+    m15.at[T - 1800, "low"] = 98.2
+    m15.at[T, "score"] = 5
+    (original,), checkpoint = mt.replay(frames, now=T, checkpoint={"at": T - 60}, stop_policy=mt.SWING_STOP)
+    assert original["stop_basis"] == mt.SWING_STOP
+
+    # The next minute reaches the new ATR stop (98.5), but the pending plan already reserved 98.05.
+    frames["M1"].table.at[T + 60, "low"] = 98.3
+    (filled,), checkpoint = mt.replay(frames, now=T + 60, checkpoint=checkpoint)
+    assert filled["outcome"]["state"] == sim.OPEN
+    assert filled["outcome"]["stop_loss"] == pytest.approx(98.05)
+    assert filled["outcome"]["take_profit"] == original["tp"]
+    frames["M1"].table.at[T + 120, "low"] = 98.3
+    updates, checkpoint = mt.replay(frames, now=T + 120, checkpoint=checkpoint)
+    assert not updates and checkpoint["active"]["id"] == original["id"]
+
+
 def test_report_counts_price_exits_even_when_cost_turns_a_small_target_into_a_net_loss():
     def trade(state, reason, exit_at, net):
         return {"stop_basis": mt.SWING_STOP, "outcome": {"state": state, "exit_reason": reason,

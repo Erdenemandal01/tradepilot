@@ -20,7 +20,8 @@ TIMEFRAMES = ENTRY_TIMEFRAMES + CONTEXT_TIMEFRAMES
 _OHLC = ("open", "high", "low", "close")
 ATR_STOP = "atr"
 SWING_STOP = "confirmed_swing"
-DEFAULT_STOP = SWING_STOP
+TIMEFRAME_STOP = "by_timeframe"
+DEFAULT_STOP = TIMEFRAME_STOP
 SWING_K = 2
 MAX_PIVOT_AGE = 20  # distance in bars between pivot and decision candle
 PIVOT_BUFFER = 0.15  # ATR beyond the pivot
@@ -57,8 +58,7 @@ class ScoredFrame:
         side = sg.classify(score)
         levels = None
         if side != sg.HOLD:
-            policy = DEFAULT_STOP if self.timeframe in ENTRY_TIMEFRAMES else ATR_STOP
-            levels, basis, pivot = _position_levels(self, as_of, side, policy)
+            levels, basis, pivot = _position_levels(self, as_of, side, DEFAULT_STOP)
             if self.timeframe in ENTRY_TIMEFRAMES:
                 answer.update(stop_basis=basis, stop_pivot=pivot)
         answer.update(ready=True, reason=None, score=score, side=side, levels=asdict(levels) if levels else None,
@@ -120,6 +120,8 @@ def _context(frames: dict[str, ScoredFrame], at: int, side: str) -> dict[str, in
 def _stop(frame: ScoredFrame, at: int, side: str, entry: float, atr: float, default: float,
           policy: str) -> tuple[float, str, dict[str, Any] | None]:
     """Choose distance at the decision close; the simulator then applies it to the real paper fill."""
+    if policy == TIMEFRAME_STOP:
+        policy = SWING_STOP if frame.timeframe in ("M1", "M5") else ATR_STOP
     if policy == SWING_STOP:
         recent = frame.table.loc[at - (MAX_PIVOT_AGE + SWING_K) * frame.step : at]
         kind = structure.LOW if side == sg.BUY else structure.HIGH
@@ -185,7 +187,7 @@ def replay(
     an occupied slot are consumed. Simultaneous fresh episodes prefer M15, then M5, then M1.
     The checkpoint and every changed row are committed together by the caller.
     """
-    if stop_policy not in (ATR_STOP, SWING_STOP):
+    if stop_policy not in (ATR_STOP, SWING_STOP, TIMEFRAME_STOP):
         raise ValueError("unknown stop policy")
     checkpoint = checkpoint or {}
     at = checkpoint.get("at")
