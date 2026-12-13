@@ -926,7 +926,7 @@
     }
     if (snap.source && typeof snap.source === 'object') {
       if (state.source.name && (snap.source.name !== state.source.name || snap.source.symbol !== state.source.symbol)) {
-        resetPositionFeed();
+        resetPositionFeed(true);
         safe(clearFocus);
         state.tick = null;
         safe(requestCandles);
@@ -3751,7 +3751,7 @@
     show(note, parts.length > 0);
   }
 
-  /* Entry signals belong to their confirming candle. In the announced journal view, group
+  /* Signals belong to their confirming candle. In the announced journal view, group
    * other signals from the same swing and retain the selected trade's fill and exit. */
   function updateMarkers() {
     if (!chart.markers) {
@@ -3760,21 +3760,21 @@
     const tf = chart.loadedTf;
     const out = [];
     chart.groupSpots = new Map();
-    const entryTf = ENTRY_INTERVALS.includes(tf);
-    const data = entryTf ? chartPositionData() : null;
+    const signalTf = SIGNAL_INTERVALS.includes(tf);
+    const data = signalTf ? chartPositionData() : null;
     const confirmed = [];
     const marked = new Set();
     for (const signal of data ? data.signals : []) {
       const bar = chart.bars[chart.index.get(signal.candle_time)];
       if (!bar || bar.closed === false) continue;
-      const label = signal.origin === 'legacy_m15' ? signal.side + ' · M15/H1' : signal.side;
+      const label = signal.side + (signal.origin === 'trend' ? ' чиглэл' : signal.origin === 'legacy_m15' ? ' · M15/H1' : '');
       out.push(markerOf(signal.candle_time, signal.side, label, 'signal:' + tf + ':' + signal.signal_time, 1));
       marked.add(signal.side + '|' + signal.candle_time);
       confirmed.push({side: signal.side, time: signal.signal_time});
     }
     let log = [];
     const journal = !positionsOn && tf === state.timeframe && chart.bars.length &&
-      (!entryTf || (data && focus.original && !focus.serialMissing));
+      (!signalTf || (data && focus.original && !focus.serialMissing));
     if (journal) {
       log = state.snap && Array.isArray(state.snap.log) ? state.snap.log : [];
       const decisions = new Set(confirmed.map(signal => signal.side + '|' + signal.time));
@@ -4261,7 +4261,7 @@
       return;
     }
     const signalTf = state.timeframe;
-    const other = !positionsOn && signalTf && chart.tf !== signalTf && !ENTRY_INTERVALS.includes(chart.tf);
+    const other = !positionsOn && signalTf && chart.tf !== signalTf && !SIGNAL_INTERVALS.includes(chart.tf);
     setText(note, other ? 'Дохионы интервал ' + signalTf : '');
     show(note, Boolean(other));
   }
@@ -5307,6 +5307,7 @@
   // «EMA 50 / 100»: off until the reader turns it on ('1' kept in this browser).
   const emaPref = { on: readStore(STORE.ema) === '1' };
   const ENTRY_INTERVALS = ['M1', 'M5', 'M15', 'M30'];
+  const SIGNAL_INTERVALS = [...ENTRY_INTERVALS, 'H1', 'H4'];
   let positionsOn = readStore(STORE.positions) !== '0';
 
   function syncPositionToggle() {
@@ -8559,14 +8560,15 @@
     };
   }
 
-  function resetPositionFeed() {
+  function resetPositionFeed(sourceChanged = false) {
     const job = panels.positions;
     Object.assign(job, { data: null, at: 0, busy: false, error: null, retryAt: 0, seq: job.seq + 1 });
+    if (sourceChanged) Object.assign(job, {overview: null, okServer: null});
   }
 
   function pollPositionStudy() {
-    const tf = chart.tf, job = panels.positions;
-    if (!ENTRY_INTERVALS.includes(tf) || !panelDue(job, PANEL_EVERY_MS.positions)) return;
+    const tf = SIGNAL_INTERVALS.includes(chart.tf) ? chart.tf : 'M15', job = panels.positions;
+    if (!panelDue(job, PANEL_EVERY_MS.positions)) return;
     const pending = runPanelJob(job, '/api/timeframe-positions?tf=' + encodeURIComponent(tf), function (body) {
       takePositions(body, tf);
     });
@@ -8581,13 +8583,15 @@
     });
   }
 
-  function readChartSignals(rows, tf, observedAt, feed) {
+  function readChartSignals(rows, tf, through, feed) {
     const step = STEP[tf], byClose = new Map();
+    const trend = !ENTRY_INTERVALS.includes(tf);
     for (const row of rows) {
       if (!row || row.timeframe !== tf || (row.side !== 'BUY' && row.side !== 'SELL') ||
           rowFeedProblem(row, feed, tf) || !Number.isSafeInteger(row.candle_time) || row.candle_time < 0 ||
           !Number.isSafeInteger(row.signal_time) || row.candle_time % step !== 0 ||
-          row.signal_time !== row.candle_time + step || !isNum(observedAt) || row.signal_time > observedAt ||
+          row.signal_time !== row.candle_time + step || !isNum(through) || row.signal_time > through ||
+          (trend ? row.origin !== 'trend' : row.origin === 'trend') ||
           (row.origin === 'legacy_m15' && tf !== 'M15')) continue;
       if (!byClose.has(row.signal_time)) byClose.set(row.signal_time, row);
     }
@@ -8595,25 +8599,47 @@
     return Array.from(byClose.values()).sort((a, b) => b.signal_time - a.signal_time);
   }
 
-  function chartSignalFeedStatus(body, tf) {
-    if (body.status !== 'ready') return body.status;
+  function chartSignalFeedStatus(body, tf, study = body.analysis) {
+    let status = body.status;
+    if (study && typeof study.ready === 'boolean') {
+      status = study.ready ? 'ready' : ['unavailable', 'stale'].includes(study.reason) ? study.reason : 'warming_up';
+    }
+    if (status !== 'ready' || !ENTRY_INTERVALS.includes(tf)) return status;
     const reasons = new Set();
-    for (const study of Array.isArray(body.overview) ? body.overview : []) {
-      if (!study || study.ready !== false) continue;
-      const higher = ['M30', 'H1', 'H4'].includes(study.timeframe) && STEP[study.timeframe] > STEP[tf];
+    for (const context of Array.isArray(body.overview) ? body.overview : []) {
+      if (!context || context.ready !== false) continue;
+      const higher = ['M30', 'H1', 'H4'].includes(context.timeframe) && STEP[context.timeframe] > STEP[tf];
       // The minute clock is required on every interval. Only higher confirmations need a warmed-up score.
-      if (higher || (study.timeframe === 'M1' && ['unavailable', 'stale'].includes(study.reason))) reasons.add(study.reason);
+      if (higher || (context.timeframe === 'M1' && ['unavailable', 'stale'].includes(context.reason))) reasons.add(context.reason);
     }
     if (reasons.has('unavailable')) return 'unavailable';
-    if (reasons.has('stale') || (isNum(body.observed_at) && body.analysis && body.observed_at < body.analysis.as_of)) return 'stale';
+    if (reasons.has('stale') || (isNum(body.observed_at) && study && body.observed_at < study.as_of)) return 'stale';
     if (reasons.size || body.observed_at === null) return 'warming_up';
     return 'ready';
+  }
+
+  function readSignalOverview(body) {
+    const frames = {};
+    for (const tf of SIGNAL_INTERVALS) {
+      const latest = body.latest_signals[tf];
+      const study = body.overview.find(item => item && item.timeframe === tf);
+      if (!study || latest === undefined) throw new Error('timeframe signals: missing interval');
+      const through = ENTRY_INTERVALS.includes(tf) ? body.observed_at : study.as_of;
+      const feed = {...body.feed, timeframe: tf};
+      frames[tf] = {
+        latest: latest === null ? null : readChartSignals([latest], tf, through, feed)[0],
+        status: chartSignalFeedStatus(body, tf, study),
+      };
+    }
+    return {feed: body.feed, frames};
   }
 
   function takePositions(body, tf) {
     const feed = body && body.feed;
     if (!feed || typeof feed.source !== 'string' || !feed.source || typeof feed.symbol !== 'string' || !feed.symbol || feedMismatch(feed) ||
-        feed.timeframe !== tf || !ENTRY_INTERVALS.includes(tf) || !Array.isArray(body.rows) || !Array.isArray(body.signals) ||
+        feed.timeframe !== tf || !SIGNAL_INTERVALS.includes(tf) || !Array.isArray(body.rows) || !Array.isArray(body.signals) ||
+        !body.latest_signals || !Array.isArray(body.overview) || !body.analysis || body.analysis.timeframe !== tf ||
+        (!ENTRY_INTERVALS.includes(tf) && body.rows.length) ||
         !['ready', 'warming_up', 'stale', 'unavailable'].includes(body.status) ||
         (body.observed_at !== null && !isNum(body.observed_at))) {
       throw new Error('timeframe positions: not the expected answer');
@@ -8626,10 +8652,13 @@
       if (box) entries.push({ id: row.id, picked, box });
     }
     if (body.rows.length && !entries.length) throw new Error('positions: no drawable rows in answer');
+    const through = ENTRY_INTERVALS.includes(tf) ? body.observed_at : body.analysis.as_of;
+    const overview = readSignalOverview(body);
     panels.positions.data = {
-      feed, entries, signals: readChartSignals(body.signals, tf, body.observed_at, feed),
+      feed, entries, signals: readChartSignals(body.signals, tf, through, feed),
       current: body.current, status: body.status, signalStatus: chartSignalFeedStatus(body, tf),
     };
+    panels.positions.overview = overview;
   }
 
   function currentPositionData() {
@@ -8640,13 +8669,13 @@
 
   function chartPositionData() {
     const data = currentPositionData();
-    return data && ENTRY_INTERVALS.includes(chart.tf) && chart.loadedTf === chart.tf && chart.info &&
+    return data && SIGNAL_INTERVALS.includes(chart.tf) && chart.loadedTf === chart.tf && chart.info &&
       chart.info.source === data.feed.source && chart.info.symbol === data.feed.symbol ? data : null;
   }
 
   function chartPositionEntries() {
     const data = chartPositionData();
-    return data ? data.entries : [];
+    return data && ENTRY_INTERVALS.includes(chart.tf) ? data.entries : [];
   }
 
   function positionOverlayRows() {
@@ -8656,32 +8685,66 @@
     return entries.map(item => ({ ...item.box, focused: item === selected, detail: item === detail }));
   }
 
-  function renderChartSignalStatus() {
-    const node = $('chart-signal-status');
-    const tf = chart.tf;
-    let words = '';
-    let side = '';
-    if (ENTRY_INTERVALS.includes(tf)) {
-      const job = panels.positions;
-      const data = currentPositionData();
-      const latest = data && data.signals[0];
-      if (latest) {
-        words = tf + ' · Сүүлийн дохио ' + latest.side + ' · ' + fmtDateTime(latest.signal_time) + ' ' + tzText();
-        if (latest.origin === 'legacy_m15') words += ' · өмнөх M15 дүрэм';
-      }
-      let status = '';
-      if (job.error) status = (data ? staleWords(job) + ' · ' : '') + panelErrorText(job.error);
-      else if (!data) status = 'Дохио ачаалж байна…';
-      else if (data.signalStatus === 'stale') status = 'Лааны мэдээлэл хоцорсон.';
-      else if (data.signalStatus === 'unavailable') status = 'Лааны мэдээлэл авах боломжгүй.';
-      else if (data.signalStatus === 'warming_up') status = 'Хаагдсан лааны түүх цуглуулж байна.';
-      else if (!latest) status = 'Батлагдсан BUY/SELL дохио хүлээж байна.';
-      else side = latest.side;
-      if (status) words = (words ? words + ' · ' : tf + ' · ') + status;
+  function signalDescription(tf, latest, status, job) {
+    const parts = [tf];
+    if (!ENTRY_INTERVALS.includes(tf)) parts.push('Чиглэлийн дохио');
+    if (latest) {
+      parts.push(latest.side, fmtDateTime(latest.signal_time) + ' ' + tzText());
+      if (latest.origin === 'legacy_m15') parts.push('өмнөх M15 дүрэм');
     }
-    if (node) node.dataset.side = side;
-    setText(node, words);
-    show(node, Boolean(words));
+    let badge = '', side = '';
+    if (job.error) {
+      if (status !== 'loading') parts.push(staleWords(job));
+      parts.push(panelErrorText(job.error));
+      badge = latest ? 'Хуучирсан' : 'Алдаа';
+    } else if (status === 'loading') {
+      parts.push('Дохио ачаалж байна…'); badge = '…';
+    } else if (status === 'stale') {
+      parts.push('Лааны мэдээлэл хоцорсон.'); badge = 'Хоцорсон';
+    } else if (status === 'unavailable') {
+      parts.push('Лааны мэдээлэл авах боломжгүй.'); badge = 'Өгөгдөлгүй';
+    } else if (status === 'warming_up') {
+      parts.push('Хаагдсан лааны түүх цуглуулж байна.'); badge = 'Түүх цуглуулж байна';
+    } else if (!latest) {
+      parts.push('Батлагдсан BUY/SELL дохио хүлээж байна.'); badge = 'Хүлээж байна';
+    } else {
+      side = latest.side;
+    }
+    return {words: parts.join(' · '), badge: [latest && latest.side, badge].filter(Boolean).join(' · '), side};
+  }
+
+  function renderChartSignalStatus() {
+    const job = panels.positions, history = job.overview;
+    const frames = history && history.feed.source === state.source.name &&
+      history.feed.symbol === state.source.symbol ? history.frames : null;
+    const selected = currentPositionData();
+    const strip = $('chart-signal-strip'), node = $('chart-signal-status');
+    let detail = null;
+    for (const tf of SIGNAL_INTERVALS) {
+      const info = frames && frames[tf];
+      const picked = chart.tf === tf;
+      const data = picked && selected;
+      const latest = data ? data.signals[0] : info && info.latest;
+      const view = signalDescription(tf, latest, data ? data.signalStatus : info ? info.status : 'loading', job);
+      const button = strip && strip.querySelector('[data-signal-tf="' + tf + '"]');
+      if (button) {
+        setText(button.querySelector('strong'), view.badge);
+        button.dataset.side = view.side;
+        button.setAttribute('aria-pressed', String(picked));
+        button.setAttribute('aria-label', view.words);
+        button.title = view.words;
+        button.disabled = !tfSupported(tf);
+      }
+      if (picked) detail = view;
+    }
+    if (node) node.dataset.side = detail ? detail.side : '';
+    setText(node, detail ? detail.words : '');
+    show(node, Boolean(detail));
+  }
+
+  function handleSignalPick(event) {
+    const button = event.target.closest('[data-signal-tf]');
+    if (button && !button.disabled) pickTimeframe(button.getAttribute('data-signal-tf'));
   }
 
   function renderPositionStatus() {
@@ -13257,6 +13320,7 @@
       });
       on('forecast-toggle', 'click', toggleForecast);
       on('positions-toggle', 'click', togglePositions);
+      on('chart-signal-strip', 'click', handleSignalPick);
       syncPositionToggle();
       on('ema-toggle', 'click', toggleEma); // «EMA 50 / 100»: lines over the candles, a view only
       // The chart layers «Бүс» .. «Идэвхтэй цаг (Kill zone)»: each button turns its layer on or off (a view only).

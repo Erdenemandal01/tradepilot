@@ -44,6 +44,27 @@ def test_gap_resets_warmup_and_ema_series_starts_in_the_new_run():
     assert last["ema"][0]["time"] >= bars.loc[211, "time"]
 
 
+@pytest.mark.parametrize("tf", ["H1", "H4"])
+def test_trend_events_require_five_votes_on_a_closed_warm_native_bar(tf, monkeypatch):
+    step = sg.params_for(tf).timeframe_seconds
+    bars = prices(tf, 311, end=T+step)
+    bars.loc[310, "closed"] = False
+    frame = mt.prepare({tf: bars}, now=T+step)[tf]
+    first = int(frame.table.index[299])
+    assert frame.table["score"].iloc[:299].isna().all()
+    frame.table.loc[first:, "score"] = [5, 5, 5, 5, 4, -5, -5, -3, -5, 5, 5]
+    # A closed-market candle interrupts the episode; a 4/5 or 3/5 candle cannot start one.
+    monkeypatch.setattr(mt, "probably_closed", lambda at: at == first+step)
+    got = frame.trend_signals(limit=20)
+    assert [(e["signal_time"], e["side"]) for e in got] == [
+        (first+9*step, "BUY"), (first+8*step, "SELL"), (first+5*step, "SELL"),
+        (first+2*step, "BUY"), (first, "BUY"),
+    ]
+    assert all(e["origin"] == "trend" and e["timeframe"] == tf and
+               e["candle_time"] == e["signal_time"] - step for e in got)
+    assert frame.trend_signals(limit=2) == got[:2]
+
+
 def forced_frames(minutes=8):
     # A deterministic admission/settlement fixture. The separate parity test exercises the real indicators.
     frames = {tf: prices(tf, 305, end=T) for tf in mt.TIMEFRAMES}

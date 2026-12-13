@@ -112,7 +112,8 @@ def test_m30_position_enters_after_existing_three_timeframe_checkpoint_and_survi
     for tf in ("M5", "M15", "M30"):
         assert job.block(tf)["signals"] == [{"timeframe": tf, "side": "BUY", "signal_time": T,
                                              "candle_time": T - timeframe_seconds(tf)}]
-    assert all(job.block(tf)["signals"] == [] for tf in ("M1", "H1", "H4"))
+    assert job.block("M1")["signals"] == []
+    assert all(job.block(tf)["signals"][0]["origin"] == "trend" for tf in ("H1", "H4"))
 
     fill = plan["entry"]
     chart.frames["M1"].loc[330] = {"time": T, "open": fill, "low": fill-.01, "high": fill+.01,
@@ -127,6 +128,69 @@ def test_m30_position_enters_after_existing_three_timeframe_checkpoint_and_survi
     assert opened["outcome"]["stop_loss"] == plan["sl"] and opened["outcome"]["take_profit"] == plan["tp"]
     for tf in ("M5", "M15", "M30"):
         assert restarted.block(tf)["signals"] == job.block(tf)["signals"]
+
+
+def test_six_latest_signals_use_native_trend_history_even_without_minutes_and_survive_restart(tmp_path):
+    clock, chart = [T], Chart()
+    for tf in mt.ENTRY_TIMEFRAMES:
+        chart.frames[tf] = chart.frames[tf].iloc[:0]
+    job = service(tmp_path, chart, clock)
+    job.refresh()
+    initial = job.block("M1")
+    assert initial["observed_at"] is None and initial["current"] is None
+    latest = initial["latest_signals"]
+    assert list(latest) == list(mt.TIMEFRAMES) and all(latest[tf] is None for tf in mt.ENTRY_TIMEFRAMES)
+    for tf in ("H1", "H4"):
+        view = job.block(tf)
+        assert view["signals"] and view["signals"][0] == latest[tf]
+        assert all(e["timeframe"] == tf and e["origin"] == "trend" for e in view["signals"])
+        assert not view["rows"] and latest[tf]["signal_time"] <= view["analysis"]["as_of"]
+    restarted = service(tmp_path, chart, clock)
+    restarted.refresh()
+    assert restarted.block("H4")["latest_signals"] == latest
+    chart.failed.add("H1")
+    clock[0] += 3600
+    restarted.refresh()
+    assert restarted.block("H1")["status"] == "unavailable" and restarted.block("H1")["latest_signals"] == latest
+    del chart.frames["H4"]
+    switched = service(tmp_path, chart, clock)
+    switched.refresh()
+    off = switched.block("H4")
+    assert off["status"] == "unavailable" and off["signals"][0] == latest["H4"]
+    assert off["analysis"]["as_of"] >= latest["H4"]["signal_time"]
+
+
+def test_native_trend_history_survives_a_rolling_chart_window_without_a_false_first_signal(tmp_path):
+    tf = "H1"
+    step = timeframe_seconds(tf)
+    history = prices(tf, 1701, end=T+step)
+    expected = mt.prepare({tf: history}, now=T)[tf].trend_signals(limit=200)
+    chart, clock = Chart(), [T]
+    chart.frames[tf] = history.iloc[:-1]
+    job = service(tmp_path, chart, clock)
+    with job._transaction() as db:
+        rows = history.iloc[:201][["time", "open", "high", "low", "close"]].itertuples(index=False, name=None)
+        job._store_bars(db, {tf: list(rows)})
+    job.refresh()
+    assert expected and job.block(tf)["signals"] == expected
+    chart.frames[tf] = history
+    clock[0] += step
+    job.refresh()
+    signals = job.block(tf)["signals"]
+    assert signals == mt.prepare({tf: history}, now=T+step)[tf].trend_signals(limit=200)
+    assert [s for s in signals if s["signal_time"] <= T] == expected
+
+
+def test_restarted_clock_behind_persisted_checkpoint_hides_future_snapshots(tmp_path):
+    clock, chart = [T], Chart()
+    job = service(tmp_path, chart, clock)
+    with job._transaction() as db:
+        job._save_checkpoint(db, {"at": T + 900, "active": None, "episodes": {}})
+        job._save_signals(db, [{"timeframe": "M15", "side": "BUY", "signal_time": T+900}])
+    job.refresh()
+    answer = job.block("M15")
+    assert answer["status"] == "unavailable" and answer["observed_at"] is None
+    assert answer["signals"] == [] and answer["latest_signals"] == dict.fromkeys(mt.TIMEFRAMES)
 
 
 def test_upgrade_seeds_only_proven_position_signals_in_decision_order(tmp_path):
@@ -224,4 +288,5 @@ def test_timeframe_api_is_protected_and_analysis_only_views_have_no_entries(site
     assert member.get(route, params={"tf": "M30"}).json()["entry_timeframes"] == ["M1", "M5", "M15", "M30"]
     answer = member.get(route, params={"tf": "H4"}).json()
     assert answer["rows"] == answer["signals"] == [] and answer["feed"]["timeframe"] == "H4"
+    assert answer["latest_signals"] == dict.fromkeys(mt.TIMEFRAMES)
     assert len(answer["overview"]) == 6

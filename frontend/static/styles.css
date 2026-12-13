@@ -1535,6 +1535,33 @@ button {
   font-size: 12px;
 }
 
+.chart-signal-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 6px;
+}
+
+.chart-signal-strip button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chart-signal-strip button[aria-pressed="true"] { border-color: var(--up); }
+.chart-signal-strip button[data-side="BUY"] strong { color: var(--up); }
+.chart-signal-strip button[data-side="SELL"] strong { color: var(--down); }
+.chart-signal-strip button:disabled { opacity: .65; cursor: default; }
+
 .chart-signal-status {
   margin: 4px 0;
   font-size: 13px;

@@ -827,20 +827,21 @@ def test_the_interval_note_and_the_forecast_words_in_node(tmp_path):
         + "function setText(node, text) { if (node && node.textContent !== text) { node.textContent = text; } }\n"
         + "function show(node, on) { if (node && node.hidden === on) { node.hidden = !on; } }\n"
         + "const chart = { tf: 'H1' }; const state = { timeframe: 'M15' }; let positionsOn = true;\n"
-        + js_parts("ENTRY_INTERVALS", "renderTfNote", "FORECAST_WHY", "forecastWords")
+        + js_parts("ENTRY_INTERVALS", "SIGNAL_INTERVALS", "renderTfNote", "FORECAST_WHY", "forecastWords")
         + "const out = [];\n"
         "renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "positionsOn = false; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "chart.tf = 'M15'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "chart.tf = 'M30'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
+        "chart.tf = 'D1'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "out.push(forecastWords({ kind: 'hidden' }, false), forecastWords({ kind: 'other_tf' }, false),\n"
         "  forecastWords({ kind: 'drawn' }, true), forecastWords({ kind: 'drawn' }, false),\n"
         "  forecastWords({ kind: 'off', why: 'no_model' }, false));\n"
         "process.stdout.write(JSON.stringify(out));\n"
     )
-    h1_positions, h1_signals, m15, m30, hidden, other, unproven, proven, off = run_node(tmp_path, "tf_note.js", script)
-    assert h1_positions == m15 == m30 == ["", True]
-    assert h1_signals == ["Дохионы интервал M15", False]
+    h1_positions, h1_signals, m15, m30, daily, hidden, other, unproven, proven, off = run_node(tmp_path, "tf_note.js", script)
+    assert h1_positions == h1_signals == m15 == m30 == ["", True]
+    assert daily == ["Дохионы интервал M15", False]
     assert hidden == "Туршилтын таамаг нуугдсан" and other == "Таамаг зөвхөн M15 дээр харагдана"
     assert unproven == "Туршилтын таамаг · давуу тал батлагдаагүй"  # the server's better_than_baseline is false
     # «туршилтын» once (in the name), not «Туршилтын таамаг · туршилтын · …» (2026-12-04 review).

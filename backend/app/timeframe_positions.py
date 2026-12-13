@@ -140,8 +140,10 @@ class TimeframePositions:
             self._next[tf] = max(now + 3, latest + step)
         return batches
 
-    def _store_bars(self, db: sqlite3.Connection, batches: dict[str, list[tuple[Any, ...]]]) -> None:
+    def _store_bars(self, db: sqlite3.Connection, batches: dict[str, list[tuple[Any, ...]]]) -> set[str]:
+        changed = set()
         for tf, rows in batches.items():
+            before = db.total_changes
             db.executemany(
                 "INSERT INTO candles VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(source, symbol, tf, time) DO UPDATE SET open=excluded.open, high=excluded.high, "
@@ -149,11 +151,14 @@ class TimeframePositions:
                 "(excluded.open,excluded.high,excluded.low,excluded.close)",
                 ((*self.feed, tf, *row) for row in rows),
             )
+            if db.total_changes != before:
+                changed.add(tf)
+        return changed
 
-    def _read_frame(self, db: sqlite3.Connection, tf: str, through: int) -> pd.DataFrame:
+    def _read_frame(self, db: sqlite3.Connection, tf: str, through: int, *, limit: int = HISTORY) -> pd.DataFrame:
         rows = db.execute(
             "SELECT time,open,high,low,close FROM candles WHERE source=? AND symbol=? AND tf=? AND time<=? "
-            "ORDER BY time DESC LIMIT ?", (*self.feed, tf, through-timeframe_seconds(tf), HISTORY),
+            "ORDER BY time DESC LIMIT ?", (*self.feed, tf, through-timeframe_seconds(tf), limit),
         ).fetchall()
         return pd.DataFrame.from_records(reversed(rows), columns=COLUMNS)
 
@@ -271,9 +276,16 @@ class TimeframePositions:
             with self._transaction() as db:
                 # Serialize a checkpoint and the updates for its trades in the same transaction,
                 # including on a brief overlap between an old server and its replacement.
-                self._store_bars(db, batches)
+                changed = self._store_bars(db, batches)
                 watermark, self._next_store_check = self._watermark(db, now)
-                if self._state is not None and not db.total_changes and watermark == self._last_watermark:
+                trends_to_refresh = changed.intersection(multiframe.TREND_TIMEFRAMES)
+                for tf in multiframe.TREND_TIMEFRAMES:
+                    received = batches.get(tf)
+                    # Another worker may already have committed the incoming native bar.
+                    if self._state is None or (received and received[-1][0] + timeframe_seconds(tf) >
+                                               (self._state["studies"][tf]["as_of"] or 0)):
+                        trends_to_refresh.add(tf)
+                if self._state is not None and not changed and not trends_to_refresh and watermark == self._last_watermark:
                     with self._lock:
                         self._error = False
                         self._state = {**self._state, "failed": set(self._failed)}
@@ -315,11 +327,24 @@ class TimeframePositions:
                              "ORDER BY signal_time DESC,id DESC LIMIT ?", (*self.feed, tf, DISPLAY_ROWS))]
                     for tf in multiframe.ENTRY_TIMEFRAMES
                 }
+                studies = {tf: prepared[tf].summary(now, points=300) for tf in multiframe.ENTRY_TIMEFRAMES}
+                histories = {tf: self._recent_signals(db, tf, checkpoint.get("at") or 0)
+                             for tf in multiframe.ENTRY_TIMEFRAMES}
+                for tf in multiframe.TREND_TIMEFRAMES:
+                    if tf in trends_to_refresh:
+                        # Calculating from the durable native history keeps episodes stable when the
+                        # source's 1500-candle window slides and when M1 is unavailable or catching up.
+                        native = self._read_frame(db, tf, now, limit=-1)
+                        trend = multiframe.prepare({tf: native}, now=now)[tf]
+                        studies[tf] = trend.summary(now, points=300)
+                        histories[tf] = trend.trend_signals(limit=DISPLAY_ROWS)
+                    else:
+                        studies[tf] = self._state["studies"][tf]
+                        histories[tf] = self._state["signals"][tf]
                 state = {
-                    "studies": {tf: prepared[tf].summary(now, points=300) for tf in multiframe.TIMEFRAMES},
+                    "studies": studies, "signals": histories, "published_at": now,
+                    "latest_signals": {tf: events[0] if events else None for tf, events in histories.items()},
                     "rows": history, "observed_at": checkpoint.get("at") or None, "active": checkpoint.get("active"),
-                    "signals": {tf: self._recent_signals(db, tf, checkpoint.get("at") or 0)
-                                for tf in multiframe.ENTRY_TIMEFRAMES},
                     "failed": set(self._failed),
                 }
             with self._lock:
@@ -333,14 +358,12 @@ class TimeframePositions:
         with self._lock:
             snapshot, error = self._state, self._error
         now = int(self.now())
-        if snapshot and snapshot["observed_at"] is not None and snapshot["observed_at"] > now:
+        if snapshot and max(snapshot["published_at"], snapshot["observed_at"] or 0) > now:
             snapshot, error = None, True
         studies = {}
         for interval in multiframe.TIMEFRAMES:
             study = dict(snapshot["studies"][interval]) if snapshot else _empty(interval, "warming_up")
-            if interval not in self._menu:
-                study = _empty(interval, "unavailable")
-            elif error or (snapshot and interval in snapshot["failed"]):
+            if interval not in self._menu or error or (snapshot and interval in snapshot["failed"]):
                 study.update(ready=False, reason="unavailable")
             elif study["as_of"] is not None and now >= study["as_of"] + timeframe_seconds(interval):
                 study.update(ready=False, reason="stale")
@@ -358,4 +381,5 @@ class TimeframePositions:
                          "state": active["outcome"]["state"]} if active else None),
             "rows": snapshot["rows"].get(tf, []) if snapshot else [],
             "signals": snapshot["signals"].get(tf, []) if snapshot else [],
+            "latest_signals": snapshot["latest_signals"] if snapshot else dict.fromkeys(multiframe.TIMEFRAMES),
         }

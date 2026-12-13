@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import asdict, dataclass, fields, replace
 from typing import Any, Callable
 
@@ -14,9 +15,10 @@ from backend.app.core import simulate as sim
 from backend.app.core import structure
 from backend.app.core.pricecheck import probably_closed
 
-TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1", "H4")
-ENTRY_TIMEFRAMES = TIMEFRAMES[:4]
-CONTEXT_TIMEFRAMES = TIMEFRAMES[3:]  # M30 also confirms entries on shorter intervals.
+ENTRY_TIMEFRAMES = ("M1", "M5", "M15", "M30")
+TREND_TIMEFRAMES = ("H1", "H4")
+TIMEFRAMES = ENTRY_TIMEFRAMES + TREND_TIMEFRAMES
+CONTEXT_TIMEFRAMES = ("M30", *TREND_TIMEFRAMES)  # M30 also confirms shorter entries.
 _OHLC = ("open", "high", "low", "close")
 ATR_STOP = "atr"
 SWING_STOP = "confirmed_swing"
@@ -27,6 +29,14 @@ MAX_PIVOT_AGE = 20  # distance in bars between pivot and decision candle
 PIVOT_BUFFER = 0.15  # ATR beyond the pivot
 MIN_STOP_ATR = 1.0
 MAX_STOP_ATR = 2.0
+
+
+def _five_vote_side(score: float | None) -> str | None:
+    if score == len(sg.CONDITION_IDS):
+        return sg.BUY
+    if score == -len(sg.CONDITION_IDS):
+        return sg.SELL
+    return None
 
 
 @dataclass(frozen=True)
@@ -71,6 +81,22 @@ class ScoredFrame:
             return None
         score = self.table.at[at, "score"]
         return int(score) if math.isfinite(score) else None
+
+    def trend_signals(self, *, limit: int) -> list[dict[str, Any]]:
+        """Confirmed five-vote episodes of this native series, ordered newest first."""
+        events = deque(maxlen=limit)
+        previous = None
+        if self.table.empty:
+            return []
+        for at, score in self.table["score"].items():
+            side = _five_vote_side(score)
+            if side and probably_closed(at):
+                side = None
+            if side and side != previous:
+                events.append({"timeframe": self.timeframe, "side": side, "candle_time": int(at) - self.step,
+                               "signal_time": int(at), "origin": "trend"})
+            previous = side
+        return list(reversed(events))
 
 
 def prepare(frames: dict[str, pd.DataFrame], *, now: int) -> dict[str, ScoredFrame]:
@@ -229,7 +255,7 @@ def replay(
                 if at % frame.step:
                     continue
                 score = frame.score_at(at)
-                side = sg.BUY if score == len(sg.CONDITION_IDS) else sg.SELL if score == -len(sg.CONDITION_IDS) else None
+                side = _five_vote_side(score)
                 context = _context(frames, at, side, frame.step) if side and not probably_closed(at) else None
                 if context is None or (can_enter is not None and not can_enter(at)):
                     episodes.pop(tf, None)
