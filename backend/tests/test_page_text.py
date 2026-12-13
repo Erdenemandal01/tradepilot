@@ -827,7 +827,7 @@ def test_the_interval_note_and_the_forecast_words_in_node(tmp_path):
         + "function setText(node, text) { if (node && node.textContent !== text) { node.textContent = text; } }\n"
         + "function show(node, on) { if (node && node.hidden === on) { node.hidden = !on; } }\n"
         + "const chart = { tf: 'H1' }; const state = { timeframe: 'M15' };\n"
-        + js_parts("renderTfNote", "FORECAST_WHY", "forecastWords")
+        + js_parts("STUDY_INTERVALS", "ENTRY_INTERVALS", "renderTfNote", "FORECAST_WHY", "forecastWords")
         + "const out = [];\n"
         "renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden, $('tf-note').title]);\n"
         "chart.tf = 'M15'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
@@ -837,8 +837,8 @@ def test_the_interval_note_and_the_forecast_words_in_node(tmp_path):
         "process.stdout.write(JSON.stringify(out));\n"
     )
     h1, m15, hidden, other, unproven, proven, off = run_node(tmp_path, "tf_note.js", script)
-    assert h1[0] == "График H1 · дохио M15 дүрмээр" and h1[1] is False and "H1 дээр" in h1[2]
-    assert m15 == ["", True]
+    assert h1 == ["Зөвхөн шинжилгээ", False, "H1 · Зөвхөн шинжилгээ"]
+    assert m15 == ["Симуляцын оролт", False]
     assert hidden == "Туршилтын таамаг нуугдсан" and other == "Таамаг зөвхөн M15 дээр харагдана"
     assert unproven == "Туршилтын таамаг · давуу тал батлагдаагүй"  # the server's better_than_baseline is false
     # «туршилтын» once (in the name), not «Туршилтын таамаг · туршилтын · …» (2026-12-04 review).

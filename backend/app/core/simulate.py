@@ -447,6 +447,51 @@ def _closed(
     )
 
 
+def advance_minute(
+    signal: SimSignal, previous: SimResult, candle: tuple[int, float, float, float, float],
+    costs: Costs, *, missing_at: int | None = None,
+) -> tuple[SimResult, bool]:
+    """Advance one chart paper position on a closed M1 candle; the bool releases its slot.
+
+    A gap or unknowable order of touches freezes the outcome as uncertain. Later
+    price evidence can still prove every possible position is closed, without
+    assigning a guessed exit price or profit.
+    """
+    bar = _Bar(*candle)
+    position = None
+    if previous.fill_price is not None and previous.fill_time is not None:
+        position = _open(signal, previous.fill_price, previous.fill_time, previous.fill_time)
+    if missing_at is not None and previous.state != UNCERTAIN:
+        previous = _record(signal, costs, UNCERTAIN, position, uncertain=(MISSING_CANDLES, missing_at))
+    if previous.state == UNCERTAIN:
+        if position is not None:
+            low, high = sorted((position.stop_loss, position.take_profit))
+            return previous, bar.low <= low or bar.high >= high
+        # A fill inside an absent candle could have been anywhere in the zone.
+        low = signal.zone_low - (signal.sl_distance if signal.side == BUY else signal.tp_distance)
+        high = signal.zone_high + (signal.tp_distance if signal.side == BUY else signal.sl_distance)
+        return previous, bar.time >= signal.expires_at and (bar.low <= low or bar.high >= high)
+    if position is None:
+        step = _entry_in_bar(signal, bar) if bar.time < signal.expires_at else None
+        if step is None:
+            if bar.time + FINE_SECONDS >= signal.expires_at:
+                return _record(signal, costs, NO_ENTRY, resolved_by=BY_M1), True
+            return previous, False
+        fill, event = step
+        position = _open(signal, fill, bar.time, bar.time)
+    else:
+        event = exit_in_bar(signal.side, position.stop_loss, position.take_profit, bar)
+    if event is AMBIGUOUS:
+        low, high = sorted((position.stop_loss, position.take_profit))
+        certain_exit = (bar.low <= low and bar.high >= high) or bar.close <= low or bar.close >= high
+        return _record(signal, costs, UNCERTAIN, position, uncertain=(FINE_TIE, bar.time)), certain_exit
+    if event is not None:
+        return _closed(signal, costs, position, (event[0], event[1], bar.time), BY_M1), True
+    if previous.state == OPEN:
+        return previous, False
+    return _record(signal, costs, OPEN, position, resolved_by=BY_M1), False
+
+
 def reprice(result: SimResult, costs: Costs, sl_distance: float) -> SimResult:
     """The same outcome at other costs: net R and the win / loss / breakeven grade of a closed trade
     from its gross R, the costs field of any other state. The fill and the exit stay as they are (the

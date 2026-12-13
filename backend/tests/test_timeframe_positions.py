@@ -1,0 +1,166 @@
+"""Durable per-feed studies, asynchronous candle publication, and access via the web app."""
+
+import sqlite3
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from backend.app.chart import ChartUnavailable
+from backend.app.core import filters, multiframe as mt
+from backend.app.core.candles import timeframe_seconds
+from backend.app.timeframe_positions import TimeframePositions
+from backend.tests.test_multiframe import T, prices
+from backend.tests.test_web import site  # noqa: F401 - shared login/site fixture
+
+
+class Chart:
+    def __init__(self):
+        self.frames = {tf: prices(tf, 330) for tf in mt.TIMEFRAMES}
+        self.failed = set()
+        self.calls = []
+
+    def timeframes(self):
+        return list(self.frames)
+
+    def candles(self, tf, limit):
+        self.calls.append(tf)
+        if tf in self.failed:
+            raise ChartUnavailable(3)
+        return {"bars": self.frames[tf].tail(limit).to_dict("records"), "partial_first": False}
+
+
+def service(tmp_path, chart, clock, symbol="TEST"):
+    return TimeframePositions(
+        chart, lambda: clock[0], tmp_path / "signals.db", ("example", symbol), cost_usd=.30,
+        news=SimpleNamespace(enforced=False), feed_status=lambda: "ok",
+    )
+
+
+def test_selected_study_uses_its_own_closes_and_waits_for_boundary_context(tmp_path):
+    clock, chart = [T + 2], Chart()
+    job = service(tmp_path, chart, clock)
+    chart.frames["H4"].loc[329, "closed"] = False
+    job.refresh()
+    answer = job.block("M5")
+    assert answer["observed_at"] == T - 60
+    assert answer["feed"] == {"source": "example", "symbol": "TEST", "timeframe": "M5"}
+    assert answer["entry_timeframes"] == ["M1", "M5", "M15"]
+    assert [s["timeframe"] for s in answer["overview"]] == list(mt.TIMEFRAMES)
+    assert answer["analysis"]["ema"][-1]["time"] == T - 300
+    assert not job.block("H4")["analysis"]["ready"]
+    with sqlite3.connect(job.path) as db:
+        assert db.execute("SELECT max(time) FROM candles WHERE tf='H4'").fetchone() == (T-2*14400,)
+    chart.calls.clear()
+    clock[0] += 4
+    chart.frames["H4"].loc[329, "closed"] = True
+    job.refresh()
+    assert chart.calls == ["H4"]
+    for tf in mt.TIMEFRAMES:
+        answer = job.block(tf)
+        assert answer["observed_at"] == T
+        assert answer["status"] == "ready" and answer["analysis"]["ready"]
+        assert answer["analysis"]["ema"][-1]["time"] == T - timeframe_seconds(tf)
+        assert len(answer["analysis"]["conditions"]) == 5
+        if tf in mt.CONTEXT_TIMEFRAMES:
+            assert answer["rows"] == []
+    clock[0] += 60
+    assert job.block("M1")["status"] == "stale" and job.block("H4")["status"] == "ready"
+    chart.failed.add("M1")
+    job.refresh()
+    assert job.block("M1")["status"] == "unavailable"
+
+
+def test_initial_history_waits_for_a_temporarily_missing_entry_timeframe(tmp_path):
+    clock, chart = [T + 1], Chart()
+    chart.failed.add("M15")
+    job = service(tmp_path, chart, clock)
+    job.refresh()
+    assert job.block("M1")["observed_at"] is None
+    chart.failed.clear()
+    clock[0] += 4
+    job.refresh()
+    assert job.block("M1")["observed_at"] == T
+
+
+def test_new_entries_obey_live_feed_health_and_the_news_decision_known_at_each_close(tmp_path):
+    job = service(tmp_path, Chart(), [T])
+    job.feed_status = lambda: "not_started"
+    assert not job._entry_gate(T, T-600)(T)
+    checked = []
+
+    def news_gate(at, *, live):
+        checked.append((at, live))
+        return filters.NewsGate(mode="enforce", unavailable=live, policy="hold")
+
+    job.feed_status = lambda: "ok"
+    job.news = SimpleNamespace(enforced=True, recorded=lambda since: {T-120: SimpleNamespace(blocks=True)},
+                               gate=news_gate)
+    allow = job._entry_gate(T, T-600)
+    assert not allow(T-120) and allow(T-60) and not allow(T)
+    assert checked == [(T-60, False), (T, True)]
+
+
+def old_trade():
+    return {"id": "r1-BUY-prior", "side": "BUY", "score": 5, "signal_time": T-900, "expires_at": T+900,
+           "entry": 100., "zone_low": 99., "zone_high": 101., "sl": 97., "tp": 104.,
+           "sl_distance": 3., "tp_distance": 4., "outcome": {"state": "open", "fill_time": T-900,
+           "fill_price": 99.5, "stop_loss": 96.5, "take_profit": 103.5, "costs": .3}}
+
+
+def test_adoption_runs_once_per_feed_and_keeps_one_real_fill_over_restart(tmp_path):
+    clock, chart = [T], Chart()
+    job = service(tmp_path, chart, clock)
+    row = old_trade()
+    job.capture_legacy(lambda: (T, row))
+    job.refresh()
+    for tf in mt.TIMEFRAMES:
+        assert job.block(tf)["current"] == {"timeframe": "M15", "side": "BUY", "state": "open"}
+    assert job.block("M1")["rows"] == []
+    assert [r["id"] for r in job.block("M15")["rows"]] == [row["id"]]
+
+    restarted = service(tmp_path, chart, clock)
+    restarted.capture_legacy(lambda: (_ for _ in ()).throw(AssertionError("already adopted")))
+    clock[0] = T + 60
+    chart.frames["M1"].loc[330, ["time", "open", "high", "low", "close", "closed"]] = [T, 100., 105., 99., 104., True]
+    restarted.refresh()
+    trade, = restarted.block("M15")["rows"]
+    assert trade["source_symbol"] == "TEST" and trade["id"] == row["id"]
+    assert trade["outcome"]["fill_price"] == 99.5
+    assert trade["outcome"]["exit_reason"] == "tp"
+    assert restarted.block("M15")["current"] is None
+    other = service(tmp_path, Chart(), clock, symbol="OTHER")
+    other.capture_legacy(lambda: None)
+    other.refresh()
+    assert row["id"] not in [r["id"] for r in other.block("M15")["rows"]]
+
+
+def test_frozen_handoff_retries_store_and_uses_archived_minutes_older_than_the_chart_buffer(tmp_path):
+    clock, chart = [T + 1600 * 60 + 17], Chart()
+    job = service(tmp_path, chart, clock)
+    with patch.object(job, "_transaction", side_effect=sqlite3.OperationalError("database is locked")):
+        job.capture_legacy(lambda: (T, old_trade()))
+    minutes = prices("M1", 1600, end=T + 1600 * 60)
+    minutes.loc[:, ["open", "high", "low", "close"]] = [100., 101., 99., 100.]
+    minutes.loc[3, "high"] = 104.
+    chart.frames["M1"] = minutes
+    # These older local minutes include the only exit. The source now returns its last 1500.
+    with job._transaction() as db:
+        bars = minutes[["time", "open", "high", "low", "close"]].itertuples(index=False, name=None)
+        job._store_bars(db, {"M1": list(bars)})
+    for _ in range(3):
+        job.refresh()
+    answer = job.block("M15")
+    trade, = answer["rows"]
+    assert trade["outcome"]["exit_reason"] == "tp" and trade["outcome"]["exit_time"] == T + 180
+    assert answer["observed_at"] == T + 1600 * 60
+
+
+def test_timeframe_api_is_protected_and_analysis_only_views_have_no_entries(site):
+    s = site()
+    route = "/api/timeframe-positions"
+    assert s.visitor().get(route, params={"tf":"M5"}).status_code == 401
+    member = s.member()
+    assert member.get(route, params={"tf": "D1"}).status_code == 400
+    assert member.get(route, params={"tf": "M15"}).json()["status"] == "warming_up"
+    answer = member.get(route, params={"tf": "H4"}).json()
+    assert answer["rows"] == [] and answer["feed"]["timeframe"] == "H4"
+    assert len(answer["overview"]) == 6

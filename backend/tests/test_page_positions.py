@@ -32,6 +32,7 @@ const target = {useMediaCoordinateSpace: f => f({context: ctx, mediaSize: {width
 const plan = {start: at + step, end: at + 3 * step, zoneStart: at + step, zoneEnd: at + 3 * step,
   zoneLow: 99, zoneHigh: 101, entry: 100, focused: false};
 function positionOverlayRows() { return [row]; }
+function drawTimeframeAnalysis() {}
 initPositionOverlay();
 function draw(side, tp, sl, filled = false, extra = {}) {
   calls.length = 0;
@@ -115,7 +116,7 @@ process.stdout.write(JSON.stringify([summary(plan, false), summary(filled, true)
 
 
 def test_refresh_extends_the_same_filled_entry_band_until_its_exit(tmp_path):
-    script = js_parts("pick", "isNum", "EXIT_WORDS", "focusRowOf", "positionOverlayRow", "takePositions",
+    script = js_parts("pick", "isNum", "STUDY_INTERVALS", "ENTRY_INTERVALS", "EXIT_WORDS", "focusRowOf", "positionOverlayRow", "takePositions",
                       "rowFeedProblem", "feedMismatch") + """
 const at = 1800000000, step = 900;
 const feed = {source: 'binance', symbol: 'XAUUSDT', timeframe: 'M15'};
@@ -123,13 +124,14 @@ const state = {source: {name: feed.source, symbol: feed.symbol}, timeframe: feed
 const panels = {positions: {data: null}};
 function replay(side, reason) {
   const buy = side === 'BUY';
-  const row = {id: side + at, side, score: buy ? 5 : -5, signal_time: at, expires_at: at + 2 * step,
+  const row = {id: side + at, side, timeframe:'M15', score: buy ? 5 : -5, signal_time: at, expires_at: at + 2 * step,
     entry: 100, zone_low: 99, zone_high: 101, sl: buy ? 94 : 106, tp: buy ? 112 : 88};
   const open = {state: 'open', fill_time: at, fill_price: 100, stop_loss: row.sl, take_profit: row.tp};
   const closed = {...open, state: reason === 'tp' ? 'win' : 'loss', exit_reason: reason,
     exit_time: at + 3 * step, exit_price: row[reason]};
   function intervals(close, outcome) {
-    takePositions({feed, observed_at: at + close * step, rows: [{...row, outcome}]});
+    takePositions({feed, overview:[], analysis:{timeframe:'M15',ema:[]},status:'ready',
+      observed_at: at + close * step, rows: [{...row, outcome}]}, 'M15');
     return panels.positions.data.entries.map(({id, box}) =>
       [id, box.zoneStart - at, box.zoneEnd - at, box.start - at, box.end - at, box.active]);
   }
@@ -171,10 +173,11 @@ process.stdout.write(JSON.stringify([span(2, 3), span(1, 4), span(-2, 5), span(4
 def test_chart_and_focus_only_draw_positions_admitted_by_the_serial_simulation(tmp_path):
     script = js_parts("pick", "isNum", "DASH", "EXIT_WORDS", "focusRowOf", "positionOverlayRow",
                       "positionOverlayRows", "rowFeedProblem", "feedMismatch", "takePositions",
+                      "STUDY_INTERVALS", "ENTRY_INTERVALS", "chartStudyData",
                       "currentPositionData", "chartPositionEntries", "focusSignal", "refreshFocusedPosition",
                       "updateMarkers", "focusMarkers", "togglePositions") + """
 const at = 1800000000;
-const plan = {side: 'BUY', time: at, expires_at: at + 1800, entry: 100, score: 5,
+const plan = {side: 'BUY', timeframe:'M15', time: at, expires_at: at + 1800, entry: 100, score: 5,
               zone_low: 99, zone_high: 101, tp: 112, sl: 94};
 const fill = {...plan, id: 'a', signal_time: at, source: 'binance', source_symbol: 'XAUUSDT', outcome: {
   state: 'uncertain', fill_time: at + 300, fill_price: 100.5, take_profit: 112.5, stop_loss: 94.5,
@@ -186,7 +189,7 @@ const other = {...fill, signal_time: at - 900, source_symbol: 'PAXGUSDT'};
 const state = {snap: {log: [skipped, plan]}, tick: {card: {...skipped, kind: 'signal'}},
                source: {name: 'binance', symbol: 'XAUUSDT'}, timeframe: 'M15'};
 const feed = {source: 'binance', symbol: 'XAUUSDT', timeframe: 'M15'};
-const chart = {info: feed, loadedTf: 'M15', series: {}, bars: [{time: at}, {time: at + 900}],
+const chart = {info: feed, tf:'M15', loadedTf: 'M15', series: {}, bars: [{time: at}, {time: at + 900}],
                index: new Set([at, at + 900]), markers: {setMarkers: list => { markers = list; }}};
 const panels = {positions: {data: null}, legs: {recent: null}};
 const focus = {lines: [], row: null}, COLOR = {history: 'blue'};
@@ -206,7 +209,8 @@ function read() {
 }
 focusSignal(skipped);
 const loading = read();
-takePositions({feed, observed_at: at + 3600, rows: [other, fill]});
+const response = {feed, overview:[], analysis:{timeframe:'M15',ema:[]},status:'ready',observed_at:at + 3600};
+takePositions({...response, rows: [other, fill]}, 'M15');
 refreshFocusedPosition();
 const ignored = read();
 focusSignal({...fill, outcome: {state: 'loss'}}); // the single-signal history has a different result
@@ -221,7 +225,7 @@ const on = read();
 chart.info = {...feed, symbol: 'PAXGUSDT'};
 const wrongChart = read();
 chart.info = feed;
-takePositions({feed, observed_at: at + 3600, rows: []});
+takePositions({...response, rows: []}, 'M15');
 refreshFocusedPosition();
 process.stdout.write(JSON.stringify([loading, ignored, accepted, otherVersion, off, on, wrongChart, read()]));
 """
@@ -234,24 +238,26 @@ process.stdout.write(JSON.stringify([loading, ignored, accepted, otherVersion, o
 
 
 def test_position_status_distinguishes_empty_history_from_a_failed_refresh(tmp_path):
-    script = js_parts("pick", "isNum", "DASH", "fmtPrice", "positionZoneLabel", "renderPositionStatus") + """
+    script = js_parts("STUDY_INTERVALS", "ENTRY_INTERVALS", "pick", "isNum", "DASH", "fmtPrice", "positionZoneLabel", "renderPositionStatus") + """
 let data = null, words = [];
+const chart = {tf:'M15'}, renderStudyOverview=()=>{}, show=()=>{};
 const panels = {positions: {error: null}};
 const currentPositionData = () => data, $ = () => ({}), setText = (_, text) => words.push(text);
 const panelErrorText = () => 'error', staleWords = () => 'stale';
 renderPositionStatus();
 panels.positions.error = {kind: 'timeout'};
 renderPositionStatus();
-data = {entries: [], observedAt: null}; panels.positions.error = null;
+data = {entries: [], analysis:{ready:false}, overview:['M30','H1','H4'].map(timeframe=>({timeframe,ready:true,side:'HOLD'})), observedAt: null}; panels.positions.error = null;
 renderPositionStatus();
 data.observedAt = 1800000000;
+data.analysis.ready = true;
 renderPositionStatus();
 data.entries.push({});
 renderPositionStatus();
-const active = {active: true, qualified: true, side: 'SELL', zoneLow: 99, zoneHigh: 101, entry: 100};
+const active = {active: true, qualified: true, side: 'SELL', zoneLow: 99, zoneHigh: 101, entry: 100, sl: 106.1, stopBasis:'atr', stopAtr:1.5};
 data.entries = [{box: {...active, filled: false}}];
 renderPositionStatus();
-data.entries[0].box.filled = true;
+data.entries[0].box = {...active, filled:true, sl:105.9, stopBasis:'confirmed_swing'};
 renderPositionStatus();
 panels.positions.error = {kind: 'timeout'};
 renderPositionStatus();
@@ -259,12 +265,76 @@ process.stdout.write(JSON.stringify(words));
 """
     loading, error, no_candles, waiting, idle, pending, filled, stale = run_node(tmp_path, "position_status.js", script)
     assert [loading, error, no_candles, waiting, idle, stale] == [
-        "Байрлалуудыг ачаалж байна…", "error", "Хаагдсан M15 лааны мэдээлэл хүлээж байна.",
-        "Дараалсан байрлал алга. Дараагийн 5/5 дохиог хүлээж байна.", "", "stale · error",
+        "M15 · Шинжилгээ ачаалж байна…", "error", "M15 · Шинжилгээнд 300 дараалсан хаалт хэрэгтэй.",
+        "M15 · Дараагийн тохирох 5/5 дохиог хүлээж байна.", "M15 · Дараагийн тохирох 5/5 дохиог хүлээж байна.", "stale · error",
     ]
     assert "Орох бүс" in pending and "Орсон бүс" in filled
     assert all("99.00" in status and "101.00" in status for status in (pending, filled))
     assert "100.00" in filled
+    assert "Төлөвлөсөн SL 106.10 (1.5 × ATR)" in pending
+    assert "Байрлалын SL 105.90 (батлагдсан оргил)" in filled
+
+
+def test_interval_switch_discards_inflight_results_and_never_requests_unsupported_timeframes(tmp_path):
+    script = js_parts("ENTRY_INTERVALS", "STUDY_INTERVALS", "PANEL_EVERY_MS", "isNum", "runPanelJob",
+                      "pollPositionStudy", "resetPositionFeed", "takePositions", "currentPositionData",
+                      "chartStudyData", "chartPositionEntries") + """
+const feed = {source:'binance',symbol:'XAUUSDT'};
+const chart = {tf:'M1',loadedTf:'M1',info:feed};
+const state = {source:{name:feed.source,symbol:feed.symbol}};
+const panels = {positions:{seq:0}}, queue = [], urls = [], delays = [];
+const getJSON = url => { urls.push(url); return new Promise(resolve => queue.push(resolve)); };
+const panelDue = (_,delay) => {delays.push(delay); return true; };
+const positionsOn = true, safe = fn=>fn(), renderPositionStatus=()=>{}, refreshFocusedPosition=()=>{};
+const nowSeconds=()=>0, updateMarkers=()=>{}, requestPositionRedraw=()=>{}, feedMismatch=()=>false;
+class AuthError extends Error {}
+const answer = tf => ({feed:{...feed,timeframe:tf},analysis:{timeframe:tf,ema:[]},
+  overview:[],status:'ready',observed_at:900,rows:[{timeframe:'M1',id:'old'}]});
+(async () => {
+  const first = pollPositionStudy();
+  chart.tf = 'H4'; resetPositionFeed();
+  const second = pollPositionStudy();
+  queue[1](answer('H4')); await second;
+  const before = chartStudyData(); // H4 data arrived but M1 candles are still loaded
+  chart.loadedTf = 'H4';
+  queue[0](answer('M1')); await first;
+  const tf = chartStudyData().feed.timeframe;
+  const rows = chartPositionEntries();
+  chart.tf = 'D1'; resetPositionFeed(); pollPositionStudy();
+  process.stdout.write(JSON.stringify({urls,delays,before,tf,rows,unsupported:currentPositionData()}));
+})();
+"""
+    result = run_node(tmp_path, "study_races.js", script)
+    assert result["urls"] == ["/api/timeframe-positions?tf=M1", "/api/timeframe-positions?tf=H4"]
+    assert all(0 < delay < 60_000 for delay in result["delays"])
+    assert result["before"] is result["unsupported"] is None
+    assert result["tf"] == "H4" and result["rows"] == []
+
+
+def test_context_chart_draws_only_its_own_closed_candle_analysis(tmp_path):
+    script = js_parts("ENTRY_INTERVALS", "isNum", "STEP", "drawTimeframeAnalysis") + """
+const chart = {tf:'H1', bars:[0,3600,10800], index:new Set([0,3600,10800]),
+  api:{timeScale:()=>({timeToCoordinate:t=>t/3600})}, series:{priceToCoordinate:v=>200-v}};
+const study = {ready:true,side:'BUY',as_of:14400,levels:{zone_low:99,zone_high:101},
+  ema:[0,3600,10800].map((time,i)=>({time,ema20:100+i,ema50:90+i}))};
+let positionsOn = true, status = 'ready', lines=[], moves=[], fills=[], bounds=[];
+const toChartTime=t=>t, chartStudyData=()=>({analysis:study,status});
+const positionSpan=(start,end)=>{bounds.push([start,end]);return {left:4,right:6}};
+const ctx={save(){},restore(){},beginPath(){},stroke(){},setLineDash(){}, moveTo:x=>moves.push(x),
+  lineTo:x=>lines.push(x),fillRect:(x,y,w,h)=>fills.push([x,y,w,h])};
+const target={useMediaCoordinateSpace:f=>f({context:ctx,mediaSize:{width:400}})};
+drawTimeframeAnalysis(target);
+const high = [moves,lines,fills,bounds];
+bounds=[]; fills=[];
+status='stale'; drawTimeframeAnalysis(target);
+chart.tf='M5';status='ready';drawTimeframeAnalysis(target);
+process.stdout.write(JSON.stringify({high,unexpected:fills}));
+"""
+    result = run_node(tmp_path, "study_drawing.js", script)
+    moves, lines, fills, bounds = result["high"]
+    assert moves[:4] == [0, 3, 0, 3] and lines[:2] == [1, 1]  # the missing H1 candle breaks each EMA
+    assert fills[0] == [4, 99, 2, 2] and bounds == [[14400, 21600]]
+    assert result["unexpected"] == []  # no context rectangle on a fast trade chart or stale context data
 
 
 def test_current_candle_readiness_counts_each_named_condition_once(tmp_path):

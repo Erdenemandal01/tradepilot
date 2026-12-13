@@ -52,6 +52,8 @@ from backend.app.news.filter import NewsFilter
 from backend.app.news.headlines import HeadlineService, HeadlineStore, make_sources
 from backend.app.notify import Notifier, make_notifier
 from backend.app.panels import BacktestView, SwingView, backtest_status, stats_backtest
+from backend.app.position_cutover import legacy_position
+from backend.app.timeframe_positions import TimeframePositions
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 STATIC_DIR = FRONTEND_DIR / "static"
@@ -466,6 +468,10 @@ def create_app(
         # The chart's own live stream. The feed never reads it: signals stay on REST polling.
         stream=settings.chart_stream,
     )
+    timeframe_positions = TimeframePositions(
+        chart, feed.now, settings.journal_path, (price_source.name, price_source.symbol),
+        cost_usd=settings.outcome_cost_usd, news=news_filter, feed_status=lambda: feed.health()["feed"],
+    )
     # The «Зах зээлийн шинжилгээ» panel: worked out on its own thread from the chart's candle stores, never
     # inside the feed's loop; predictions are written and settled only while the live feed runs.
     analysis = AnalysisService(
@@ -513,7 +519,27 @@ def create_app(
                 worker.start()
         analysis_thread = None
         if feed_on:
-            thread = threading.Thread(target=feed.run, args=(stop,), name="live-feed", daemon=True)
+            def run_feed_with_positions() -> None:
+                # Fix the cutover time before starting ingestion. On a temporary old-journal lock
+                # the web app stays available and no competing position can be created.
+                cutoff = feed.now()
+                while not stop.is_set():
+                    try:
+                        timeframe_positions.capture_legacy(lambda: legacy_position(journal, cutoff, settings.outcome_cost_usd))
+                        break
+                    except (OSError, sqlite3.Error):
+                        log.warning("timeframe positions: waiting for the existing journal at cutover")
+                        stop.wait(5)
+                if stop.is_set():
+                    return
+                worker = threading.Thread(target=timeframe_positions.run, args=(stop,), name="timeframe-positions", daemon=True)
+                worker.start()
+                try:
+                    feed.run(stop)
+                finally:
+                    worker.join(timeout=2)
+
+            thread = threading.Thread(target=run_feed_with_positions, name="live-feed", daemon=True)
             thread.start()
             analysis_thread = threading.Thread(target=analysis.run, args=(stop,), name="analysis", daemon=True)
             analysis_thread.start()
@@ -560,6 +586,7 @@ def create_app(
     app.state.digest = digest
     app.state.headlines = headlines
     app.state.analysis = analysis
+    app.state.timeframe_positions = timeframe_positions
     app.state.build = frontend.build
 
     @app.exception_handler(RequestValidationError)
@@ -860,6 +887,14 @@ def create_app(
             return journal.positions(feed.now(), settings.outcome_cost_usd)
         except sqlite3.Error as error:
             raise journal_unavailable(error) from None
+
+    @api.get("/timeframe-positions")
+    def selected_positions(tf: str = "M15") -> dict[str, Any]:
+        """Per-timeframe studies and the paper trades opened by that timeframe."""
+        try:
+            return timeframe_positions.block(tf)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail="unsupported analysis timeframe") from error
 
     @api.get("/outcomes")
     def outcomes(

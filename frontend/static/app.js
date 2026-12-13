@@ -926,7 +926,7 @@
     }
     if (snap.source && typeof snap.source === 'object') {
       if (state.source.name && (snap.source.name !== state.source.name || snap.source.symbol !== state.source.symbol)) {
-        Object.assign(panels.positions, { data: null, at: 0, busy: false, error: null, retryAt: 0, seq: panels.positions.seq + 1 });
+        resetPositionFeed();
         safe(clearFocus);
         state.tick = null;
         safe(requestCandles);
@@ -3777,10 +3777,10 @@
     }
     const tf = chart.loadedTf;
     const log = positionsOn ? chartPositionEntries().map(item => item.picked) :
-      (state.snap && Array.isArray(state.snap.log) ? state.snap.log : []);
+      (tf === state.timeframe && state.snap && Array.isArray(state.snap.log) ? state.snap.log : []);
     const out = [];
     chart.groupSpots = new Map(); // candle time -> [{key, side}]: where a click opens or closes a group
-    if (tf && chart.bars.length && (!positionsOn || log.length)) {
+    if (tf && chart.bars.length && (log.length || (!positionsOn && tf === state.timeframe))) {
       const first = chart.bars[0].time;
       const last = chart.bars[chart.bars.length - 1].time;
       const groups = new Map();
@@ -3799,7 +3799,7 @@
         if (at < first || at > last || !chart.index.has(at)) {
           continue;
         }
-        const leg = legOf(row.side, row.time);
+        const leg = positionsOn ? null : legOf(row.side, row.time);
         const key = leg ? 'leg|' + row.side + '|' + leg : 'one|' + row.side + '|' + at;
         let group = groups.get(key);
         if (!group) {
@@ -3927,7 +3927,7 @@
 
   function initPositionOverlay() {
     const labels = [];
-    const boxes = { draw: function (target) { drawPositionOverlay(target, labels); } };
+    const boxes = { draw: function (target) { drawTimeframeAnalysis(target); drawPositionOverlay(target, labels); } };
     const words = { draw: function (target) {
       target.useMediaCoordinateSpace(function (scope) {
         const ctx = scope.context;
@@ -4118,6 +4118,52 @@
     });
   }
 
+  function drawTimeframeAnalysis(target) {
+    if (!positionsOn || !chart.api || !chart.series || !chart.bars.length) return;
+    const data = chartStudyData();
+    if (!data || !data.analysis) return;
+    const study = data.analysis;
+    const scale = chart.api.timeScale();
+    target.useMediaCoordinateSpace(function ({context: ctx, mediaSize}) {
+      ctx.save();
+      try {
+        // Only existing chart slots are plotted. An absent or non-adjacent candle breaks the line.
+        for (const [key, color] of [['ema20', '#7bdcf4'], ['ema50', '#c7b2f7']]) {
+          ctx.beginPath();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash(key === 'ema20' ? [] : [5, 3]);
+          let previous = null;
+          for (const point of study.ema) {
+            const x = chart.index.has(point.time) ? scale.timeToCoordinate(toChartTime(point.time)) : null;
+            const y = isNum(point[key]) ? chart.series.priceToCoordinate(point[key]) : null;
+            if (!isNum(x) || !isNum(y)) {
+              previous = null;
+              continue;
+            }
+            if (previous !== null && point.time === previous + STEP[chart.tf]) ctx.lineTo(x, y);
+            else ctx.moveTo(x, y);
+            previous = point.time;
+          }
+          ctx.stroke();
+        }
+        const levels = study.levels;
+        if (ENTRY_INTERVALS.includes(chart.tf) || data.status !== 'ready' || !study.ready || !levels ||
+            !isNum(study.as_of) || !isNum(levels.zone_low) || !isNum(levels.zone_high) ||
+            levels.zone_high < levels.zone_low || !['BUY', 'SELL'].includes(study.side)) return;
+        const span = positionSpan(study.as_of, study.as_of + 2 * STEP[chart.tf], scale, mediaSize.width);
+        const high = chart.series.priceToCoordinate(levels.zone_high), low = chart.series.priceToCoordinate(levels.zone_low);
+        if (span && isNum(high) && isNum(low)) {
+          ctx.fillStyle = 'rgba(123,220,244,0.22)';
+          ctx.fillRect(span.left, Math.min(high, low), span.right - span.left, Math.max(1, Math.abs(low - high)));
+          ctx.fillStyle = '#7bdcf4';
+          ctx.fillRect(span.left, high, span.right - span.left, 1);
+          ctx.fillRect(span.left, low, span.right - span.left, 1);
+        }
+      } finally { ctx.restore(); }
+    });
+  }
+
   /* TP and SL (dashed) and the entry zone (dotted) while the card is a signal; nothing otherwise. */
   function syncPriceLines() {
     if (!chart.series) {
@@ -4125,7 +4171,7 @@
     }
     const card = state.tick && state.tick.card;
     const on =
-      !positionsOn && card && card.kind === 'signal' && isNum(card.tp) && isNum(card.sl) && isNum(card.zone_low) && isNum(card.zone_high);
+      !positionsOn && chart.tf === state.timeframe && card && card.kind === 'signal' && isNum(card.tp) && isNum(card.sl) && isNum(card.zone_low) && isNum(card.zone_high);
     const key = on ? [card.time, card.side, card.tp, card.sl, card.zone_low, card.zone_high].join('|') : '';
     if (key === chart.linesKey) {
       return;
@@ -4239,18 +4285,16 @@
     safe(renderLiveState); // the chip names the source too
   }
 
-  /* «График H1 · дохио M15 дүрмээр»: on any interval but the signal's, said beside the title. */
   function renderTfNote() {
     const note = $('tf-note');
     if (!note) {
       return;
     }
-    const other = chart.tf !== state.timeframe;
-    setText(note, other ? 'График ' + chart.tf + ' · дохио ' + state.timeframe + ' дүрмээр' : '');
-    note.title = other
-      ? 'Интервал нь зөвхөн графикийн харагдац: дохио ' + state.timeframe + ' лаан дээр, шүүлтүүр нь H1 дээр тооцогдсон хэвээр.'
-      : '';
-    show(note, other);
+    const words = ENTRY_INTERVALS.includes(chart.tf) ? 'Симуляцын оролт' :
+      STUDY_INTERVALS.includes(chart.tf) ? 'Зөвхөн шинжилгээ' : 'Лааны харагдац';
+    setText(note, words);
+    note.title = chart.tf + ' · ' + words;
+    show(note, true);
   }
 
   /* Day, week and month candles carry a date on the time axis, shorter ones a time of day. */
@@ -4293,7 +4337,7 @@
       el(
         'p',
         'tf-foot',
-        'Интервал нь зөвхөн графикийн харагдац. Дохио M15 лаан дээр, шүүлтүүр нь H1 дээр тооцогдсон хэвээр.'
+        '1м, 5м, 15м дээр симуляцын оролт нээнэ. 30м, 1ц, 4ц нь том хугацааны чиглэлийг өгнө.'
       )
     );
     menu.replaceChildren.apply(menu, parts);
@@ -5293,6 +5337,8 @@
   };
   // «EMA 50 / 100»: off until the reader turns it on ('1' kept in this browser).
   const emaPref = { on: readStore(STORE.ema) === '1' };
+  const ENTRY_INTERVALS = ['M1', 'M5', 'M15'];
+  const STUDY_INTERVALS = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4'];
   let positionsOn = readStore(STORE.positions) !== '0';
 
   function syncPositionToggle() {
@@ -5479,6 +5525,7 @@
       return;
     }
     chart.tf = tf;
+    resetPositionFeed();
     writeStore(STORE.tf, tf);
     chart.info = null;
     chart.tailFails = 0;
@@ -5521,6 +5568,10 @@
     safe(renderLiveState);
     safe(syncForecast); // another timeframe, or M15 not loaded yet: no line until it fits again
     safe(syncEma); // the old interval's lines go; the new interval's candles bring their own (setBars)
+    safe(syncPriceLines);
+    safe(refreshFocusedPosition);
+    safe(renderPositionStatus);
+    safe(panelTick);
     safe(function () {
       analysisIntervalChanged(tf); // a highlight of another interval goes, with its message
     });
@@ -5542,7 +5593,7 @@
    */
   const PANEL_EVERY_MS = {
     outcomes: 60000, legs: 120000, swing: 120000, backtest: 1800000, grades: 120000, recent: 60000, today: 60000,
-    e1: 120000, quality: 120000, positions: 60000,
+    e1: 120000, quality: 120000, positions: 10000,
   };
   // «Шууд самбар»: the newest announced signals («Сүүлийн дохио», /api/outcomes limit) and today's count from
   // the journal (the same rows as «Дохионы түүх» with «Өнөөдөр» and «Зөвхөн зарласан»).
@@ -6136,20 +6187,7 @@
     if (panelDue(legs, PANEL_EVERY_MS.legs)) {
       runPanelJob(legs, outcomesUrl('7d', 'all', 'all'), takeLegs);
     }
-    const positions = panels.positions;
-    // The feed can publish a candle before the journal worker finishes archiving it.
-    const positionData = positions.data;
-    const awaitingArchive = positionData && isNum(panels.candle) &&
-      (positionData.observedAt === null || positionData.observedAt < panels.candle + STEP.M15);
-    if (positionsOn && panelDue(positions, awaitingArchive ? PANEL_AFTER_CLOSE_MS : PANEL_EVERY_MS.positions)) {
-      runPanelJob(positions, '/api/positions', takePositions).then(function () {
-        safe(renderPositionStatus);
-        safe(refreshFocusedPosition);
-        safe(updateMarkers);
-        safe(requestPositionRedraw);
-      });
-      safe(renderPositionStatus);
-    }
+    pollPositionStudy();
     // «Шууд самбар»: the three newest announced signals and today's count, asked for on every screen
     // (small answers: limit) so the screen is current the moment it shows.
     const recent = panels.recent;
@@ -6730,7 +6768,7 @@
    * chart's feed is not known yet). The row's own source first, then the answer's feed (source, symbol, the signal
    * timeframe).
    */
-  function rowFeedProblem(row, feed) {
+  function rowFeedProblem(row, feed, timeframe = state.timeframe) {
     const f = feed && typeof feed === 'object' ? feed : {};
     const own = typeof row.source === 'string' && row.source !== '' ? row.source : '';
     const ownSymbol = typeof row.source_symbol === 'string' && row.source_symbol !== '' ? row.source_symbol : '';
@@ -6744,8 +6782,8 @@
     if (words) {
       return words;
     }
-    if (typeof f.timeframe === 'string' && f.timeframe !== '' && state.timeframe && f.timeframe !== state.timeframe) {
-      return 'Энэ дохио ' + f.timeframe + ' дүрмийнх, одоогийн дохионы дүрэм ' + state.timeframe + ': график дээр зурахгүй.';
+    if (typeof f.timeframe === 'string' && f.timeframe !== '' && timeframe && f.timeframe !== timeframe) {
+      return 'Энэ дохио ' + f.timeframe + ' дүрмийнх, одоогийн дохионы дүрэм ' + timeframe + ': график дээр зурахгүй.';
     }
     return '';
   }
@@ -8487,7 +8525,8 @@
     const time = isNum(row.signal_time) ? row.signal_time : row.time;
     const out = {
       side: row.side, time: time, zone_low: row.zone_low, zone_high: row.zone_high, sl: row.sl, tp: row.tp, entry: row.entry,
-      sim: null, state: null, netR: null,
+      sim: null, state: null, netR: null, stopBasis: row.stop_basis,
+      stopAtr: isNum(row.atr) && row.atr > 0 && isNum(row.sl_distance) ? row.sl_distance / row.atr : null,
       expires: row.expires_at, origin: row.origin, decidedAt: row.decided_at, uncertainAt: null, score: row.score,
     };
     if ((out.side !== 'BUY' && out.side !== 'SELL') || ![out.time, out.zone_low, out.zone_high, out.sl, out.tp].every(isNum)) {
@@ -8554,37 +8593,68 @@
       ...position, side: picked.side, zoneStart, zoneEnd: end,
       active: sim ? picked.state === 'open' : picked.state === 'pending_entry',
       zoneLow: picked.zone_low, zoneHigh: picked.zone_high, filled: Boolean(sim), focused, qualified, label,
+      stopBasis: picked.stopBasis, stopAtr: picked.stopAtr,
     };
   }
 
-  function takePositions(body) {
+  function resetPositionFeed() {
+    const job = panels.positions;
+    Object.assign(job, { data: null, at: 0, busy: false, error: null, retryAt: 0, seq: job.seq + 1 });
+  }
+
+  function pollPositionStudy() {
+    const tf = chart.tf, job = panels.positions;
+    if (!positionsOn || !STUDY_INTERVALS.includes(tf) || !panelDue(job, PANEL_EVERY_MS.positions)) return;
+    const pending = runPanelJob(job, '/api/timeframe-positions?tf=' + encodeURIComponent(tf), function (body) {
+      takePositions(body, tf);
+    });
+    safe(renderPositionStatus);
+    return pending.then(function () {
+      safe(renderPositionStatus);
+      safe(refreshFocusedPosition);
+      safe(updateMarkers);
+      safe(requestPositionRedraw);
+    });
+  }
+
+  function takePositions(body, tf) {
     const feed = body && body.feed;
-    if (!feed || typeof feed.source !== 'string' || !feed.source || typeof feed.symbol !== 'string' || !feed.symbol ||
-        typeof feed.timeframe !== 'string' || !feed.timeframe || !Array.isArray(body.rows) ||
+    if (!feed || typeof feed.source !== 'string' || !feed.source || typeof feed.symbol !== 'string' || !feed.symbol || feedMismatch(feed) ||
+        feed.timeframe !== tf || !STUDY_INTERVALS.includes(tf) || !Array.isArray(body.rows) ||
+        !Array.isArray(body.overview) || !body.analysis || body.analysis.timeframe !== tf ||
+        !Array.isArray(body.analysis.ema) || !['ready', 'warming_up', 'stale', 'unavailable'].includes(body.status) ||
         (body.observed_at !== null && !isNum(body.observed_at))) {
-      throw new Error('positions: not the expected answer');
+      throw new Error('timeframe positions: not the expected answer');
     }
     const entries = [];
-    for (const row of body.rows) {
-      if (!row || rowFeedProblem(row, feed)) continue;
+    for (const row of ENTRY_INTERVALS.includes(tf) ? body.rows : []) {
+      if (!row || row.timeframe !== tf || rowFeedProblem(row, feed, tf)) continue;
       const picked = focusRowOf(row);
       const box = positionOverlayRow(picked, false, body.observed_at);
       if (box) entries.push({ id: row.id, picked, box });
     }
-    if (body.rows.length && !entries.length) throw new Error('positions: no drawable rows in answer');
-    panels.positions.data = { feed, entries, observedAt: body.observed_at };
+    if (ENTRY_INTERVALS.includes(tf) && body.rows.length && !entries.length) throw new Error('positions: no drawable rows in answer');
+    panels.positions.data = {
+      feed, entries, observedAt: body.observed_at, analysis: body.analysis, overview: body.overview,
+      current: body.current, status: body.status,
+    };
   }
 
   function currentPositionData() {
     const data = panels.positions.data;
     return data && data.feed.source === state.source.name && data.feed.symbol === state.source.symbol &&
-      data.feed.timeframe === state.timeframe ? data : null;
+      data.feed.timeframe === chart.tf ? data : null;
+  }
+
+  function chartStudyData() {
+    const data = currentPositionData();
+    return data && chart.loadedTf === chart.tf && chart.info && chart.info.source === data.feed.source &&
+      chart.info.symbol === data.feed.symbol ? data : null;
   }
 
   function chartPositionEntries() {
-    const data = currentPositionData();
-    return data && chart.info && chart.info.source === data.feed.source && chart.info.symbol === data.feed.symbol
-      ? data.entries : [];
+    const data = chartStudyData();
+    return data && ENTRY_INTERVALS.includes(chart.tf) ? data.entries : [];
   }
 
   function positionOverlayRows() {
@@ -8596,20 +8666,73 @@
   function renderPositionStatus() {
     const job = panels.positions;
     const data = currentPositionData();
+    const tf = chart.tf, entry = ENTRY_INTERVALS.includes(tf);
+    const supported = STUDY_INTERVALS.includes(tf);
+    renderStudyOverview(data);
+    show($('study-entry-key'), entry);
+    show($('study-ema-key'), supported);
     let words = '';
-    if (job.error) words = (data ? staleWords(job) + ' · ' : '') + panelErrorText(job.error);
-    else if (!data) words = 'Байрлалуудыг ачаалж байна…';
-    else if (!data.entries.length) {
-      words = data.observedAt === null ? 'Хаагдсан M15 лааны мэдээлэл хүлээж байна.' :
-        'Дараалсан байрлал алга. Дараагийн 5/5 дохиог хүлээж байна.';
+    if (!supported) words = tf + ' дээр лаа харуулж байна. Шинжилгээ харах хугацаагаа дээрээс сонгоно уу.';
+    else if (job.error) words = (data ? staleWords(job) + ' · ' : '') + panelErrorText(job.error);
+    else if (!data) words = tf + ' · Шинжилгээ ачаалж байна…';
+    else if (data.status === 'stale') words = tf + ' · Лааны мэдээлэл хоцорсон.';
+    else if (data.status === 'unavailable') words = tf + ' · Лааны мэдээлэл авах боломжгүй.';
+    else if (!data.analysis.ready) words = tf + ' · Шинжилгээнд 300 дараалсан хаалт хэрэгтэй.';
+    else if (!entry) {
+      const a = data.analysis, lv = a.levels;
+      const zone = data.status === 'ready' && a.side !== 'HOLD' && lv && isNum(lv.zone_low) && isNum(lv.zone_high);
+      words = tf + ' · Зөвхөн чиглэлийн шинжилгээ' +
+        (zone ? ' · Цэнхэр бүс ' + fmtPrice(lv.zone_low) + '–' + fmtPrice(lv.zone_high) : '');
     } else {
-      const current = data.entries[0].box;
+      const current = data.entries.length ? data.entries[0].box : null;
       if (current && current.active) {
         words = positionZoneLabel(current);
         if (current.filled) words += ' · Орсон ханш ' + fmtPrice(current.entry);
+        if (isNum(current.sl)) {
+          words += ' · ' + (current.filled ? 'Байрлалын SL ' : 'Төлөвлөсөн SL ') + fmtPrice(current.sl);
+          if (current.stopBasis === 'atr') words += isNum(current.stopAtr) ? ' (' + Number(current.stopAtr.toFixed(2)) + ' × ATR)' : ' (ATR)';
+          if (current.stopBasis === 'confirmed_swing') words += current.side === 'BUY' ? ' (батлагдсан ёроол)' : ' (батлагдсан оргил)';
+        }
+      } else if (data.current) words = data.current.timeframe + ' дээрх оролтын үр дүнг хүлээж байна.';
+      else {
+        const context = STUDY_INTERVALS.filter(interval => !ENTRY_INTERVALS.includes(interval))
+          .map(interval => data.overview.find(item => item.timeframe === interval));
+        const side = data.analysis.side;
+        if (context.some(item => !item || !item.ready)) words = tf + ' · Том хугацааны гурван шинжилгээ бүрэн болохыг хүлээж байна.';
+        else if (Math.abs(data.analysis.score) === 5 && (context.some(item => item.side !== side && item.side !== 'HOLD') ||
+            !context.some(item => item.side === side))) words = tf + ' · 5/5. Том хугацааны чиглэл оролтыг дэмжээгүй.';
+        else words = tf + ' · Дараагийн тохирох 5/5 дохиог хүлээж байна.';
       }
     }
     setText($('positions-status'), words);
+  }
+
+  function renderStudyOverview(data) {
+    const host = $('study-overview');
+    if (!host) return;
+    for (const btn of host.querySelectorAll('[data-study]')) {
+      const tf = btn.dataset.study;
+      const info = data && data.overview.find(item => item && item.timeframe === tf);
+      const ready = info && info.ready && !panels.positions.error && isNum(info.score);
+      const direction = ready && info.side;
+      const available = tfSupported(tf);
+      const stateText = direction === 'BUY' ? 'Өсөх' : direction === 'SELL' ? 'Буурах' : 'Саармаг';
+      const bias = ready ? stateText + ' ' + fmtScore(info.score) : !available ? 'Боломжгүй' :
+        info && info.reason === 'stale' ? 'Хоцорсон' : '—';
+      btn.disabled = !available;
+      btn.setAttribute('aria-pressed', String(tf === chart.tf));
+      btn.dataset.side = direction || '';
+      setText(btn.querySelector('span'), bias);
+      btn.title = tf + ' · ' + (ENTRY_INTERVALS.includes(tf) ? 'Симуляцын оролт' : 'Зөвхөн шинжилгээ') +
+        (info && isNum(info.as_of) ? ' · ' + fmtStamp(info.as_of, nowSeconds()) + ' хаалт' : '');
+    }
+    const votes = data && data.analysis.ready && !panels.positions.error && Array.isArray(data.analysis.conditions) ?
+      data.analysis.conditions : [];
+    for (const cell of $('positions-legend').querySelectorAll('[data-study-condition]')) {
+      const condition = votes.find(item => item.id === cell.dataset.studyCondition);
+      const vote = condition && condition.value;
+      setText(cell, vote === 1 ? 'Өсөх' : vote === -1 ? 'Буурах' : vote === 0 ? 'Саармаг' : '—');
+    }
   }
 
   function refreshFocusedPosition() {
@@ -8623,9 +8746,10 @@
     }
     focus.original = row;
     const data = positionsOn && currentPositionData();
-    const match = data && !rowFeedProblem(row, data.feed) && data.entries.find(item =>
+    const rowTf = row.timeframe || state.timeframe;
+    const match = data && rowTf === chart.tf && !rowFeedProblem(row, data.feed, rowTf) && data.entries.find(item =>
       item.picked.side === picked.side && item.picked.time === picked.time && (!row.id || item.id === row.id));
-    focus.serialMissing = positionsOn && !match;
+    focus.serialMissing = rowTf !== chart.tf || (positionsOn && !match);
     if (match) picked = match.picked;
     if (!positionsOn && !isNum(row.signal_time)) {
       const recent = panels.legs.recent;
@@ -8643,7 +8767,7 @@
     }
     focus.lines = removeLines(focus.lines);
     focus.levels = null;
-    if (!positionsOn) {
+    if (!positionsOn && rowTf === chart.tf) {
       const style = window.LightweightCharts.LineStyle;
       const prices = [picked.zone_low, picked.zone_high];
       const sim = picked.sim;
@@ -13168,6 +13292,10 @@
       });
       on('forecast-toggle', 'click', toggleForecast);
       on('positions-toggle', 'click', togglePositions);
+      on('study-overview', 'click', function (event) {
+        const button = event.target.closest('button[data-study]');
+        if (button && !button.disabled) pickTimeframe(button.dataset.study);
+      });
       syncPositionToggle();
       on('ema-toggle', 'click', toggleEma); // «EMA 50 / 100»: lines over the candles, a view only
       // The chart layers «Бүс» .. «Идэвхтэй цаг (Kill zone)»: each button turns its layer on or off (a view only).

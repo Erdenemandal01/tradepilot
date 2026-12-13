@@ -112,9 +112,9 @@
 </div>
 </div>
 <div class="chart-actions">
-<button type="button" id="positions-toggle" class="tool-btn" aria-pressed="true" aria-describedby="positions-legend" title="Дохионы орох бүс болон Long / Short байрлалыг график дээр харуулах">
+<button type="button" id="positions-toggle" class="tool-btn" aria-pressed="true" aria-describedby="positions-legend" title="Сонгосон хугацааны чиглэл, EMA болон симуляцын байрлалыг харуулах">
 <span class="swatch swatch-positions" aria-hidden="true"></span>
-<span>Long / Short</span>
+<span>Шинжилгээ · Long / Short</span>
 </button>
 <a id="mt5-btn" class="tool-btn" href="#settings" title="Тохиргоо дэлгэц дээр MT5 терминалын Bid, Ask-ийг гараар оруулж эх үүсвэрийн ханштай тулгана">
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h13"></path><path d="M14 4l3 3-3 3"></path><path d="M20 17H7"></path><path d="M10 14l-3 3 3 3"></path></svg>
@@ -212,24 +212,37 @@
 
 <div id="chart-notes" class="chart-notes" hidden></div>
 <div id="positions-legend" class="chart-legend positions-legend">
+<div id="study-overview" class="study-overview" role="group" aria-label="Хугацаа тус бүрийн чиглэл">
+<div class="study-group"><span class="study-heading">Симуляцын оролт</span>
+<button type="button" data-study="M1"><b>1м</b><span>—</span></button>
+<button type="button" data-study="M5"><b>5м</b><span>—</span></button>
+<button type="button" data-study="M15"><b>15м</b><span>—</span></button></div>
+<div class="study-group"><span class="study-heading">Том хугацааны чиглэл</span>
+<button type="button" data-study="M30"><b>30м</b><span>—</span></button>
+<button type="button" data-study="H1"><b>1ц</b><span>—</span></button>
+<button type="button" data-study="H4"><b>4ц</b><span>—</span></button></div>
+</div>
+<div class="study-keys" id="study-ema-key"><span class="key"><span class="study-line fast"></span>EMA 20</span>
+<span class="key"><span class="study-line slow"></span>EMA 50</span></div>
+<div class="study-keys" id="study-entry-key">
 <span class="key"><span class="swatch swatch-position-entry" aria-hidden="true"></span>Орох бүс</span>
 <span class="key"><span class="swatch swatch-profit-box" aria-hidden="true"></span>Ашиг авах (TP)</span>
 <span class="key"><span class="swatch swatch-risk-box" aria-hidden="true"></span>Алдагдал зогсоох (SL)</span>
-<span>Нэг удаад нэг байрлал. TP эсвэл SL хүрсний дараа дараагийн 5/5 дохиог хүлээнэ.</span>
+</div>
 <span id="positions-status" role="status"></span>
 <details class="position-rules">
 <summary>Оролтын 5 шалгуур</summary>
 <table>
-<caption>M15 лаа хаагдахад таван мөр бүгд нэг чиглэл заавал орох бүсийг зурна.</caption>
-<thead><tr><th scope="col">Шалгуур</th><th scope="col">Long</th><th scope="col">Short</th></tr></thead>
+<caption>1м, 5м, 15м лаа хаагдахад таван шалгуур нэг чиглэл заасан эсэхийг шалгана.</caption>
+<thead><tr><th scope="col">Шалгуур</th><th scope="col">Long</th><th scope="col">Short</th><th scope="col">Сүүлийн хаалт</th></tr></thead>
 <tbody>
-<tr><th scope="row">Хаалтын ханш</th><td>EMA 200-аас дээш</td><td>EMA 200-аас доош</td></tr>
-<tr><th scope="row">EMA 20</th><td>EMA 50-аас дээш</td><td>EMA 50-аас доош</td></tr>
-<tr><th scope="row">MACD</th><td>Дохионы шугамаас дээш</td><td>Дохионы шугамаас доош</td></tr>
-<tr><th scope="row">MACD-ийн тэмдэг</th><td>Эерэг</td><td>Сөрөг</td></tr>
-<tr><th scope="row">RSI (14)</th><td>50 &lt; RSI &lt; 70</td><td>30 &lt; RSI &lt; 50</td></tr>
+<tr><th scope="row">Хаалтын ханш</th><td>EMA 200-аас дээш</td><td>EMA 200-аас доош</td><td data-study-condition="trend_ema200">—</td></tr>
+<tr><th scope="row">EMA 20</th><td>EMA 50-аас дээш</td><td>EMA 50-аас доош</td><td data-study-condition="trend_ema20_50">—</td></tr>
+<tr><th scope="row">MACD</th><td>Дохионы шугамаас дээш</td><td>Дохионы шугамаас доош</td><td data-study-condition="macd_vs_signal">—</td></tr>
+<tr><th scope="row">MACD-ийн тэмдэг</th><td>Эерэг</td><td>Сөрөг</td><td data-study-condition="macd_vs_zero">—</td></tr>
+<tr><th scope="row">RSI (14)</th><td>50 &lt; RSI &lt; 70</td><td>30 &lt; RSI &lt; 50</td><td data-study-condition="rsi_zone">—</td></tr>
 </tbody></table>
-<p>Ханш хүчинтэй хугацаанд шар бүсэд хүрэхэд симуляцын байрлал нээгдэнэ. Дараа нь шар зурвас орсон үнийн мужийг тэмдэглэж, Long/Short хайрцагтай хамт M15 лаа хаагдах бүрд сунана.</p>
+<p>30м, 1ц, 4ц-ийн гурван шинжилгээ бэлэн, дор хаяж нэг нь оролтын чиглэлийг дэмжсэн, бусад нь эсрэг чиглэл заагаагүй үед орох бүс зурна. Гурван жижиг хугацаанд нийлээд нэг байрлал нээгдэнэ. Үнэ хоёр лааны дотор шар бүсэд хүрвэл симуляцын оролт биелж, M1 лаа хаагдах бүрд хайрцаг TP эсвэл SL хүртэл сунана.</p>
 </details>
 </div>
 <div id="focus-bar" class="focus-bar" role="status" hidden>
@@ -299,7 +312,7 @@
 
 <section id="signal" class="side-pane signal-card" role="tabpanel" aria-labelledby="tab-signal" tabindex="0">
 <div class="card-head">
-<h2 id="signal-title" class="label">Одоогийн дохио</h2>
+<h2 id="signal-title" class="label">Одоогийн дохио · M15 журнал</h2>
 <div id="signal-chip" class="head-chip"></div>
 </div>
 <div id="signal-notes" class="signal-notes" hidden></div>

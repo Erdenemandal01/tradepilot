@@ -1,0 +1,304 @@
+"""Background price studies and one durable paper position shared by the entry timeframes."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import threading
+from contextlib import closing, contextmanager
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+import pandas as pd
+
+from backend.app.chart import ChartCandles, ChartUnavailable
+from backend.app.core import filters, multiframe
+from backend.app.core.candles import timeframe_seconds
+from backend.app.news.filter import NewsFilter
+
+log = logging.getLogger(__name__)
+COLUMNS = ["time", "open", "high", "low", "close"]
+HISTORY = 1500  # Six bounded indicator windows. Accepted positions and their checkpoint are durable.
+DISPLAY_ROWS = 200
+PUBLISH_GRACE = 15  # The final flag of some larger exchange candles arrives after the minute candle.
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS candles (
+    source TEXT, symbol TEXT, tf TEXT, time INTEGER, open REAL, high REAL, low REAL, close REAL,
+    PRIMARY KEY (source, symbol, tf, time)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS positions (
+    source TEXT, symbol TEXT, tf TEXT, signal_time INTEGER, id TEXT, body TEXT NOT NULL,
+    PRIMARY KEY (source, symbol, tf, signal_time, id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS checkpoints (
+    source TEXT, symbol TEXT, body TEXT NOT NULL, PRIMARY KEY (source, symbol)
+) WITHOUT ROWID;
+"""
+
+
+def _empty(tf: str, reason: str) -> dict[str, Any]:
+    return {"timeframe": tf, "side": None, "score": None, "as_of": None, "ready": False,
+            "reason": reason, "conditions": [], "levels": None, "ema": []}
+
+
+class TimeframePositions:
+    def __init__(
+        self, chart: ChartCandles, now: Callable[[], float], journal_path: str | Path,
+        feed: tuple[str, str], *, cost_usd: float, news: NewsFilter,
+        feed_status: Callable[[], str],
+    ) -> None:
+        self.chart, self.now, self.feed = chart, now, feed
+        journal = Path(journal_path)
+        self.path = journal.with_name(journal.stem + ".timeframes.sqlite3")
+        self.cost_usd, self.news, self.feed_status = cost_usd, news, feed_status
+        self._worker = threading.Lock()
+        self._lock = threading.Lock()
+        self._next: dict[str, float] = {}
+        self._failed: set[str] = set()
+        self._menu = set(chart.timeframes())
+        self._state: dict[str, Any] | None = None
+        self._last_watermark: int | None = None
+        self._next_store_check = 0
+        self._started: int | None = None
+        self._error = False
+        self._initial: dict[str, Any] | None = None
+
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
+            db.executescript(SCHEMA)
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+
+    def capture_legacy(self, lookup: Callable[[], tuple[int, dict[str, Any]] | None]) -> None:
+        """Freeze the input before live ingestion. An unavailable new store can be retried afterwards."""
+        if self.path.is_file():
+            try:
+                with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                    present = db.execute("SELECT 1 FROM checkpoints WHERE source=? AND symbol=?", self.feed).fetchone()
+                if present:
+                    return
+            except sqlite3.Error:
+                pass  # Read the old snapshot now. A committed checkpoint always wins when the store recovers.
+        previous = lookup()
+        self._initial = multiframe.bootstrap_legacy(previous[1], previous[0]) if previous else None
+        try:
+            with self._transaction() as db:
+                self._checkpoint(db)
+        except (sqlite3.Error, OSError):
+            log.warning("timeframe positions: frozen initial state will be committed on refresh")
+
+    def _checkpoint(self, db: sqlite3.Connection) -> dict[str, Any] | None:
+        prior = db.execute("SELECT body FROM checkpoints WHERE source=? AND symbol=?", self.feed).fetchone()
+        if prior:
+            return json.loads(prior[0])
+        if self._initial is not None:
+            self._save_rows(db, [self._initial["active"]])
+        self._save_checkpoint(db, self._initial)
+        return self._initial
+
+    def run(self, stop: threading.Event) -> None:
+        while not stop.is_set():
+            pause = 3
+            try:
+                self.refresh(stop)
+            except Exception:
+                with self._lock:
+                    self._error = True
+                self._next.clear()
+                pause = 30
+                log.exception("timeframe paper positions could not be refreshed")
+            stop.wait(pause)
+
+    def _collect(self, now: int, stop: threading.Event | None) -> dict[str, list[tuple[Any, ...]]]:
+        batches: dict[str, list[tuple[Any, ...]]] = {}
+        for tf in reversed(multiframe.TIMEFRAMES):
+            if stop is not None and stop.is_set():
+                break
+            if tf not in self._menu or now < self._next.get(tf, 0):
+                continue
+            step = timeframe_seconds(tf)
+            try:
+                response = self.chart.candles(tf, HISTORY)
+            except (ChartUnavailable, ValueError) as error:
+                self._failed.add(tf)
+                self._next[tf] = now + (max(3, error.retry_after) if isinstance(error, ChartUnavailable) else 30)
+                continue
+            bars = response["bars"][1:] if response.get("partial_first") else response["bars"]
+            closed = [tuple(bar[key] for key in COLUMNS) for bar in bars
+                      if bar["closed"] and bar["time"] + step <= now]
+            self._failed.discard(tf)
+            batches[tf] = closed
+            latest = closed[-1][0] + step if closed else 0
+            # At a new boundary retry promptly until the source marks the candle final.
+            self._next[tf] = max(now + 3, latest + step)
+        return batches
+
+    def _store_bars(self, db: sqlite3.Connection, batches: dict[str, list[tuple[Any, ...]]]) -> None:
+        for tf, rows in batches.items():
+            db.executemany(
+                "INSERT INTO candles VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(source, symbol, tf, time) DO UPDATE SET open=excluded.open, high=excluded.high, "
+                "low=excluded.low, close=excluded.close WHERE (open,high,low,close) != "
+                "(excluded.open,excluded.high,excluded.low,excluded.close)",
+                ((*self.feed, tf, *row) for row in rows),
+            )
+
+    def _read_frame(self, db: sqlite3.Connection, tf: str, through: int) -> pd.DataFrame:
+        rows = db.execute(
+            "SELECT time,open,high,low,close FROM candles WHERE source=? AND symbol=? AND tf=? AND time<=? "
+            "ORDER BY time DESC LIMIT ?", (*self.feed, tf, through-timeframe_seconds(tf), HISTORY),
+        ).fetchall()
+        return pd.DataFrame.from_records(reversed(rows), columns=COLUMNS)
+
+    def _save_rows(self, db: sqlite3.Connection, rows: list[dict[str, Any]]) -> None:
+        db.executemany(
+            "INSERT INTO positions VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(source,symbol,tf,signal_time,id) "
+            "DO UPDATE SET body=excluded.body",
+            ((*self.feed, row["timeframe"], row["signal_time"], row["id"], json.dumps(row, allow_nan=False))
+             for row in rows),
+        )
+
+    def _save_checkpoint(self, db: sqlite3.Connection, checkpoint: dict[str, Any] | None) -> None:
+        db.execute("INSERT INTO checkpoints VALUES (?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET "
+                   "body=excluded.body", (*self.feed, json.dumps(checkpoint, allow_nan=False)))
+
+    def _entry_gate(self, now: int, since: int) -> Callable[[int], bool]:
+        live_ok = self.feed_status() == "ok" and not self._failed
+        news = self.news
+        recorded = news.recorded(since) if news.enforced else {}
+
+        def allowed(at: int) -> bool:
+            recent = now - at < 60
+            if recent and not live_ok:
+                return False
+            if not news.enforced:
+                return True
+            if at in recorded and recorded[at].blocks:
+                return False
+            try:
+                gate = news.gate(now if recent else at, live=recent)
+                hit = filters.news_check(gate, at, now if recent else None)
+            except Exception:
+                # An unavailable enforced gate blocks this entry; existing positions can still settle.
+                return False
+            return hit is None or not hit.blocks
+
+        return allowed
+
+    def _watermark(self, db: sqlite3.Connection, now: int) -> tuple[int, int]:
+        closes = {}
+        for tf in multiframe.TIMEFRAMES:
+            row = db.execute("SELECT time FROM candles WHERE source=? AND symbol=? AND tf=? AND time<=? "
+                             "ORDER BY time DESC LIMIT 1", (*self.feed, tf, now-timeframe_seconds(tf))).fetchone()
+            closes[tf] = row[0] + timeframe_seconds(tf) if row else 0
+        minute = min(now, closes["M1"])
+        # If streams publish out of order, give the larger bar a chance to arrive. On a
+        # prolonged outage advance the position clock: the engine rejects missing context.
+        if minute > 0 and now - minute < PUBLISH_GRACE:
+            for tf in self._menu.intersection(multiframe.TIMEFRAMES):
+                step = timeframe_seconds(tf)
+                if minute % step == 0 and closes[tf] < minute:
+                    return minute - 60, minute + PUBLISH_GRACE
+        return minute, now + 60
+
+    def refresh(self, stop: threading.Event | None = None) -> None:
+        with self._worker:
+            now = int(self.now())
+            if self._started is None:
+                self._started = now
+            batches = self._collect(now, stop)
+            if stop is not None and stop.is_set():
+                return
+            # Between closes the web app serves the published snapshot without touching the database.
+            if not batches and self._state is not None and not self._error and now < self._next_store_check:
+                if self._failed != self._state["failed"]:
+                    with self._lock:
+                        self._state = {**self._state, "failed": set(self._failed)}
+                return
+            with self._transaction() as db:
+                # Serialize a checkpoint and the updates for its trades in the same transaction,
+                # including on a brief overlap between an old server and its replacement.
+                self._store_bars(db, batches)
+                watermark, self._next_store_check = self._watermark(db, now)
+                if self._state is not None and not db.total_changes and watermark == self._last_watermark:
+                    with self._lock:
+                        self._error = False
+                        self._state = {**self._state, "failed": set(self._failed)}
+                    return
+                checkpoint = self._checkpoint(db)
+                cursor = checkpoint.get("at") if checkpoint else None
+                if self._failed and now < self._started + PUBLISH_GRACE:
+                    # At startup the main feed may still be loading its M15 history. Don't
+                    # permanently consume simultaneous M1/M5 episodes before M15 can compete.
+                    watermark = min(watermark, cursor or 0)
+                    self._next_store_check = self._started + PUBLISH_GRACE
+                through = now
+                if cursor is not None:
+                    # Settle *all* locally archived minutes after a restart, with room in
+                    # each finite input window for the EMA warmup before the cursor.
+                    boundary = db.execute(
+                        "SELECT time FROM candles WHERE source=? AND symbol=? AND tf='M1' AND time>=? AND time<? "
+                        "ORDER BY time LIMIT 1 OFFSET ?", (*self.feed, cursor, watermark, HISTORY // 2 - 1)
+                    ).fetchone()
+                    if boundary and boundary[0] + 60 < watermark:
+                        through = watermark = boundary[0] + 60
+                        self._next_store_check = now
+                frames = {tf: self._read_frame(db, tf, through) for tf in multiframe.TIMEFRAMES}
+                prepared = multiframe.prepare(frames, now=through)
+                rows, checkpoint = multiframe.replay(
+                    prepared, now=watermark, checkpoint=checkpoint, cost_usd=self.cost_usd,
+                    can_enter=self._entry_gate(now, cursor or now - HISTORY * 60),
+                )
+                self._save_rows(db, rows)
+                self._save_checkpoint(db, checkpoint)
+                history = {
+                    tf: [{**json.loads(body), "source": self.feed[0], "source_symbol": self.feed[1]}
+                         for (body,) in db.execute(
+                             "SELECT body FROM positions WHERE source=? AND symbol=? AND tf=? "
+                             "ORDER BY signal_time DESC,id DESC LIMIT ?", (*self.feed, tf, DISPLAY_ROWS))]
+                    for tf in multiframe.ENTRY_TIMEFRAMES
+                }
+                state = {
+                    "studies": {tf: prepared[tf].summary(now, points=300) for tf in multiframe.TIMEFRAMES},
+                    "rows": history, "observed_at": checkpoint.get("at") or None, "active": checkpoint.get("active"),
+                    "failed": set(self._failed),
+                }
+            with self._lock:
+                self._state = state
+                self._error = False
+            self._last_watermark = watermark
+
+    def block(self, tf: str) -> dict[str, Any]:
+        if tf not in multiframe.TIMEFRAMES:
+            raise ValueError("unsupported analysis timeframe")
+        with self._lock:
+            snapshot, error = self._state, self._error
+        now = int(self.now())
+        if snapshot and snapshot["observed_at"] is not None and snapshot["observed_at"] > now:
+            snapshot, error = None, True
+        studies = {}
+        for interval in multiframe.TIMEFRAMES:
+            study = dict(snapshot["studies"][interval]) if snapshot else _empty(interval, "warming_up")
+            if interval not in self._menu:
+                study = _empty(interval, "unavailable")
+            elif error or (snapshot and interval in snapshot["failed"]):
+                study.update(ready=False, reason="unavailable")
+            elif study["as_of"] is not None and now >= study["as_of"] + timeframe_seconds(interval):
+                study.update(ready=False, reason="stale")
+            studies[interval] = study
+        selected = studies[tf]
+        reason = selected["reason"]
+        status = "ready" if selected["ready"] else (reason if reason in ("unavailable", "stale") else "warming_up")
+        active = snapshot["active"] if snapshot else None
+        return {
+            "feed": {"source": self.feed[0], "symbol": self.feed[1], "timeframe": tf},
+            "observed_at": snapshot["observed_at"] if snapshot else None,
+            "entry_timeframes": list(multiframe.ENTRY_TIMEFRAMES), "status": status, "analysis": selected,
+            "overview": [{key: value for key, value in item.items() if key != "ema"} for item in studies.values()],
+            "current": ({"timeframe": active["timeframe"], "side": active["side"],
+                         "state": active["outcome"]["state"]} if active else None),
+            "rows": snapshot["rows"].get(tf, []) if snapshot else [],
+        }

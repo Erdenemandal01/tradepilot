@@ -45,7 +45,7 @@ import pandas as pd
 from backend.app.core import indicators
 from backend.app.core.candles import aggregate, timeframe_seconds, validate
 from backend.app.core.pricecheck import probably_closed
-from backend.app.core.signal import CONDITION_IDS, SignalParams, params_for
+from backend.app.core.signal import CONDITION_IDS, params_for, rule_series
 
 MODEL_VERSION = 1
 TIMEFRAME = "M15"
@@ -155,60 +155,6 @@ class Evaluation:
 # --- features ---------------------------------------------------------------------
 
 
-def _compare(a: np.ndarray, b: np.ndarray | float) -> np.ndarray:
-    """``signal.compare`` for whole columns: +1, 0 or -1, NaN where a side is unknown."""
-    a = np.asarray(a, dtype=float)
-    b = np.broadcast_to(np.asarray(b, dtype=float), a.shape)
-    difference = a - b
-    tolerance = np.maximum(1e-9 * np.maximum(np.abs(a), np.abs(b)), 1e-9)
-    value = np.where(np.abs(difference) <= tolerance, 0.0, np.sign(difference))
-    return np.where(np.isfinite(difference), value, np.nan)
-
-
-def _rule(frame: pd.DataFrame, params: SignalParams) -> dict[str, np.ndarray]:
-    """The rule of ``signal.evaluate`` on every row at once, with the indicators it uses.
-
-    ``score`` and the conditions are NaN where ``evaluate`` would give no
-    score: before ``min_bars`` candles, or while an indicator is warming up.
-    """
-    close = frame["close"].astype(float)
-    macd = indicators.macd(close, params.macd_fast, params.macd_slow, params.macd_signal)
-    out = {
-        "close": close.to_numpy(),
-        "ema_fast": indicators.ema(close, params.ema_fast).to_numpy(),
-        "ema_mid": indicators.ema(close, params.ema_mid).to_numpy(),
-        "ema_slow": indicators.ema(close, params.ema_slow).to_numpy(),
-        "macd": macd["macd"].to_numpy(),
-        "macd_signal": macd["signal"].to_numpy(),
-        "macd_hist": macd["hist"].to_numpy(),
-        "rsi": indicators.rsi(close, params.rsi_period).to_numpy(),
-        "atr": indicators.atr(
-            frame["high"].astype(float), frame["low"].astype(float), close, params.atr_period
-        ).to_numpy(),
-    }
-    rsi = out["rsi"]
-    zone = np.where(
-        (rsi > params.rsi_mid) & (rsi < params.rsi_upper),
-        1.0,
-        np.where((rsi > params.rsi_lower) & (rsi < params.rsi_mid), -1.0, 0.0),
-    )
-    conditions = np.column_stack(
-        [
-            _compare(out["close"], out["ema_slow"]),
-            _compare(out["ema_fast"], out["ema_mid"]),
-            _compare(out["macd"], out["macd_signal"]),
-            _compare(out["macd"], 0.0),
-            np.where(np.isfinite(rsi), zone, np.nan),
-        ]
-    )
-    known = (np.arange(len(frame)) >= params.min_bars - 1) & np.isfinite(conditions).all(axis=1)
-    known &= np.isfinite(out["atr"])
-    conditions[~known] = np.nan
-    out["conditions"] = conditions
-    out["score"] = conditions.sum(axis=1)
-    return out
-
-
 def _higher(frame: pd.DataFrame, timeframe: str) -> pd.DataFrame:
     """Closed candles of a longer timeframe, built from the M15 ones (never over a hole)."""
     if frame.empty:
@@ -249,7 +195,7 @@ def dataset(candles: pd.DataFrame) -> Dataset:
     time = frame["time"].to_numpy(dtype="int64")
     made_at = time + STEP
     params = params_for(TIMEFRAME)
-    rule = _rule(frame, params)
+    rule = rule_series(frame, params)
     close, atr = rule["close"], rule["atr"]
     columns: dict[str, np.ndarray] = {"rule_score": rule["score"]}
     for index, name in enumerate(CONDITION_IDS):
@@ -257,7 +203,7 @@ def dataset(candles: pd.DataFrame) -> Dataset:
 
     # The H1 score exactly as filters.replay takes it: from the H1 candles closed by this candle's close.
     h1 = _higher(frame, "H1")
-    h1_score = _rule(h1, params_for("H1"))["score"] if len(h1) else np.empty(0)
+    h1_score = rule_series(h1, params_for("H1"))["score"] if len(h1) else np.empty(0)
     columns["h1_score"] = _latest(h1_score, h1["time"].to_numpy() + 3600 if len(h1) else np.empty(0), made_at)
 
     columns["rsi"] = (rule["rsi"] - 50.0) / 50.0
