@@ -14,7 +14,7 @@ from backend.app import journal as jr
 from backend.app.core import simulate as sim
 from backend.app.core.signal import BUY, SELL
 from backend.tests.test_journal import STEP, T0, FineSource, candles, decision
-from backend.tests.test_outcomes_web import wait_for
+from backend.tests.test_outcomes_web import settled_rows
 from backend.tests.test_web import site  # noqa: F401 - the fixture
 
 NOW = T0 + 200 * STEP
@@ -206,7 +206,8 @@ def test_the_route_pages_the_rows_and_keeps_the_counts_whole(site):
     s = site()
     s.load()
     journal: jr.Journal = s.app.state.journal
-    rows = wait_for(lambda: len(journal.rows()) >= 2 and journal.rows())  # written on the journal's own thread
+    rows = settled_rows(journal)
+    assert len(rows) >= 2
     member = s.member()
     query = {"period": "all", "side": "all", "origin": "all"}
     whole = member.get("/api/outcomes", params=query).json()

@@ -17,6 +17,7 @@ from backend.app import auth, main
 from backend.app import journal as jr
 from backend.app.core import pricecheck
 from backend.scripts import compare_prices as cp
+from backend.tests.test_journal import STEP, T0, candles, decision
 from backend.tests.test_web import PASSWORD, SATURDAY, site  # noqa: F401 - the fixture
 
 ORIGIN = {"Origin": "http://testserver"}
@@ -38,7 +39,34 @@ def open_market(s: Any) -> None:
     assert not pricecheck.probably_closed(s.clock.now)
 
 
+def settled_rows(journal: jr.Journal) -> list[dict[str, Any]]:
+    """Wait for the first worker batch to assign each row its initial simulated state."""
+    def ready():
+        rows = journal.rows()
+        return rows if rows and all(row["state"] is not None for row in rows) else None
+
+    return wait_for(ready)
+
+
 # --- outcomes ---------------------------------------------------------------------------------------------
+
+
+def test_positions_expose_only_the_current_feeds_closed_candle_sequence(site, monkeypatch):
+    s = site()
+    frame = candles([(100, 101, 99, 100)] * 3)
+    current = T0 + 3 * STEP
+    monkeypatch.setattr(s.feed, "now", lambda: current)
+    member = s.member()
+    assert member.get("/api/positions").json()["rows"] == []
+    tracker = s.app.state.tracker
+    sent = [decision("BUY", T0, score=3), decision("SELL", T0 + STEP, score=-4), decision("BUY", current, score=5)]
+    tracker.update(frame, [(signal, jr.ORIGIN_REPLAY) for signal in sent], current)
+    body = member.get("/api/positions").json()
+    assert body["observed_at"] == current
+    assert body["feed"] == {"source": s.source.name, "symbol": s.source.symbol, "timeframe": "M15"}
+    (row,) = body["rows"]
+    assert (row["source_symbol"], row["signal_time"], row["score"]) == (s.source.symbol, current, 5)
+    assert len(member.get("/api/outcomes?period=all").json()["rows"]) == 3
 
 
 def test_outcomes_come_from_the_journal_with_the_simulation_label(site):

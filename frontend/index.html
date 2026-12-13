@@ -215,7 +215,22 @@
 <span class="key"><span class="swatch swatch-position-entry" aria-hidden="true"></span>Орох бүс</span>
 <span class="key"><span class="swatch swatch-profit-box" aria-hidden="true"></span>Ашиг авах (TP)</span>
 <span class="key"><span class="swatch swatch-risk-box" aria-hidden="true"></span>Алдагдал зогсоох (SL)</span>
-<span>Дохионы түүхээс арилжаа сонгож симуляцын оролт, гаралтыг харна.</span>
+<span>Нэг удаад нэг байрлал. TP эсвэл SL хүрсний дараа дараагийн 5/5 дохиог хүлээнэ.</span>
+<span id="positions-status" role="status"></span>
+<details class="position-rules">
+<summary>Оролтын 5 шалгуур</summary>
+<table>
+<caption>M15 лаа хаагдахад таван мөр бүгд нэг чиглэл заавал орох бүсийг зурна.</caption>
+<thead><tr><th scope="col">Шалгуур</th><th scope="col">Long</th><th scope="col">Short</th></tr></thead>
+<tbody>
+<tr><th scope="row">Хаалтын ханш</th><td>EMA 200-аас дээш</td><td>EMA 200-аас доош</td></tr>
+<tr><th scope="row">EMA 20</th><td>EMA 50-аас дээш</td><td>EMA 50-аас доош</td></tr>
+<tr><th scope="row">MACD</th><td>Дохионы шугамаас дээш</td><td>Дохионы шугамаас доош</td></tr>
+<tr><th scope="row">MACD-ийн тэмдэг</th><td>Эерэг</td><td>Сөрөг</td></tr>
+<tr><th scope="row">RSI (14)</th><td>50 &lt; RSI &lt; 70</td><td>30 &lt; RSI &lt; 50</td></tr>
+</tbody></table>
+<p>Ханш хүчинтэй хугацаанд шар бүсэд хүрэхэд симуляцын байрлал нээгдэнэ.</p>
+</details>
 </div>
 <div id="focus-bar" class="focus-bar" role="status" hidden>
 <span id="focus-text" class="focus-text"></span>

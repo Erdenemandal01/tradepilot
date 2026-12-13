@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from backend.tests.test_page_text import js_parts, run_node
+from backend.tests.test_page_text import FAKE_DOM, js_parts, run_node
 
 
 def test_long_and_short_draw_opposite_sides_of_entry_without_adding_candles(tmp_path):
@@ -110,46 +110,126 @@ const scale = {logicalToCoordinate: i => i * 20, timeToIndex: t => index.get(t -
 function span(first, last) {
   return positionSpan(at + first * step, at + last * step, scale, 45);
 }
-process.stdout.write(JSON.stringify([span(2, 3), span(1, 4), span(-2, 5), span(4.5, 4.5), span(7, 8)]));
+process.stdout.write(JSON.stringify([span(2, 3), span(1, 4), span(-2, 5), span(4.5, 4.5), span(7, 8),
+                                     span(4, 4.025), span(4.025, 4.05)]));
 """
     assert run_node(tmp_path, "position_spans.js", script) == [
         None, {"left": 10, "right": 30}, {"left": 0, "right": 45}, {"left": 40, "right": 41}, None,
+        {"left": 30, "right": 30.5}, {"left": 30.5, "right": 31},
     ]
 
 
-def test_journal_replaces_the_matching_live_plan_and_filters_other_feeds(tmp_path):
+def test_chart_and_focus_only_draw_positions_admitted_by_the_serial_simulation(tmp_path):
     script = js_parts("pick", "isNum", "DASH", "EXIT_WORDS", "focusRowOf", "positionOverlayRow",
-                      "positionOverlayRows", "rowFeedProblem", "feedMismatch") + """
+                      "positionOverlayRows", "rowFeedProblem", "feedMismatch", "takePositions",
+                      "currentPositionData", "chartPositionEntries", "focusSignal", "refreshFocusedPosition",
+                      "updateMarkers", "focusMarkers", "togglePositions") + """
 const at = 1800000000;
-const plan = {side: 'BUY', time: at, expires_at: at + 1800, entry: 100,
+const plan = {side: 'BUY', time: at, expires_at: at + 1800, entry: 100, score: 5,
               zone_low: 99, zone_high: 101, tp: 112, sl: 94};
-const fill = {...plan, signal_time: at, source: 'binance', source_symbol: 'XAUUSDT', outcome: {
+const fill = {...plan, id: 'a', signal_time: at, source: 'binance', source_symbol: 'XAUUSDT', outcome: {
   state: 'uncertain', fill_time: at + 300, fill_price: 100.5, take_profit: 112.5, stop_loss: 94.5,
   uncertain_time: at + 2700
 }};
+const skipped = {...plan, id: 'b', signal_time: at + 900, time: at + 900, side: 'SELL',
+                 expires_at: at + 2700, score: -5, tp: 88, sl: 106};
 const other = {...fill, signal_time: at - 900, source_symbol: 'PAXGUSDT'};
-const state = {snap: {log: [plan]}, tick: {card: {...plan, kind: 'signal'}},
+const state = {snap: {log: [skipped, plan]}, tick: {card: {...skipped, kind: 'signal'}},
                source: {name: 'binance', symbol: 'XAUUSDT'}, timeframe: 'M15'};
 const feed = {source: 'binance', symbol: 'XAUUSDT', timeframe: 'M15'};
-const chart = {info: feed};
-const positionJournal = {rows: [other, fill], feed, observedAt: at + 3600};
-const focus = {row: null, observedAt: null};
+const chart = {info: feed, loadedTf: 'M15', series: {}, bars: [{time: at}, {time: at + 900}],
+               index: new Set([at, at + 900]), markers: {setMarkers: list => { markers = list; }}};
+const panels = {positions: {data: null}, legs: {recent: null}};
+const focus = {lines: [], row: null}, COLOR = {history: 'blue'};
+let positionsOn = true, markers = [];
+const safe = fn => fn(), removeLines = () => [], legOf = () => null, toChartTime = t => t;
+const candleOpen = t => Math.floor(t / 900) * 900;
+const markerOf = (t, side) => ({time: t, side});
+const requestPositionRedraw = () => {}, focusAfterLoad = () => {}, markFocusedRows = () => {};
+const STORE = {positions: 'positions'}, writeStore = () => {}, syncPositionToggle = () => {};
+const panelTick = () => {}, renderPositionStatus = () => {}, syncPriceLines = () => {};
+const window = {LightweightCharts: {LineStyle: {}}}, addLine = (lines, price) => lines.push(price);
 function sourceFull() { return state.source.name + ' ' + state.source.symbol; }
-function getRows() {
-  return positionOverlayRows().map(p => [p.filled, p.focused, p.entry, p.end]);
+function read() {
+  updateMarkers();
+  return {boxes: positionOverlayRows().map(p => [p.focused, p.entry, p.end, p.label]),
+          sides: markers.map(m => m.side || m.id), lines: focus.lines.length};
 }
-const matched = getRows();
-positionJournal.feed = {...feed, symbol: 'PAXGUSDT'};
-const wrongFeed = getRows();
-positionJournal.feed = feed;
-focus.row = focusRowOf(fill);
-focus.observedAt = positionJournal.observedAt;
-const focused = getRows();
+focusSignal(skipped);
+const loading = read();
+takePositions({feed, observed_at: at + 3600, rows: [other, fill]});
+refreshFocusedPosition();
+const ignored = read();
+focusSignal({...fill, outcome: {state: 'loss'}}); // the single-signal history has a different result
+const accepted = read();
+focusSignal({...fill, id: 'other-version'}); // same time and side under a different rules version
+const otherVersion = read();
+focusSignal(skipped);
+togglePositions();
+const off = read();
+togglePositions();
+const on = read();
 chart.info = {...feed, symbol: 'PAXGUSDT'};
-process.stdout.write(JSON.stringify([matched, wrongFeed, focused, getRows()]));
+const wrongChart = read();
+chart.info = feed;
+takePositions({feed, observed_at: at + 3600, rows: []});
+refreshFocusedPosition();
+process.stdout.write(JSON.stringify([loading, ignored, accepted, otherVersion, off, on, wrongChart, read()]));
 """
-    matched, wrong_feed, focused, wrong_chart = run_node(tmp_path, "position_selection.js", script)
-    assert matched == [[True, False, 100.5, 1_800_002_700]]
-    assert wrong_feed == [[False, False, 100, 1_800_001_800]]
-    assert focused == [[True, True, 100.5, 1_800_002_700]]
-    assert wrong_chart == []
+    loading, ignored, accepted, other_version, off, on, wrong_chart, empty = run_node(tmp_path, "position_selection.js", script)
+    assert loading == wrong_chart == empty == {"boxes": [], "sides": [], "lines": 0}
+    label = "Long · 5/5 · симуляц · тодорхойгүй"
+    assert ignored == other_version == on == {"boxes": [[False, 100.5, 1_800_002_700, label]], "sides": ["BUY"], "lines": 0}
+    assert accepted == {"boxes": [[True, 100.5, 1_800_002_700, label]], "sides": ["BUY", "focus:fill"], "lines": 0}
+    assert off["sides"] == ["BUY", "SELL"] and off["lines"] == 4
+
+
+def test_position_status_distinguishes_empty_history_from_a_failed_refresh(tmp_path):
+    script = js_parts("renderPositionStatus") + """
+let data = null, words = [];
+const panels = {positions: {error: null}};
+const currentPositionData = () => data, $ = () => ({}), setText = (_, text) => words.push(text);
+const panelErrorText = () => 'error', staleWords = () => 'stale';
+renderPositionStatus();
+panels.positions.error = {kind: 'timeout'};
+renderPositionStatus();
+data = {entries: [], observedAt: null}; panels.positions.error = null;
+renderPositionStatus();
+data.observedAt = 1800000000;
+renderPositionStatus();
+data.entries.push({});
+renderPositionStatus();
+panels.positions.error = {kind: 'timeout'};
+renderPositionStatus();
+process.stdout.write(JSON.stringify(words));
+"""
+    assert run_node(tmp_path, "position_status.js", script) == [
+        "Байрлалуудыг ачаалж байна…", "error", "Хаагдсан M15 лааны мэдээлэл хүлээж байна.",
+        "Дараалсан байрлал алга. Дараагийн 5/5 дохиог хүлээж байна.", "", "stale · error",
+    ]
+
+
+def test_current_candle_readiness_counts_each_named_condition_once(tmp_path):
+    script = FAKE_DOM + js_parts("CONDITIONS", "positionVoteText", "renderReasons", "el") + """
+const state = {snap: null}, view = {reasonsKey: null};
+const renderSnapBox = () => {}, fmtScore = String, toneOf = () => 'muted', metaText = () => '';
+const condNode = () => el('span');
+const ids = Object.keys(CONDITIONS);
+const rows = values => values.map((value, i) => ({id: ids[i], value}));
+function reason(conditions) {
+  state.snap = {reasons: {conditions, score: 3}};
+  renderReasons();
+  return $('reasons-body').children.find(node => node.textContent.startsWith('Симуляцын шалгуур')).textContent;
+}
+const mixed = rows([1, 1, -1, 1, 1]);
+const duplicate = [...mixed.slice(0, -1), mixed[0]];
+const unknown = [...mixed.slice(0, -1), {id: 'other', value: 1}];
+process.stdout.write(JSON.stringify([reason(mixed), reason(rows([-1, -1, -1, -1, -1])),
+  reason(rows([0, 1, -1, 0, 0])), reason(mixed.slice(1)), reason(duplicate), reason(unknown),
+  reason(rows([1, 1, 1, 1, '1'])), reason(null)]));
+"""
+    actual = run_node(tmp_path, "vote_counts.js", script)
+    prefix = "Симуляцын шалгуур · "
+    assert actual[:3] == [prefix + "Long 4/5 · Short 1/5", prefix + "Long 0/5 · Short 5/5",
+                          prefix + "Long 1/5 · Short 1/5"]
+    assert actual[3:] == [prefix + "Таван нөхцөлийн мэдээлэл бүрэн бус."] * 5

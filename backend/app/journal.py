@@ -118,6 +118,7 @@ import pandas as pd
 
 from backend.app.core import filters as fl
 from backend.app.core import quality as qa
+from backend.app.core import serial_positions
 from backend.app.core import shadow as shd
 from backend.app.core import simulate as sim
 from backend.app.core import swing as sw
@@ -127,8 +128,8 @@ from backend.app.datasource.base import DataSource, DataSourceError
 log = logging.getLogger("tradepilot.journal")
 
 # 2: every key carries the feed (source, symbol, signal timeframe); email status. 3: shadow outcomes. 4: grades.
-# 5: signal diagnostics and the S1 shadow selection (signal_diagnostics).
-SCHEMA_VERSION = 5
+# 5: signal diagnostics and the S1 shadow selection. 6: closed candles for the chart's TP/SL simulation.
+SCHEMA_VERSION = 6
 FINE_TIMEFRAME = "M1"
 FINE_PER_UPDATE = 3  # M1 requests at most per closed M15 candle
 FINE_SPACING = 1.0  # seconds between two M1 requests
@@ -277,6 +278,12 @@ _DIAG_TABLE = (
     + ",\n    PRIMARY KEY (source, source_symbol, timeframe, id)\n)"
 )
 _V5_STEPS: list[tuple[str, tuple[Any, ...]]] = [(_DIAG_TABLE, ())]
+_POSITION_CANDLES = """
+CREATE TABLE position_candles (
+    source TEXT NOT NULL, source_symbol TEXT NOT NULL, timeframe TEXT NOT NULL,
+    time INTEGER NOT NULL, open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+    PRIMARY KEY (source, source_symbol, timeframe, time)
+) WITHOUT ROWID"""
 # What ``core.quality.diagnostics`` gives, by column (everything else is the journal's own).
 _FROM_QUALITY = (
     "diag_version", "context_complete", "incomplete_reason", "swing_def", "swing_time", "swing_price", "swing_since",
@@ -344,7 +351,7 @@ def _transaction(db: sqlite3.Connection, statements: list[tuple[str, tuple[Any, 
 
 
 def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], float] = time.time) -> Path | None:
-    """Bring the file to schema 5. Returns the backup copy made, or None when nothing had to be copied.
+    """Bring the file to the current schema. Return the backup copy, or None when no copy was needed.
 
     Schema 1 kept no feed in its keys. Its rows get the current feed where they had none (a signal row
     of schema 1 already names its source, symbol and timeframe and keeps them); a kept M1 candle that
@@ -352,9 +359,8 @@ def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], 
     Schema 3 adds the shadow outcomes and the meta table (empty). Schema 4 adds the grade columns:
     existing rows become legacy B ``before_phase8`` and ``grades.started_at`` is written once. Schema 5
     adds the empty ``signal_diagnostics`` table (no back-fill here, no meta key: the tracker writes
-    those). The copy is made first (SQLite's backup: a consistent copy); the whole change, 1, 2, 3 or 4
-    to 5, is one transaction, so a failure leaves the file as it was. A file at schema 5 is left alone;
-    a newer one is refused.
+    those). Schema 6 retains same-feed closed candles for chart positions that can outlive the
+    rolling feed. One transaction follows the SQLite backup. A newer schema is refused.
     """
     version = int(db.execute("PRAGMA user_version").fetchone()[0])
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -362,6 +368,7 @@ def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], 
         raise RuntimeError(f"the journal file has schema {version}; this program knows up to {SCHEMA_VERSION}")
     if version == SCHEMA_VERSION:
         return None
+    finish = [(_POSITION_CANDLES, ()), (f"PRAGMA user_version = {SCHEMA_VERSION}", ())]
     if not tables:  # a new, empty file
         _transaction(
             db,
@@ -373,20 +380,22 @@ def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], 
                 *_V3_STEPS,
                 *_v4_fill(clock()),
                 *_V5_STEPS,
-                (f"PRAGMA user_version = {SCHEMA_VERSION}", ()),
+                *finish,
             ],
         )
         return None
     copy = _backup(db, path, clock(), max(version, 1))
-    done = (f"PRAGMA user_version = {SCHEMA_VERSION}", ())
+    if version == 5:
+        _transaction(db, finish)
+        return copy
     if version == 4:
-        _transaction(db, [*_V5_STEPS, done])
+        _transaction(db, [*_V5_STEPS, *finish])
         return copy
     if version == 3:
-        _transaction(db, [*_V4_COLUMNS, *_v4_fill(clock()), *_V5_STEPS, done])
+        _transaction(db, [*_V4_COLUMNS, *_v4_fill(clock()), *_V5_STEPS, *finish])
         return copy
     if version == 2:
-        _transaction(db, [*_V3_STEPS, *_V4_COLUMNS, *_v4_fill(clock()), *_V5_STEPS, done])
+        _transaction(db, [*_V3_STEPS, *_V4_COLUMNS, *_v4_fill(clock()), *_V5_STEPS, *finish])
         return copy
     src, sym, tf = feed.key()
     kept = ", ".join(_V1_KEPT)
@@ -428,7 +437,7 @@ def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], 
         *_V3_STEPS,
         *_v4_fill(clock()),
         *_V5_STEPS,
-        done,
+        *finish,
     ]
     _transaction(db, steps)
     return copy
@@ -470,6 +479,7 @@ class Journal:
         self.feed = feed
         self._lock = threading.RLock()
         self._db: sqlite3.Connection | None = None
+        self._positions_cache: tuple[tuple[int, int, int, float], dict[str, Any]] | None = None
         self.backup: Path | None = None  # the copy the migration made when the file was opened, if any
 
     def bind(self, feed: Feed) -> None:
@@ -503,6 +513,7 @@ class Journal:
             if self._db is not None:
                 self._db.close()
                 self._db = None
+                self._positions_cache = None
 
     # --- signals --------------------------------------------------------------------------
 
@@ -839,6 +850,78 @@ class Journal:
                 args = [*args, *kept]
             found = self._conn().execute(query + " ORDER BY signal_time, id", args).fetchall()
         return [dict(row) for row in found]
+
+    def save_position_candles(self, frame: pd.DataFrame, now: float) -> None:
+        """Archive closed bars while the feed still has them, including late corrections and hole repairs."""
+        if frame.empty:
+            return
+        bars = frame[frame["time"] + sim.BAR_SECONDS <= now]
+        if "closed" in bars.columns:
+            bars = bars[bars["closed"].astype(bool)]
+        if bars.empty:
+            return
+        key = self._key()
+        prices = bars[["time", "open", "high", "low", "close"]].itertuples(index=False, name=None)
+        with self._lock:
+            db = self._conn()
+            db.execute("BEGIN")
+            try:
+                db.executemany(
+                    "INSERT INTO position_candles VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (source, source_symbol, timeframe, time) DO UPDATE SET "
+                    "open=excluded.open, high=excluded.high, low=excluded.low, close=excluded.close "
+                    "WHERE (open, high, low, close) != (excluded.open, excluded.high, excluded.low, excluded.close)",
+                    ((*key, int(t), float(o), float(h), float(low), float(c)) for t, o, h, low, c in prices),
+                )
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+
+    def positions(self, now: float, cost_usd: float) -> dict[str, Any]:
+        """Chart positions across this feed's entire journal, newest first, observed on closed M15 bars."""
+        with self._lock:
+            db = self._conn()
+            last_close = int(now) // sim.BAR_SECONDS * sim.BAR_SECONDS
+            # total_changes covers this connection, data_version catches writes by another process.
+            version = (db.total_changes, db.execute("PRAGMA data_version").fetchone()[0], last_close, cost_usd)
+            if self._positions_cache and self._positions_cache[0] == version:
+                return self._positions_cache[1]
+            columns = ["time", "open", "high", "low", "close"]
+            data = db.execute(
+                f"SELECT time, open, high, low, close FROM position_candles WHERE {FEED_KEY} AND time < ? ORDER BY time",
+                (*self._key(), last_close),
+            )
+            bars = pd.DataFrame.from_records(data.fetchall(), columns=columns)
+            observed_at = int(bars["time"].iat[-1]) + sim.BAR_SECONDS if not bars.empty else None
+            rows = [dict(row) for row in db.execute(
+                "SELECT signals.*, d.entry_from FROM signals LEFT JOIN signal_diagnostics AS d "
+                "USING (source, source_symbol, timeframe, id) "
+                f"WHERE {FEED_KEY} AND signal_time <= ? ORDER BY signal_time, id",
+                (*self._key(), observed_at or 0),
+            )]
+            candidates = (
+                serial_positions.PositionCandidate(
+                    signal=_sim_signal(row), score=row["score"],
+                    outcome=None if pre_fix_late_fill(row) else priced(row, cost_usd),
+                    entry_from=late_fill_from(row["origin"], row["decided_at"], row["signal_time"]),
+                )
+                for row in rows
+            )
+            selected = serial_positions.select_positions(
+                candidates, bars, now=int(now), costs=sim.Costs(spread=cost_usd), fine=self.fine_candles
+            )
+            by_id = {row["id"]: row for row in rows}
+            body = {
+                "feed": _feed_body(self.feed),
+                "observed_at": observed_at,
+                "rows": [
+                    api_row(by_id[result.signal_id], position=result, observed_at=observed_at)
+                    for result in reversed(selected[-PAGE_LIMIT_MAX:])
+                ],
+            }
+            self._positions_cache = (version, body)
+            return body
 
     def grades(self, row_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
         """The stored grade of each of these rows that exists: {id: {grade, reason, digest_id, graded_at}}."""
@@ -1335,6 +1418,10 @@ class Tracker:
                     log.exception("journal: the diagnostics back-fill failed")
             self._settle(frame, now)
             try:
+                self.journal.save_position_candles(frame, now)
+            except Exception:  # noqa: BLE001 - the next closed frame will include recent missing bars again
+                log.exception("journal: could not archive candles for chart positions")
+            try:
                 self._freeze_evaluation()
             except Exception:  # noqa: BLE001 - tried again on the next update
                 log.exception("journal: the S1 evaluation could not be frozen")
@@ -1565,12 +1652,15 @@ def priced(row: dict[str, Any], cost_usd: float) -> sim.SimResult:
     return sim.reprice(result, sim.Costs(spread=float(cost_usd)), float(row["sl_distance"]))
 
 
-def api_row(row: dict[str, Any], cost_usd: float | None = None) -> dict[str, Any]:
+def api_row(
+    row: dict[str, Any], cost_usd: float | None = None, *,
+    position: sim.SimResult | None = None, observed_at: int | None = None,
+) -> dict[str, Any]:
     """One row for GET /api/outcomes (docs/WEB.md), at ``cost_usd`` when given."""
-    result = sim_result(row) if cost_usd is None else priced(row, cost_usd)
+    result = position or (sim_result(row) if cost_usd is None else priced(row, cost_usd))
     outcome = {name: getattr(result, name) for name in OUTCOME_COLUMNS}
-    outcome["costs"] = result.costs if row.get("state") is not None else None
-    outcome["updated_at"] = row.get("outcome_at")
+    outcome["costs"] = result.costs if position is not None or row.get("state") is not None else None
+    outcome["updated_at"] = observed_at if position is not None else row.get("outcome_at")
     return {
         "id": row["id"],
         "rules_version": row["rules_version"],

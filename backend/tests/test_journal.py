@@ -37,7 +37,9 @@ def candles(rows: list[tuple[float, float, float, float]], start: int = T0) -> p
     )
 
 
-def decision(side: str, signal_time: int, entry: float = 100.0, atr: float = 2.0, run: int = 1) -> fl.Decision:
+def decision(
+    side: str, signal_time: int, entry: float = 100.0, atr: float = 2.0, run: int = 1, *, score: int | None = None
+) -> fl.Decision:
     d = 1.0 if side == BUY else -1.0
     levels = Levels(
         entry=entry,
@@ -49,7 +51,7 @@ def decision(side: str, signal_time: int, entry: float = 100.0, atr: float = 2.0
         tp_distance=2.0 * atr,
     )
     result = SignalResult(
-        signal=side, score=4 if side == BUY else -4, strength=0.8, conditions=(), indicators={"atr": atr},
+        signal=side, score=score if score is not None else int(d * 4), strength=0.8, conditions=(), indicators={"atr": atr},
         levels=levels, candle_time=signal_time - STEP, signal_time=signal_time, expires_at=signal_time + 2 * STEP,
         reason=None,
     )  # fmt: skip
@@ -113,6 +115,86 @@ def test_the_id_is_the_one_compare_rules_uses():
     from backend.scripts import compare_rules
 
     assert jr.signal_id(1, BUY, 1795300200) == compare_rules.signal_id(BUY, 1795300200)
+
+
+def test_chart_positions_survive_a_rolling_window_restart_and_the_research_time_exit(tmp_path):
+    t = tracker(tmp_path)
+    quiet = (100, 101, 99, 100)
+    frame = candles([quiet] * sim.MAX_HOLD_CANDLES)
+    first_id = jr.signal_id(1, BUY, T0)
+    end = T0 + len(frame) * STEP
+    t.update(frame, [(decision(BUY, T0, score=5), jr.ORIGIN_REPLAY),
+                     (decision(SELL, T0 + STEP, score=-5), jr.ORIGIN_REPLAY)], end)
+    assert t.journal.get(first_id)["exit_reason"] == sim.EXIT_TIME
+    (first,) = t.journal.positions(end, 0.30)["rows"]
+    assert first["id"] == first_id and first["outcome"]["state"] == sim.OPEN
+
+    # The former frame has rolled out. The next bar crosses the target, but the feed still marks it forming.
+    touch = candles([(100, 105, 99.9, 104.5)], start=end)
+    touch["closed"] = False
+    t.update(touch, [], end + STEP)
+    assert t.journal.positions(end + STEP, 0.30)["observed_at"] == end
+    touch["closed"] = True
+    t.update(touch, [(decision(SELL, end + STEP, entry=104.5, score=-5), jr.ORIGIN_REPLAY)], end + STEP)
+    t.journal.close()
+
+    after = tracker(tmp_path)
+    next_bar = candles([(104.5, 105, 104, 104.5)], start=end + STEP)
+    after.update(next_bar, [], end + 2 * STEP)
+    result = after.journal.positions(end + 2 * STEP, 0.30)
+    assert result["observed_at"] == end + 2 * STEP
+    new, old = result["rows"]
+    assert new["signal_time"] == end + STEP and new["outcome"]["state"] == sim.OPEN
+    assert old["id"] == first_id and old["outcome"]["exit_reason"] == sim.EXIT_TP
+    assert old["outcome"]["exit_time"] == end
+    assert after.journal.get(first_id)["exit_reason"] == sim.EXIT_TIME
+
+    # Same file, different instrument: its bars, decisions and current position all have a separate key.
+    other = jr.Journal(after.journal.path, jr.Feed(FEED.source, "OTHER", FEED.timeframe))
+    assert other.positions(end + 2 * STEP, 0.30) == {
+        "feed": {"source": FEED.source, "symbol": "OTHER", "timeframe": FEED.timeframe}, "observed_at": None, "rows": []
+    }
+    other.close()
+    after.journal.close()
+
+
+def test_an_open_position_before_the_latest_200_signals_keeps_the_slot(tmp_path):
+    t = tracker(tmp_path)
+    count = jr.PAGE_LIMIT_MAX + 3
+    frame = candles([(100, 101, 99, 100)] * count)
+    end = T0 + count * STEP
+    template = t.row_for(decision(BUY, T0, score=5), frame, jr.ORIGIN_LIVE, T0, diagnose=False)
+    rows = []
+    for index in range(count):
+        at = T0 + index * STEP
+        rows.append(dict(template, id=jr.signal_id(1, BUY, at), signal_time=at, candle_time=at - STEP,
+                         decided_at=at, expires_at=at + 2 * STEP))
+    assert t.journal.record(rows) == count
+    t.journal.save_position_candles(frame, end)
+    (first,) = t.journal.positions(end, 0.30)["rows"]
+    assert first["id"] == template["id"] and first["outcome"]["state"] == sim.OPEN
+
+    # Another journal connection repairs a previously quiet candle. Refresh sees the repair.
+    repair = jr.Journal(t.journal.path, FEED)
+    repair.save_position_candles(candles([(100, 105, 99, 104)], start=end - 2 * STEP), end)
+    repair.close()
+    next_position, closed = t.journal.positions(end, 0.30)["rows"]
+    assert closed["id"] == first["id"] and closed["outcome"]["exit_reason"] == sim.EXIT_TP
+    assert next_position["signal_time"] == end - STEP
+    t.journal.close()
+
+
+def test_candle_archive_failure_still_settles_journal_signals(tmp_path, monkeypatch):
+    t = tracker(tmp_path)
+    def fail_archive(*args):
+        raise sqlite3.OperationalError("write failed")
+
+    monkeypatch.setattr(t.journal, "save_position_candles", fail_archive)
+    frame = candles([(100, 101, 99, 100), (100, 105, 99, 104)])
+    t.update(frame, [(decision(BUY, T0), jr.ORIGIN_REPLAY)], T0 + 2 * STEP)
+    (row,) = t.journal.rows()
+    assert row["state"] == sim.WIN and row["exit_reason"] == sim.EXIT_TP
+    t.journal.close()
 
 
 def test_a_row_keeps_the_levels_it_was_written_with(tmp_path):

@@ -93,7 +93,7 @@ def test_a_schema_1_file_is_backed_up_then_migrated_and_its_rows_get_the_current
     assert dump(journal.backup) == original
     journal.close()
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == jr.SCHEMA_VERSION == 5  # schema 1 goes straight to 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == jr.SCHEMA_VERSION
         other = db.execute("SELECT source, source_symbol FROM fine_candles WHERE time = ?", (T0 + 60,)).fetchone()
         assert other == ("twelvedata", "")
 

@@ -1533,6 +1533,31 @@ button {
   margin: 4px 0 8px;
 }
 
+.position-rules {
+  flex-basis: 100%;
+}
+
+.position-rules summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.position-rules table {
+  margin-top: 8px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.position-rules caption {
+  text-align: left;
+  padding-bottom: 4px;
+}
+
+.position-rules th,
+.position-rules td {
+  padding: 3px 10px 3px 0;
+}
+
 .swatch-positions,
 .swatch-position-entry,
 .swatch-profit-box,

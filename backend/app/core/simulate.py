@@ -494,15 +494,59 @@ def simulate(
     or after ``expires_at`` is ``no_entry``. None, or a time at or before ``signal_time``, changes
     nothing.
     """
-    costs = costs or Costs()
-    position: _Position | None = None
-    used_fine = False
+    return _simulate(signal, candles, costs or Costs(), fine, now, entry_from, time_exit=True)
+
+
+def simulate_until_level(
+    signal: SimSignal, candles: pd.DataFrame, costs: Costs, *, now: int, fine: FineLookup | None = None,
+    entry_from: int | None = None, previous: SimResult | None = None,
+) -> SimResult:
+    """Chart position: continue through the journal's time stop until the first TP/SL.
+
+    Reuse known fills and exits (including M1-resolved ones) when they have been observed by
+    ``now``. A journal time exit proves the trade was open right up to the end of that candle.
+    """
+    if (previous is not None and previous.fill_time is not None and entry_from is not None
+            and previous.fill_time < entry_from):
+        previous = None  # legacy outcome that filled before the order was dispatched
+    if previous is not None:
+        if previous.state == NO_ENTRY and signal.expires_at <= now:
+            return reprice(previous, costs, signal.sl_distance)
+        if previous.exit_reason in (EXIT_SL, EXIT_TP) and previous.exit_time is not None:
+            if (previous.exit_time // BAR_SECONDS + 1) * BAR_SECONDS <= now:
+                return reprice(previous, costs, signal.sl_distance)
+        if previous.fill_time is not None and previous.fill_price is not None:
+            fill_bar = previous.fill_time // BAR_SECONDS * BAR_SECONDS
+            start = fill_bar + BAR_SECONDS if previous.state == OPEN else None
+            if previous.exit_reason == EXIT_TIME:
+                start = previous.exit_time
+            if start is not None and start <= now:
+                position = _open(signal, previous.fill_price, previous.fill_time, fill_bar)
+                return _simulate(signal, candles, costs, fine, now, entry_from, time_exit=False,
+                                 position=position, resume_at=start, used_fine=previous.resolved_by == BY_M1)
+    result = _simulate(signal, candles, costs, fine, now, entry_from, time_exit=False)
+    # An older candle needed to reproduce the recorded uncertain fill may have left the feed buffer.
+    if (result.state == UNCERTAIN and result.uncertain_reason == MISSING_CANDLES and previous is not None
+            and previous.state == UNCERTAIN and previous.uncertain_time is not None
+            and (previous.uncertain_time // BAR_SECONDS + 1) * BAR_SECONDS <= now
+            and result.uncertain_time is not None and result.uncertain_time <= previous.uncertain_time):
+        return reprice(previous, costs, signal.sl_distance)
+    return result
+
+
+def _simulate(
+    signal: SimSignal, candles: pd.DataFrame, costs: Costs, fine: FineLookup | None, now: int | None,
+    entry_from: int | None, *, time_exit: bool, position: _Position | None = None,
+    resume_at: int | None = None, used_fine: bool = False,
+) -> SimResult:
     entry_start = _entry_start(signal, entry_from)
     if entry_start is not None and entry_start >= signal.expires_at:
         return _record(signal, costs, NO_ENTRY, resolved_by=BY_M15)  # the order never existed while valid
     first_bar = signal.signal_time
     if entry_start is not None:
         first_bar += (entry_start - signal.signal_time) // BAR_SECONDS * BAR_SECONDS
+    if resume_at is not None:
+        first_bar = resume_at
     expected = first_bar
 
     for bar in _bars(candles, first_bar, now):
@@ -546,7 +590,7 @@ def simulate(
         resolved_by = BY_M1 if used_fine else BY_M15
         if position is not None and exit_ is not None:
             return _closed(signal, costs, position, exit_, resolved_by)
-        if position is not None and (bar.time - position.entry_bar) // BAR_SECONDS + 1 >= MAX_HOLD_CANDLES:
+        if time_exit and position is not None and (bar.time - position.entry_bar) // BAR_SECONDS + 1 >= MAX_HOLD_CANDLES:
             return _closed(signal, costs, position, (EXIT_TIME, bar.close, bar.time + BAR_SECONDS), resolved_by)
 
     resolved_by = BY_M1 if used_fine else BY_M15
