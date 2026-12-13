@@ -279,9 +279,11 @@ def replay(
     """Decisions for the last ``count`` closed candles, oldest first.
 
     Each candle is judged on the candles up to it only, and on the H1 candles
-    that had closed by its close. ``previous`` is the last signal sent before
-    this stretch; ``closed_hours`` tells whether the broker's market is
-    closed at a given UTC time; ``stale_times`` are the close times of
+    that had closed by its close. If the expected H1 candle is missing,
+    the H1 trend is unknown for that decision. ``previous`` is the last signal sent
+    before this stretch; ``closed_hours`` checks the broker's market at the
+    candle close and, for a live dispatch, at dispatch time.
+    ``stale_times`` are the close times of
     candles that closed while the price feed was stale: a proposal there is
     stopped as STALE_FEED and does not count as a sent signal for the
     candles after it.
@@ -310,17 +312,21 @@ def replay(
     higher_params = params_for(HIGHER_TIMEFRAME, params)
     higher = aggregate(closed, timeframe, HIGHER_TIMEFRAME)
     higher = higher[higher["closed"]]
-    higher_close = higher["time"] + higher_step
+    higher_close = (higher["time"] + higher_step).to_numpy()
     cache: dict[int, int | None] = {}
 
     def h1_score(at: int) -> int | None:
-        known = int((higher_close <= at).sum())
-        if known not in cache:
-            cache[known] = evaluate(higher.iloc[:known], higher_params).score if known else None
-        return cache[known]
+        expected = at // higher_step * higher_step
+        index = int(higher_close.searchsorted(expected))
+        if index == len(higher_close) or higher_close[index] != expected:
+            return None
+        if expected not in cache:
+            cache[expected] = evaluate(higher.iloc[: index + 1], higher_params).score
+        return cache[expected]
 
     # A candle that is not dispatched now: its own close only, and no hold for the calendar's state now.
     undispatched = replace(news, unavailable=False) if news is not None and news.unavailable else news
+    closed_at_dispatch = closed_hours(dispatch_at) if closed_hours is not None and dispatch_at is not None else False
 
     decisions: list[Decision] = []
     for end in range(max(len(closed) - count, 0) + 1, len(closed) + 1):
@@ -331,7 +337,7 @@ def replay(
             result,
             h1_score=h1_score(at),
             previous=previous,
-            market_closed=bool(closed_hours(at)) if closed_hours else False,
+            market_closed=(dispatched and closed_at_dispatch) or (closed_hours is not None and closed_hours(at)),
             stale=at in stale_times,
             news=news if dispatched else undispatched,
             dispatch_at=dispatch_at if dispatched else None,

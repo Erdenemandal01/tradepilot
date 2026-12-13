@@ -35,6 +35,19 @@ def test_klines_weight_follows_the_exchange_table():
     assert [cr.klines_weight(n) for n in (15, 99, 100, 499, 500, 1000, 1001, 1500)] == [1, 1, 2, 2, 5, 5, 10, 10]
 
 
+def test_replay_cache_recomputes_if_a_candle_high_is_corrected(tmp_path):
+    frame = pd.DataFrame([{
+        "time": TUESDAY, "open": 100.0, "high": 101.0, "low": 99.0,
+        "close": 100.0, "volume": 1.0, "closed": True,
+    }])
+    cache = tmp_path / "decisions.json"
+
+    assert cr.cached_replay(frame, cache, cr.LIVE_WINDOW)[2]
+    assert not cr.cached_replay(frame, cache, cr.LIVE_WINDOW)[2]
+    frame.loc[0, "high"] = 102.0
+    assert cr.cached_replay(frame, cache, cr.LIVE_WINDOW)[2]
+
+
 def test_max_drawdown_is_the_largest_fall_from_a_peak():
     assert cr.max_drawdown([1, -1, -1, 2, -3]) == pytest.approx(3.0)
     assert cr.max_drawdown([-1, -1]) == pytest.approx(2.0)  # the start counts as a peak of 0
