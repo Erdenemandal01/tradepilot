@@ -13,7 +13,7 @@ import pandas as pd
 from backend.app.core import candles, rangecone
 
 
-def _origins(start: int, stop: int, tf: str, every_horizon: bool):
+def _origins(start: int, stop: int, tf: str, every_horizon: bool, *, steps: int | None = None):
     if not every_horizon:
         days = pd.Series(range(start, stop, 86400), dtype="int64")
         return days[candles.opens(days, tf).eq(days)]
@@ -22,7 +22,8 @@ def _origins(start: int, stop: int, tf: str, every_horizon: bool):
         first = candles.following(first, tf)
     if first.iat[0] >= stop:
         return []
-    steps = rangecone.HORIZON_STEPS[tf]
+    if steps is None:
+        steps = rangecone.HORIZON_STEPS[tf]
     if tf in candles.MONTH_TIMEFRAMES:
         offset = pd.offsets.MonthBegin(steps * candles.MONTH_TIMEFRAMES[tf])
         stamps = pd.date_range(pd.Timestamp(int(first.iat[0]), unit="s", tz="UTC"),
@@ -31,13 +32,17 @@ def _origins(start: int, stop: int, tf: str, every_horizon: bool):
     return range(int(first.iat[0]), stop, steps * candles.timeframe_seconds(tf))
 
 
-def evaluate(bars: pd.DataFrame, start: int, stop: int, tf: str = "H1", *, every_horizon: bool = False) -> dict:
+def evaluate(bars: pd.DataFrame, start: int, stop: int, tf: str = "H1", *, every_horizon: bool = False,
+             four_hour: bool = False) -> dict:
     """Use only earlier bars for each forecast and score complete, non-overlapping future windows."""
     bands = {"50": ("p25", "p75"), "80": ("p10", "p90"), "95": ("p025", "p975")}
     covered = dict.fromkeys(bands, 0)
     touches = {side: {"forecasts": 0, "hits": 0, "sum_probability": 0.0} for side in ("upper", "lower")}
-    origins = _origins(start, stop, tf, every_horizon)
-    steps = rangecone.HORIZON_STEPS[tf]
+    if four_hour and tf not in rangecone.FOUR_HOUR_STEPS:
+        raise ValueError("The four-hour chart projection requires a minute interval")
+    steps = rangecone.FOUR_HOUR_STEPS[tf] if four_hour else rangecone.HORIZON_STEPS[tf]
+    origins = _origins(start, stop, tf, every_horizon, steps=steps)
+    options = {"four_hour": True} if four_hour else {}
     times = bars.time.to_numpy()
     scored = 0
     calls = hits = always_up_hits = actual_flat = abstentions = 0
@@ -48,7 +53,7 @@ def evaluate(bars: pd.DataFrame, start: int, stop: int, tf: str = "H1", *, every
             continue
         split = int(times.searchsorted(origin))
         history = bars.iloc[max(0, split - steps * rangecone.MAX_SAMPLES - 1):split]
-        forecast = rangecone.forecast(history, now=origin, tf=tf)
+        forecast = rangecone.forecast(history, now=origin, tf=tf, **options)
         if not forecast["available"]:
             continue
         expected_opens = [point["time"] for point in forecast["points"][:-1]]
@@ -100,6 +105,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--m1", type=Path, nargs="+", required=True, help="Ordered UTC OHLC minute CSV files")
     parser.add_argument("--tf", choices=candles.CHART_TIMEFRAMES, default="H1", help="Selected chart interval")
+    parser.add_argument("--four-hour", action="store_true",
+                        help="Use the chart's four-hour projection on minute intervals (4h30 on M45)")
     parser.add_argument("--every-horizon", action="store_true",
                         help="Score complete, successive non-overlapping horizons across all UTC hours")
     parser.add_argument("--start", type=date.fromisoformat, required=True)
@@ -107,13 +114,15 @@ def main() -> None:
     args = parser.parse_args()
     if args.stop <= args.start:
         parser.error("--stop must be after --start")
+    if args.four_hour and args.tf not in rangecone.FOUR_HOUR_STEPS:
+        parser.error("--four-hour requires a minute interval for --tf")
     minutes = pd.concat([pd.read_csv(path) for path in args.m1], ignore_index=True)
     if args.tf == "M1":
         bars = candles.validate(minutes, "M1")
     else:
         bars, _ = candles.resample(minutes, "M1", args.tf)
     result = evaluate(bars, midnight_utc(args.start), midnight_utc(args.stop), args.tf,
-                      every_horizon=args.every_horizon)
+                      every_horizon=args.every_horizon, four_hour=args.four_hour)
     print(json.dumps(result, indent=2, allow_nan=False))
 
 

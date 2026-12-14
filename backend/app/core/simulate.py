@@ -122,6 +122,7 @@ class SimSignal:
     tp_distance: float
     expires_at: int  # signal_time + valid_bars * 900
     signal_id: str | None = None
+    entry_until: float | None = None  # an earlier cancellation of an outstanding order, exclusive UTC seconds
 
     def __post_init__(self) -> None:
         if self.side not in (BUY, SELL):
@@ -135,6 +136,8 @@ class SimSignal:
             raise ValueError("sl_distance and tp_distance must be positive")
         if self.expires_at <= self.signal_time:
             raise ValueError("expires_at must be after signal_time")
+        if self.entry_until is not None and not math.isfinite(self.entry_until):
+            raise ValueError("entry_until must be finite")
 
     @classmethod
     def from_result(cls, result: SignalResult, signal_id: str | None = None) -> SimSignal:
@@ -385,9 +388,16 @@ def _replay_fine(
     """Replay one M15 candle on its M1 candles: (position, exit, time of a tie)."""
     for bar in bars:
         if position is None:
+            if signal.entry_until is not None and bar.time >= signal.entry_until:
+                break
             step = _entry_in_bar(signal, bar)
             if step is None:
                 continue
+            # A wick inside the minute of cancellation has no timestamp. An opening
+            # trade in the zone is known to have happened before the cancellation.
+            if (signal.entry_until is not None and signal.entry_until < bar.time + FINE_SECONDS
+                    and not signal.zone_low <= bar.open_price <= signal.zone_high):
+                return None, None, bar.time
             fill, event = step
             position = _open(signal, fill, bar.time, entry_bar)
         else:
@@ -538,6 +548,9 @@ def simulate(
     are skipped); without them the outcome is ``uncertain``, never a guessed fill. ``entry_from`` at
     or after ``expires_at`` is ``no_entry``. None, or a time at or before ``signal_time``, changes
     nothing.
+
+    An earlier ``signal.entry_until`` cancels an unfilled order at that instant. Inside a minute,
+    a wick alone cannot establish a fill before cancellation. Existing fills can exit normally.
     """
     return _simulate(signal, candles, costs or Costs(), fine, now, entry_from, time_exit=True)
 
@@ -585,7 +598,9 @@ def _simulate(
     resume_at: int | None = None, used_fine: bool = False,
 ) -> SimResult:
     entry_start = _entry_start(signal, entry_from)
-    if entry_start is not None and entry_start >= signal.expires_at:
+    deadline = signal.expires_at if signal.entry_until is None else min(signal.entry_until, signal.expires_at)
+    earliest = signal.signal_time if entry_start is None else entry_start
+    if position is None and earliest >= deadline:
         return _record(signal, costs, NO_ENTRY, resolved_by=BY_M15)  # the order never existed while valid
     first_bar = signal.signal_time
     if entry_start is not None:
@@ -595,21 +610,23 @@ def _simulate(
     expected = first_bar
 
     for bar in _bars(candles, first_bar, now):
-        if position is None and expected >= signal.expires_at:
+        if position is None and expected >= deadline:
             break
         if bar.time != expected:
             return _record(signal, costs, UNCERTAIN, position, uncertain=(MISSING_CANDLES, expected))
         expected += BAR_SECONDS
 
-        partial = False  # the order was placed inside this candle: only its later minutes count
+        partial = cut_inside = False
         if position is None:
             step = _entry_in_bar(signal, bar)
             if step is None:
                 continue
             fill, event = step
             partial = entry_start is not None and bar.time < entry_start
-            if partial:
-                event = AMBIGUOUS  # the touch may have come before the order existed: only M1 can tell
+            cut_inside = (signal.entry_until is not None and deadline < bar.time + BAR_SECONDS
+                          and not signal.zone_low <= bar.open_price <= signal.zone_high)
+            if partial or cut_inside:
+                event = AMBIGUOUS  # only the minutes during which the order existed may fill it
             elif not isinstance(event, _Ambiguous):
                 position = _open(signal, fill, bar.time, bar.time)
             exit_at = bar.time
@@ -621,7 +638,7 @@ def _simulate(
         if isinstance(event, _Ambiguous):
             fine_bars, problem = _fine_bars(fine, bar)
             if problem is not None:
-                known = position if position is not None or partial else _open(signal, fill, bar.time, bar.time)
+                known = position if position is not None or partial or cut_inside else _open(signal, fill, bar.time, bar.time)
                 return _record(signal, costs, UNCERTAIN, known, uncertain=(problem, bar.time))
             used_fine = True
             if partial:
@@ -641,9 +658,9 @@ def _simulate(
     resolved_by = BY_M1 if used_fine else BY_M15
     if position is not None:
         return _record(signal, costs, OPEN, position, resolved_by=resolved_by)
-    if expected >= signal.expires_at:
+    if expected >= deadline:
         return _record(signal, costs, NO_ENTRY, resolved_by=resolved_by)
-    if now is not None and now >= signal.expires_at:
+    if now is not None and now >= deadline:
         # The window is over by ``now`` but its last candles are not there (the feed
         # was down, or the frame stops early): a touch in them cannot be ruled out.
         return _record(signal, costs, UNCERTAIN, uncertain=(MISSING_CANDLES, expected))

@@ -328,7 +328,8 @@ today     {total, buy, sell}   signals since midnight of the display zone
 alerts    newest first: {id, time, level: "ok" | "warn" | "down", code, text}
           codes: started, feed_down, feed_back, reloaded, history_gaps, email_failed,
           email_test, signal (no SMTP), signal_pending (email on its way), signal_emailed
-          (the mail server took it), signal_email_failed; news_blocked (enforce: blocked in a
+          (the mail server took it), signal_email_failed, selected_signal (a verified paper plan
+          accepted on an entry timeframe), news_blocked (enforce: blocked in a
           window, names the event), news_held (enforce, calendar unavailable, policy hold),
           news_unavailable (enforce, calendar unavailable, policy allow: sent with a warning),
           news_shadow (shadow: inside a window, sent, recorded). A signal has ONE alert: its code and
@@ -576,7 +577,49 @@ H1 by default) are kept in the browser's local storage. Choosing quickly is
 safe: every load carries a number and only the newest one may fill the chart,
 and only the newest choice's chart stream is drawn.
 
+## Selective BUY/SELL direction
+
+On the six analysis intervals, `GET /api/timeframe-positions?tf=<interval>` includes `selective_only` and `selection`. The latter reports the confidence cutoff and the held-out counts for this timeframe. `assessed` counts original five-vote episodes, `selected` counts those retained by the filter, `scored` counts retained episodes with a resolved label, and `correct` counts correct directions among those scored. With no scored episodes the hit rate is undefined.
+
+`unavailable` covers a missing or mismatched model or unavailable inputs. `unverified` means the historical evidence gate is closed. `waiting` means no fresh episode has qualified. Only `selected` carries a fresh `selected_signal`. In selective mode the interval strip describes the latest closed bar with unanimous votes as rising or falling. Historical trade arrows require a matching qualified paper plan. H1 and H4 are direction studies. M1, M5, M15 and M30 also use the shared paper slot.
+
+Version 2 adds the same timing check to live and historical selection. The candle body and both one-bar and four-bar changes must point in the proposed direction. The close must be on that side of EMA20, at most one ATR away. Re-evaluate older model files with the updated evaluator to measure this combined rule.
+
+Set `TRADEPILOT_SELECTIVE_ONLY=true` and point `TRADEPILOT_SELECTIVE_MODEL_PATH` to the evaluation artifact. Restart the app to load it. In this mode the shared simulator admits fresh qualified episodes only. Browser and email signal announcements follow an admitted paper plan, including its entry zone, SL and TP. An already filled position continues through settlement. [Evaluation and reproduction](reports/2026-12-14-selective-direction.md)
+
+## Chart reversals (Эргэлт)
+
+The browser computes **◇ BUY** and **◇ SELL** from the selected interval's own closed candles. This display layer is on by default, including in full screen. The toggle persists in this browser. Hover a marked candle to see the extreme price, the pivot's opening time and the time the confirmation candle closed. On a compressed chart some arrows keep only their shape. Trade markers take priority on the same candle. These observations never enter the strategy, journal, simulator or alert pipeline.
+
+The pivot must set a strict low or high relative to the previous 12 bars and hold through confirmation. Equal prices to the right are allowed. Ambiguous outside bars are skipped. The distance from the opposite extreme of those 12 earlier bars must reach three times the mean true range of the 14 bars immediately before the pivot. On bars two through four after the pivot, a close at least one such range away must also clear all intervening highs with a rising body for BUY or all intervening lows with a falling body for SELL. The arrow belongs to the first bar satisfying both conditions. Missing or malformed candles reset the window. A partial first candle is excluded.
+
+An intervening opposite pivot allows a new arrow of the same side. Without one, the new extreme must form after 12 intervening candles since the last confirmation and exceed the old extreme by at least three average ranges. This lets the study recognize a new low after a prolonged decline or a new high after a prolonged rise.
+
 ## Chart price ranges (`GET /api/range-cone?tf=M1`)
+
+The chart sends `horizon=4h` on M1 through M45. This option projects four hours
+from the latest confirmed chart close, rounded up to six bars on M45. Omitting
+the parameter preserves the original API horizons and the signal evaluation.
+The chart reserves actual future time slots for the full projection. No
+projected candle enters the OHLC history. A separate M1 history cache
+(`*.projection.sqlite3`) can supply older, complete windows of the same feed.
+
+For the four-hour chart requests on M1, M2, M3, M5, M10 and M30 each
+point also carries `estimate` (the anchor plus 25% of the move to `p50`),
+`up` and `down` (counts of historical closes above and below each window's
+own base). Ties count in neither direction. The empirical quantiles and
+touch counts stay unchanged. The legacy estimate remains for comparison.
+
+The chart now uses one pink path for «Туршилтын таамаг». Its optional
+`projection.points` start at the anchor, include up to five turns, and end
+at the horizon. The model fits consecutive pairs of closed windows using
+price changes, recent momentum, range and the position of the close.
+It requires the latest complete window and at least 20 adjacent pairs.
+Each selectable price lies on the same line. The 80% band and the counts
+describe past windows. [M1 evaluation](reports/2026-12-14-forward-path.md)
+
+The active chart supplies the anchor. Cold requests can return `warming_up`
+while a background reader loads up to ten days plus alignment history.
 
 This authenticated endpoint uses the chart interval supplied in `tf` (default `H1`). Each response identifies the source, symbol and interval. On success, `as_of` and `anchor` give the UTC time and price of the latest confirmed close. `samples` counts complete historical paths, `horizon_steps` counts projected candles, and `horizon_seconds` measures the actual time to the endpoint. The points start at step zero and carry their UTC times and closing-price quantiles `p025, p10, p25, p50, p75, p90, p975`. The H1 response retains its original 24-hour fields. Weeks use Monday UTC and calendar projections follow actual month boundaries.
 
@@ -584,7 +627,7 @@ The enabled overlay follows chart interval changes. Its terminal 80% interval su
 
 ## The forecast (`prediction` in `GET /api/state`)
 
-A forecast of the next four M15 closes, shown beside the signals. It never
+A research forecast of the next four M15 closes, evaluated separately from the chart projection. It never
 creates, changes, blocks or grades a signal, and it is not a signal itself.
 
 ```
@@ -631,9 +674,9 @@ skill            null without a model, else the measured record (also sent while
 trained_at       when the model was fitted, or null
 ```
 
-The tick does not carry the forecast. The feed's version `v` goes up when a
-new forecast is made, and the page then reads it from the snapshot. On any
-chart timeframe other than M15 the forecast is not converted and not drawn.
+The tick does not carry the forecast. The feed increments its version when
+a new forecast is made. The live chart uses the range-cone projection for
+all supported intervals. The separate M15 research output is not converted and not drawn.
 
 What the model is (`backend/app/core/forecast.py`, pure, numpy only):
 
@@ -780,33 +823,24 @@ the band is one width for all hours; a model needs
 about 1210 closed candles before it can forecast; weekend candles of the
 source are forecast like any other.
 
-On the page (`frontend/static/app.js`, `syncForecast`):
+### Archived M15 chart design
 
-- The line: line series of the chart library. A pink dashed line from the
-  last closed candle's close through the four expected closes, each marked
-  with a dot, and two thin faint lines through `low` and `high`. At the end
-  of the line the word "Таамаг" is written on the chart (a dot and a word,
-  not an arrow: it is not a signal). While a signal's TP and SL labels are
-  at the chart's right edge, the word goes to the first place they cannot
-  cover (`forecastWordPlace`, judged in pixels after every tick, zoom and
-  scroll): the end of the line, then the points before it, then the line's
-  start, on either side; when no place is clear (a chart zoomed far out with
-  both levels near the line) it stays at the end, on the side with more
-  room. At the default zoom the line is only
-  four candles long; the dots and the word are what make it findable. The
-  series carry no price label, no price line and no crosshair dot, and they
-  are not part of the O/H/L/C legend.
+The following notes describe the earlier M15 overlay. The current live
+chart uses the path documented under Chart price ranges above.
+
+- A purple dashed line joins the last confirmed close to the next four expected
+  closes. Two faint lines mark the interval bounds. A preview below the chart
+  lists the four closing times and prices. The label «Таамаг» appears where
+  it fits inside the plot and clears the price labels. Other intervals offer
+  a shortcut to the M15 forecast.
 - The forecast takes no part in the price scale (`autoscaleInfoProvider`
   answers null for every forecast series). The candles alone decide what
   price range is in view, so no forecast can squeeze them. A band that
   reaches beyond the visible range is cut off there.
-- The time axis does not move with the forecast. On the M15 chart one more
-  series, never visible, always holds the four candles a forecast made now
-  would be about: the forming candle and the three after it
-  (`syncForecastSlots`). So the axis reaches that far with a forecast or
-  without one, and drawing or clearing the line adds no time and removes
-  none. When a candle closes the axis grows by that one candle, as it does
-  without any forecast. On other timeframes there is no such series.
+- The M15 time scale reserves the last confirmed close and four future
+  closing times. API points identify candles by their opens. The plotted
+  closes and the preview both use the open plus 15 minutes, aligning the
+  final point with the one-hour cone.
 - Drawn only when all of this holds: the chart shows M15, `available` is
   true, the block has its `skill` record and the contract's shape, the feed is
   not down, the server is not lost, no candle on screen has missed its close,
@@ -844,8 +878,8 @@ On the page (`frontend/static/app.js`, `syncForecast`):
   tested. When `better_than_baseline` is false the line is drawn dimmer and
   a warning note says that in testing the forecast was no better than
   assuming the price stays where it is. When nothing is drawn the reason is
-  said in words; on another timeframe: "Таамаг зөвхөн M15 дээр харагдана";
-  while the feed is down: the forecast comes back when the feed does (the
+  stated in the panel. Other intervals use the separate chart estimates.
+  The forecast returns when the feed recovers (the
   server brings the same forecast back if the candle has not closed).
   Always: that it is an experimental estimate, not a signal and not advice.
 - Nothing of the forecast goes into the signal card, the browser
@@ -2480,7 +2514,13 @@ On the chart:
   to the newest candle at the same zoom, and from there the chart follows new
   candles again.
 - Signal markers sit on the candle that holds the signal's time, on every
-  timeframe. The forecast exists on M15 only; another timeframe clears it.
+  timeframe. The pink projection and the historical bands can be enabled
+  independently. On M15 the projection covers four hours, as on M1.
+- «7 хоног» uses the daily range-cone response and a separate seven-day axis
+  on all 18 intervals. It starts at the last confirmed D1 close and expires
+  at the next daily close. W1 and monthly charts route both projection
+  controls to this panel so the horizon stays within one week. The panel
+  shares neither the M15 model's evaluation nor the signal admission rules.
 - «Зах зээлийн шинжилгээ» (2026-12-07): the zones of the interval on screen as
   translucent ranges under the candles (a series primitive), filled from the
   moment each became knowable, with its state in words, and the dashed line of a
@@ -2536,9 +2576,7 @@ On the chart:
     нөлөөлөхгүй.» The words «Өсөх» / «Буурах» are the swing panel's. The
     buyers / sellers clause is visible (not only in the toggle's tooltip, which
     a phone never shows), because the owner reads red as buyers and blue as
-    sellers. Both sit in the chart's control row; full screen keeps the note
-    and the two colour keys and hides the long sentence (room for the chart on
-    a narrow window).
+    sellers. Full screen keeps the toggle and the enabled lines visible.
 
 - Chart layers (2026-12-08, the owner's request from a "9 Smart Money Concepts" roadmap): one row of on / off
   buttons, `#chart-layers` in «Туршилтын давхарга»: «Бүс» (the analysis zones),
@@ -2566,7 +2604,8 @@ On the chart:
     2 …»), or why not: «серверээс ирээгүй» (the answer has no such list or it is null), «шинжилгээг авч чадсангүй»
     (no answer yet and the request failed), «хуучирсан хариу» (an older answer, drawn dimmer); 0 only after a
     successful answer. The legend `#layer-legend` has one plain line per layer that is on and, while any SMC
-    layer is on, the line that SMC is unproven and makes no signal. Full screen keeps only the colour keys.
+    layer is on, the line that SMC is unproven and makes no signal. Full screen expands the controls, keeps the
+    selected layers drawn and hides long explanations. Exiting restores the previous fold state.
 
 The timeframe menu keeps its 18 timeframes, groups, stars and quick buttons.
 A timeframe this source cannot show stays in the menu, disabled, and says why
@@ -2651,14 +2690,13 @@ chart has its size again (an autoSize chart is 0 px wide while hidden).
 
 «Шууд самбар». The chart's control row: «Интервал (лааны хэмжээ)» (the quick
 buttons and the 18-timeframe menu, with the rapid-switch guards) and, apart from
-it, «Харах хүрээ» (6 цаг / 1 өдөр / 2 өдөр / 5 өдөр / Бүгд: only the visible range
-on the loaded candles, no request, never the interval; an option the loaded bars
-cannot cover is disabled with the reason; a zoom by hand shows «Гараар»; kept
-across an interval change), the note «График H1 · дохио M15 дүрмээр» while the
+it, «Өмнөх лаанууд» (30 мин / 1 цаг / 6 цаг / 1 өдөр / 2 өдөр / 5 өдөр / Бүгд).
+The page shows supported spans over the existing bars, the visible time window,
+and the projection end time. A narrow full-screen chart uses a compact history
+selector. The note «График H1 · дохио M15 дүрмээр» appears while the
 interval is not the signal's, «Шууд ханш руу», full screen (Esc, the window
-fallback) and «Туршилтын таамаг» (off by default, remembered: a purple dashed
-overlay, M15 only, «давуу тал батлагдаагүй» when `better_than_baseline` is
-false, else «баталгаа биш» after the name «Туршилтын таамаг»), with «EMA 50 / 100»
+fallback) and «Туршилтын таамаг» (off by default, remembered, one pink
+projection from the most recent completed candle), with «EMA 50 / 100»
 beside it (off by default, remembered: two lines over the candles of any
 interval, a view only; "The page and the chart" below). The right column: «Одоогийн дохио»
 (what, why in one line, when it is checked again; the score, five conditions, H1
@@ -2671,7 +2709,7 @@ row, or its time button, moves the chart to that signal unless its feed differs,
 said in words). The tiles (price, «Өнөөдрийн дохио» from the journal: today
 and announced only, rule status) stand above the chart. Chart colours (the canvas cannot read the CSS
 variables, so app.js repeats them): up candles #32c8ac, down #f47787, the
-forecast purple dashed, an old signal's focus lines blue #8fb0ff (never purple), the
+forecast pink #ffa0dd, an old signal's focus lines blue #8fb0ff (never purple), the
 current entry zone white, «EMA 50 / 100» red #e53935 (EMA 50) and blue #4d7cff
 (EMA 100), both solid (app.js `EMA_COLOR`, styles.css `--ema-fast` / `--ema-slow`); the chart layers (app.js `SMC_COLOR`, styles.css `--smc-*`): order
 blocks / BOS / CHoCH bullish #33ccff and bearish #f040d0, gaps #90a4ae / #bcaaa4, liquidity #e2c07d, kill zones
@@ -2822,7 +2860,8 @@ again at once.
 - «Дэлгэц дүүргэх»: the Fullscreen API on the chart block; refused, absent
   (iPhone) or unanswered for 1.5 s, the block fills the browser window instead.
   The same chart and streams go on; the timeframe, the zoom and the scroll are
-  kept. «Дэлгэц дүүргэхээс гарах» or Esc leaves. A late answer to a full-screen
+  kept. Full screen expands «Давхарга» and restores its previous state on exit.
+  «Дэлгэц дүүргэхээс гарах» or Esc leaves. A late answer to a full-screen
   request changes nothing.
 - «MT5 ханш тулгах»: Bid and Ask typed by hand (a decimal comma is fine),
   checked on the page as the server does, then POSTed as typed. 409 shows the

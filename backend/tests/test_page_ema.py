@@ -246,7 +246,7 @@ def test_the_toggle_sits_beside_the_forecast_with_its_note_and_a_beginners_legen
     assert toggle["tag"] == "button" and toggle["attrs"]["type"] == "button" and toggle["attrs"]["aria-pressed"] == "false"
     assert toggle["text"].strip() == "EMA 50 / 100" and toggle["attrs"]["aria-describedby"] == "ema-note"
     assert "дохионы дүрэмд нөлөөлөхгүй" in toggle["attrs"]["title"] and "худалдан авагч, худалдагчийг" in toggle["attrs"]["title"]
-    # Next to «Туршилтын таамаг», in the experimental layer's group (its label «Туршилтын давхарга»).
+    # EMA and the projection share a group in the common chart controls.
     forecast = TREE.by_id("forecast-toggle")
     assert forecast["parents"][-1] is toggle["parents"][-1] and "layer-row" in toggle["parents"][-1]["attrs"]["class"]
     group = toggle["parents"][-2]
@@ -266,9 +266,12 @@ def test_the_toggle_sits_beside_the_forecast_with_its_note_and_a_beginners_legen
     assert "өгсөх" not in text and "уруудах" not in text
     sentence = next(n for n in TREE.nodes if "ema-legend-text" in n["attrs"].get("class", ""))
     assert legend in sentence["parents"] and "дээгүүр байвал өсөх" in sentence["text"]
-    # Full screen keeps the note and the two colour keys and hides only the long sentence (room for the chart).
-    assert ".chart-card.is-full .ema-legend-text {\n  display: none;\n}" in CSS
-    assert ".chart-card.is-full .ema-legend {" not in CSS and ".chart-card.is-full #ema-note" not in CSS
+    # Full screen removes the long legend but keeps the toggle and the user's series settings.
+    fold = TREE.by_id("layers-fold")
+    assert fold in toggle["parents"] and fold not in legend["parents"] and fold not in note["parents"]
+    hidden = CSS.split(".chart-card.is-full :is(.chart-heading,", 1)[1].split("}", 1)[0]
+    assert "#ema-legend" in hidden and "#ema-toggle" not in hidden and "#tf-quick" not in hidden
+    assert "chart.ema" not in js_part("setFullMode")
     # On «Шууд самбар», inside the chart card but not in .chart-extra (hidden in full screen).
     chart_card = TREE.by_id("chart")
     for ident in ("ema-toggle", "ema-note", "ema-legend"):
@@ -289,7 +292,7 @@ def test_the_overlay_follows_every_candle_change_and_never_asks_or_touches_the_s
     init = js_part("initChart")
     assert "initEmaSeries(LWC);" in init
     # The volume bars first, then EMA 100 / EMA 50, then the forecast: each overlay draws over what came before.
-    assert init.index("initVolume(LWC);") < init.index("initEmaSeries(LWC);") < init.index("initForecastSeries(LWC);")
+    assert init.index("initVolume(LWC);") < init.index("initEmaSeries(LWC);") < init.index("safe(initRangeCone);")
     # No request, no candle load, no interval change, no signal or forecast state, no innerHTML.
     for name in EMA_PARTS[4:]:
         body = js_part(name)

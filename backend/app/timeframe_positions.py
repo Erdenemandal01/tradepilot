@@ -12,10 +12,15 @@ from typing import Any, Callable, Iterator
 
 import pandas as pd
 
+from backend.app import journal as jr
+from backend.app import selective
 from backend.app.chart import ChartCandles, ChartUnavailable
 from backend.app.core import candles, filters, multiframe, rangecone
+from backend.app.core import simulate as sim
 from backend.app.core.candles import timeframe_seconds
+from backend.app.core.signal_direction_features import FEATURE_COLUMNS, measure_features
 from backend.app.news.filter import NewsFilter
+from backend.app.projection_history import ProjectionHistory
 
 log = logging.getLogger(__name__)
 COLUMNS = ["time", "open", "high", "low", "close"]
@@ -46,26 +51,61 @@ def _empty(tf: str, reason: str) -> dict[str, Any]:
             "reason": reason, "conditions": [], "levels": None, "ema": []}
 
 
+def _paper_fill(row: dict[str, Any], last_closed: int) -> dict[str, Any] | None:
+    """A real-time selection that actually filled, using the levels at fill, not the original plan."""
+    if (row.get("origin") != "live" or row.get("selective_qualified") is not True
+            or row["timeframe"] not in multiframe.ENTRY_TIMEFRAMES):
+        return None
+    outcome = row["outcome"]
+    state = outcome["state"]
+    fill = outcome.get("fill_time")
+    if (state in (sim.PENDING_ENTRY, sim.NO_ENTRY) or fill is None or outcome.get("fill_price") is None
+            or max(fill, outcome.get("exit_time") or 0, outcome.get("uncertain_time") or 0) > last_closed):
+        return None
+
+    # A TP touch measures the side of the exit, independent of net R after costs.
+    reason = outcome.get("exit_reason")
+    if state in (sim.OPEN, sim.UNCERTAIN):
+        result = state
+    elif (state in sim.CLOSED_STATES and reason in (sim.EXIT_TP, sim.EXIT_SL)
+          and outcome.get("exit_time") is not None and outcome["exit_time"] >= fill
+          and outcome.get("exit_price") is not None):
+        result = reason
+    else:
+        result = "other"
+    return {
+        "id": row["id"], "timeframe": row["timeframe"], "side": row["side"],
+        "signal_time": row["signal_time"], "result": result,
+        **{key: outcome.get(key) for key in (
+            "fill_time", "fill_price", "stop_loss", "take_profit", "exit_time", "exit_price",
+        )},
+    }
+
+
 class TimeframePositions:
     def __init__(
         self, chart: ChartCandles, now: Callable[[], float], journal_path: str | Path,
         feed: tuple[str, str], *, cost_usd: float, news: NewsFilter,
-        feed_status: Callable[[], str],
+        feed_status: Callable[[], str], model_path: str | Path | None = None,
+        selective_only: bool = False, on_selected: Callable[[dict[str, Any]], None] | None = None,
+        fetch_history: Callable[[str, int, int], pd.DataFrame] | None = None,
     ) -> None:
         self.chart, self.now, self.feed = chart, now, feed
         journal = Path(journal_path)
         self.path = journal.with_name(journal.stem + ".timeframes.sqlite3")
+        self.projection_history = ProjectionHistory(fetch_history, feed, journal.with_suffix(".projection.sqlite3"))
         self.cost_usd, self.news, self.feed_status = cost_usd, news, feed_status
+        self.selective_only, self.on_selected = selective_only, on_selected
+        self._model = selective.load_model(model_path, *feed) if model_path is not None else None
         self._worker = threading.Lock()
         self._lock = threading.Lock()
         self._next: dict[str, float] = {}
         self._failed: set[str] = set()
         self._menu = set(chart.timeframes())
         self._last_cone_inputs: dict[str, list[tuple[Any, ...]]] = {}
-        # Only selected chart-only intervals read the chart cache. Independent locks
-        # keep a slow history request away from the paper worker and other intervals.
-        self._chart_cone_locks = {tf: threading.Lock() for tf in self._menu.difference(multiframe.TIMEFRAMES)}
-        self._chart_cones: dict[str, tuple[int, list[tuple], dict[str, Any]]] = {}
+        # Chart-only calculations do not hold the paper worker lock.
+        self._chart_cone_locks = {tf: threading.Lock() for tf in self._menu}
+        self._chart_cones: dict[tuple[str, bool], tuple[int, list[tuple], dict[str, Any]]] = {}
         self._state: dict[str, Any] | None = None
         self._last_watermark: int | None = None
         self._next_store_check = 0
@@ -131,6 +171,9 @@ class TimeframePositions:
             step = timeframe_seconds(tf)
             try:
                 response = self.chart.candles(tf, HISTORY)
+                if (response.get("source", self.feed[0]) != self.feed[0] or
+                        response.get("symbol", self.feed[1]) != self.feed[1] or response.get("timeframe", tf) != tf):
+                    raise ValueError("unexpected chart feed or timeframe")
             except (ChartUnavailable, ValueError) as error:
                 self._failed.add(tf)
                 self._next[tf] = now + (max(3, error.retry_after) if isinstance(error, ChartUnavailable) else 30)
@@ -174,6 +217,37 @@ class TimeframePositions:
             ((*self.feed, row["timeframe"], row["signal_time"], row["id"], json.dumps(row, allow_nan=False))
              for row in rows),
         )
+
+    def paper_history(self, limit: int = 20, before: tuple[int, str] | None = None) -> dict[str, Any]:
+        """One snapshot of the durable shared account, independent of the chart's per-interval row cap."""
+        if not 1 <= limit <= jr.PAGE_LIMIT_MAX:
+            raise ValueError("invalid history page size")
+        counts = dict.fromkeys(("tp", "sl", "open", "uncertain", "other"), 0)
+        page = []
+        more = False
+        last_closed = int(self.now()) - sim.FINE_SECONDS
+        if self.path.exists():
+            with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                rows = db.execute("SELECT body FROM positions WHERE source=? AND symbol=? "
+                                  "ORDER BY signal_time DESC, id DESC", self.feed)
+                for (body,) in rows:
+                    trade = _paper_fill(json.loads(body), last_closed)
+                    if trade is None:
+                        continue
+                    counts[trade["result"]] += 1
+                    if before is not None and (trade["signal_time"], trade["id"]) >= before:
+                        continue
+                    if len(page) < limit:
+                        page.append(trade)
+                    else:
+                        more = True
+        scored = counts["tp"] + counts["sl"]
+        return {
+            "source": self.feed[0], "symbol": self.feed[1], "selective_only": self.selective_only,
+            "stats": {**counts, "total": sum(counts.values()), "scored": scored,
+                      "accuracy": counts["tp"] / scored if scored else None},
+            "rows": page, "next_before": jr.cursor_of(page[-1]) if more else None,
+        }
 
     def _save_checkpoint(self, db: sqlite3.Connection, checkpoint: dict[str, Any] | None) -> None:
         db.execute("INSERT INTO checkpoints VALUES (?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET "
@@ -264,6 +338,29 @@ class TimeframePositions:
                     return minute - 60, minute + PUBLISH_GRACE
         return minute, now + 60
 
+    def _assess_episode(
+        self, frames: dict[str, multiframe.ScoredFrame], tf: str, at: int, side: str, now: int,
+    ) -> str:
+        """Only current, fully observed episodes can be selected, including after a restart."""
+        if self._model is None:
+            return "unavailable"
+        if not selective.verified_for(self._model, *self.feed, tf, at):
+            return "unverified"
+        if (self._started is None or at < self._started or not 0 <= now - at < 60 or self._failed
+                or self.feed_status() != "ok" or frames[tf].score_at(at) != (5 if side == "BUY" else -5)):
+            return "unavailable"
+        try:
+            event = pd.DataFrame([{"signal_time": at, "side": side}])
+            features = measure_features(tf, event, frames).iloc[0][list(FEATURE_COLUMNS)]
+            if features.isna().any():
+                return "unavailable"
+            verdict = selective.assess(self._model, source=self.feed[0], symbol=self.feed[1], timeframe=tf,
+                                        side=side, signal_time=at, features=features)
+        except Exception:
+            log.exception("selective %s episode assessment failed", tf)
+            return "unavailable"
+        return {"selected": "selected", "hold": "waiting"}.get(verdict["status"], "unavailable")
+
     def refresh(self, stop: threading.Event | None = None) -> None:
         with self._worker:
             now = int(self.now())
@@ -325,10 +422,28 @@ class TimeframePositions:
                 frames = {tf: self._read_frame(db, tf, through) for tf in multiframe.TIMEFRAMES}
                 prepared = multiframe.prepare(frames, now=through)
                 signals = []
+                decisions = dict(self._state["selections"]) if self._state else {}
+                newly_selected = set()
+
+                def qualify(tf: str, at: int, side: str) -> bool:
+                    if at < self._started or not 0 <= now - at < 60:
+                        return not self.selective_only
+                    status = self._assess_episode(prepared, tf, at, side, now)
+                    decisions[tf] = (at, side, status)
+                    if status == "selected":
+                        newly_selected.add((tf, at, side))
+                    return not self.selective_only or status == "selected"
+
+                cutover = None
+                if self.selective_only:
+                    cutover = (checkpoint or {}).get("selective_since", self._started // 60 * 60)
                 rows, checkpoint = multiframe.replay(
                     prepared, now=watermark, checkpoint=checkpoint, cost_usd=self.cost_usd,
                     can_enter=self._entry_gate(now, cursor or now - HISTORY * 60), on_signal=signals.append,
+                    qualify_entry=qualify if self._model or self.selective_only else None, selective_since=cutover,
                 )
+                if cutover is not None:
+                    checkpoint["selective_since"] = cutover
                 self._save_rows(db, rows)
                 self._save_signals(db, signals)
                 self._save_checkpoint(db, checkpoint)
@@ -350,6 +465,12 @@ class TimeframePositions:
                         trend = multiframe.prepare({tf: native}, now=now)[tf]
                         studies[tf] = trend.summary(now, points=300)
                         histories[tf] = trend.trend_signals(limit=DISPLAY_ROWS)
+                        if self._model and histories[tf]:
+                            event = histories[tf][0]
+                            at, side = event["signal_time"], event["side"]
+                            if at >= self._started and 0 <= now - at < 60:
+                                status = self._assess_episode({**prepared, tf: trend}, tf, at, side, now)
+                                decisions[tf] = (at, side, status)
                     else:
                         studies[tf] = self._state["studies"][tf]
                         histories[tf] = self._state["signals"][tf]
@@ -357,7 +478,7 @@ class TimeframePositions:
                     "studies": studies, "signals": histories, "published_at": now,
                     "latest_signals": {tf: events[0] if events else None for tf, events in histories.items()},
                     "rows": history, "observed_at": checkpoint.get("at") or None, "active": checkpoint.get("active"),
-                    "failed": set(self._failed),
+                    "failed": set(self._failed), "selections": decisions,
                 }
                 cone_frames = {}
                 for tf in cone_changes:
@@ -376,45 +497,86 @@ class TimeframePositions:
                 self._error = False
             self._last_cone_inputs.update(batches)
             self._last_watermark = watermark
+            if self.selective_only and self.on_selected:
+                # The transaction serializes the replay cursor across workers. Only
+                # its first writer can admit the episode; publish after that commit.
+                for row in rows:
+                    key = (row["timeframe"], row["signal_time"], row["side"])
+                    if (key in newly_selected and row.get("selective_qualified")
+                            and 0 <= self.now() - row["signal_time"] < 60 and self.feed_status() == "ok"):
+                        try:
+                            self.on_selected({**row, "source": self.feed[0], "source_symbol": self.feed[1]})
+                        except Exception:
+                            log.exception("could not notify the admitted selective signal")
 
     @staticmethod
-    def _forecast(tf: str, bars: pd.DataFrame, now: int) -> dict[str, Any]:
+    def _forecast(tf: str, bars: pd.DataFrame, now: int, *, four_hour: bool = False) -> dict[str, Any]:
         try:
-            return rangecone.forecast(bars, now=now, tf=tf)
+            return rangecone.forecast(bars, now=now, tf=tf, four_hour=four_hour)
         except Exception:
             log.exception("could not calculate %s range cone", tf)
-            return rangecone.unavailable("unavailable", tf=tf)
+            return rangecone.unavailable("unavailable", tf=tf, four_hour=four_hour)
 
-    def _chart_cone(self, tf: str) -> dict[str, Any]:
+    def _earlier_closes(self, tf: str, as_of: int, before: int) -> pd.DataFrame:
+        """Complete older paths only. The visible chart owns its entire tail, including gaps."""
+        start = as_of - (rangecone.FOUR_HOUR_STEPS[tf] * rangecone.MAX_SAMPLES + 1) * timeframe_seconds(tf)
+        recent = pd.DataFrame(columns=COLUMNS)
+        if self.path.is_file():
+            try:
+                with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=.2)) as db:
+                    recent = self._read_frame(db, "M1", before, limit=(before - start) // 60)
+            except sqlite3.Error:
+                log.warning("Recent minute history temporarily unavailable for chart projection")
+        if len(recent) < (before - start) // 60 or recent.empty or int(recent.time.iat[0]) != start:
+            archive = self.projection_history.minutes(as_of)
+            archived = archive.loc[(archive.time >= start) & (archive.time < before), COLUMNS]
+            if not archived.empty:
+                recent = pd.concat([archived, recent], ignore_index=True) if not recent.empty else archived
+                recent = recent.drop_duplicates("time", keep="last").sort_values("time")
+        if tf != "M1" and not recent.empty:
+            grouped = candles.aggregate(recent, "M1", tf)
+            return grouped.loc[grouped.closed, COLUMNS]
+        return recent
+
+    def _chart_cone(self, tf: str, *, four_hour: bool = False) -> dict[str, Any]:
         """Use the selected chart's own candle origin, including its calendar and gap rules."""
         with self._chart_cone_locks[tf]:
             # Base close, historical windows and the current forming bar.
-            required = rangecone.HORIZON_STEPS[tf] * rangecone.MAX_SAMPLES + 2
+            steps = rangecone.FOUR_HOUR_STEPS[tf] if four_hour else rangecone.HORIZON_STEPS[tf]
+            required = steps * rangecone.MAX_SAMPLES + 2
             try:
-                response = self.chart.candles(tf, required)
+                response = self.chart.candles(tf, min(required, HISTORY))
             except (ChartUnavailable, ValueError):
-                return rangecone.unavailable("unavailable", tf=tf)
+                return rangecone.unavailable("unavailable", tf=tf, four_hour=four_hour)
             if (response.get("source", self.feed[0]) != self.feed[0] or
                     response.get("symbol", self.feed[1]) != self.feed[1] or response.get("timeframe", tf) != tf):
-                return rangecone.unavailable("unavailable", tf=tf)
+                return rangecone.unavailable("unavailable", tf=tf, four_hour=four_hour)
             now = int(self.now())
             current_open = int(candles.opens(pd.Series([now]), tf).iat[0])
             bars = response["bars"][1:] if response.get("partial_first") else response["bars"]
             rows = [tuple(bar[key] for key in COLUMNS) for bar in bars if bar["closed"] and bar["time"] < current_open]
-            cached = self._chart_cones.get(tf)
+            if four_hour and rows and "M1" in self._menu:
+                first = rows[0][0]
+                if first > current_open - (required - 1) * timeframe_seconds(tf):
+                    older = self._earlier_closes(tf, current_open, first)
+                    rows = list(older.itertuples(index=False, name=None)) + rows
+            key = (tf, four_hour)
+            cached = self._chart_cones.get(key)
             if cached and cached[0] == current_open and cached[1] == rows:
                 return cached[2]
-            result = self._forecast(tf, pd.DataFrame.from_records(rows, columns=COLUMNS), now)
-            self._chart_cones[tf] = (current_open, rows, result)
+            result = self._forecast(tf, pd.DataFrame.from_records(rows, columns=COLUMNS), now, four_hour=four_hour)
+            if four_hour and result.get("reason") == "insufficient_history" and self.projection_history.loading:
+                return rangecone.unavailable("warming_up", tf=tf, four_hour=True, samples=result["samples"])
+            self._chart_cones[key] = (current_open, rows, result)
             return result
 
-    def range_cone(self, tf: str = "H1") -> dict[str, Any]:
+    def range_cone(self, tf: str = "H1", *, four_hour: bool = False) -> dict[str, Any]:
         """The selected interval's range; the six background studies need no chart request."""
-        if tf not in self._menu or tf not in rangecone.HORIZON_STEPS:
+        if tf not in self._menu or tf not in (rangecone.FOUR_HOUR_STEPS if four_hour else rangecone.HORIZON_STEPS):
             raise ValueError("unsupported range timeframe")
-        if tf in self._chart_cone_locks:
-            cone = (self._chart_cone(tf) if self.feed_status() == "ok" else
-                    rangecone.unavailable("unavailable", tf=tf))
+        if four_hour or tf not in multiframe.TIMEFRAMES:
+            cone = (self._chart_cone(tf, four_hour=four_hour) if self.feed_status() == "ok" else
+                    rangecone.unavailable("unavailable", tf=tf, four_hour=four_hour))
         else:
             with self._lock:
                 snapshot, error = self._state, self._error
@@ -429,8 +591,29 @@ class TimeframePositions:
                 if at is not None and now >= at + timeframe_seconds(tf):
                     cone = rangecone.unavailable("stale", tf=tf, as_of=at)
         if cone["available"] and self.feed_status() != "ok":
-            cone = rangecone.unavailable("unavailable", tf=tf)
+            cone = rangecone.unavailable("unavailable", tf=tf, four_hour=four_hour)
         return {**cone, "feed": {"source": self.feed[0], "symbol": self.feed[1], "timeframe": tf}}
+
+    def _selection(self, tf: str, snapshot: dict | None, now: int, available: bool) -> dict[str, Any]:
+        assessed, selected, scored, correct = selective.validation_counts(self._model, *self.feed, tf)
+        result = {"status": "unavailable", "selected_signal": None, "cutoff": 0.70,
+                  "assessed": assessed, "selected": selected, "scored": scored, "correct": correct,
+                  "required": self.selective_only}
+        if self._model is None:
+            return result
+        if not selective.verified_for(self._model, *self.feed, tf, now):
+            result["status"] = "unverified"
+        elif (snapshot and available and not snapshot["failed"] and self.feed_status() == "ok"
+              and 0 <= now - snapshot["published_at"] < 60):
+            result["status"] = "waiting"
+            event = snapshot["selections"].get(tf)
+            if event:
+                at, side, status = event
+                if 0 <= now - at < 60 and snapshot["studies"][tf]["as_of"] == at:
+                    result["status"] = status
+                    if status == "selected":
+                        result["selected_signal"] = {"timeframe": tf, "side": side, "signal_time": at}
+        return result
 
     def block(self, tf: str) -> dict[str, Any]:
         if tf not in multiframe.TIMEFRAMES:
@@ -454,6 +637,7 @@ class TimeframePositions:
         active = snapshot["active"] if snapshot else None
         return {
             "feed": {"source": self.feed[0], "symbol": self.feed[1], "timeframe": tf},
+            "selection": self._selection(tf, snapshot, now, status == "ready"), "selective_only": self.selective_only,
             "observed_at": snapshot["observed_at"] if snapshot else None,
             "entry_timeframes": list(multiframe.ENTRY_TIMEFRAMES), "status": status, "analysis": selected,
             "overview": [{key: value for key, value in item.items() if key != "ema"} for item in studies.values()],

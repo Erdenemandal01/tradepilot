@@ -41,7 +41,7 @@
   --up: #32c8ac;
   --down: var(--red);
   --warn: #FBBF24;
-  --forecast: var(--purple);
+  --forecast: #ffa0dd;
   --zone: var(--white); /* the current signal's entry zone on the chart (app.js COLOR.zone) */
   --history: var(--blue); /* an old signal's focus lines (app.js COLOR.history): never purple */
   --ema-fast: #e53935; /* «EMA 50 / 100»: EMA 50 (app.js EMA_COLOR.fast), deeper than the down candles' rose */
@@ -1576,6 +1576,55 @@ button {
   inset: 0;
 }
 
+.turns-key { display: inline-flex; gap: 2px; }
+#turn-detail {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  max-width: calc(100% - 16px);
+  padding: 7px 10px;
+  border-left: 3px solid var(--up);
+  border-radius: 5px;
+  background: var(--glass-dense);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+#turn-detail[data-side="SELL"] { border-color: var(--down); }
+
+#zigzag-guide {
+  position: absolute;
+  top: 6px;
+  right: calc(var(--axis-width, 150px) + 6px);
+  max-width: min(310px, 100% - var(--axis-width, 150px) - 12px);
+  max-height: calc(100% - 42px);
+  overflow: auto;
+  z-index: 2;
+  border: 1px solid #724260;
+  border-radius: 7px;
+  font-size: 12px;
+  background: var(--glass-dense);
+}
+#zigzag-guide summary { padding: 3px 8px; color: #ffbbe8; font-weight: 650; cursor: pointer; }
+#zigzag-guide p { padding: 0 9px 8px; margin: 0; line-height: 1.45; }
+#zigzag-prices { color: #ffbbe8; font-variant-numeric: tabular-nums; margin: 0; padding: 0 9px 7px; }
+#zigzag-prices li {
+  display: grid;
+  grid-template-columns: 50px 1fr auto;
+  gap: 4px;
+  padding-block: 3px;
+  border-top: 1px solid #463447;
+}
+#zigzag-prices span { color: var(--text); }
+@container (min-width: 540px) {
+  #zigzag-guide { right: calc(max(150px, var(--axis-width, 150px)) + 6px); }
+}
+@container (max-width: 430px) {
+  #zigzag-guide[open] { right: 6px; max-width: calc(100% - 12px); }
+  #zigzag-guide summary { font-size: 11px; }
+}
+
 /* «Шууд ханш руу»: shown while the newest candle is out of view, left of the price axis. */
 .chart-follow {
   position: absolute;
@@ -1681,6 +1730,182 @@ button {
   background: var(--inset);
   font-size: 12px;
 }
+.cone-details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.cone-details[open] summary { margin-bottom: 8px; }
+.study-tools { min-width: 0; }
+.study-tools .tool-label { display: block; margin-bottom: 4px; }
+.view-toolbar { display: contents; }
+.history-label {
+  display: flex;
+  gap: 4px 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.range-window, #cone-until {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.range-window { color: var(--muted); }
+#range-compact {
+  display: none;
+  height: 36px;
+  max-width: 95px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.chart-tools .segmented button {
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.chart-card .chart-tools :is(.tool-btn, .tf-button):not(.layer-toggle),
+.chart-card .chart-actions .tool-btn {
+  height: 42px;
+  padding-inline: 10px;
+}
+.chart-card > .tool-note { flex: 0 0 auto; }
+.forecast-tf { color: var(--muted); font-size: 11px; }
+#forecast-toggle[aria-pressed="true"] {
+  border-color: var(--forecast);
+  background: rgba(251, 128, 201, .13);
+}
+#range-cone-toggle[aria-pressed="true"] {
+  border-color: #69c5d7;
+  background: rgba(76, 181, 206, .12);
+}
+#week-toggle[aria-expanded="true"] {
+  border-color: #8ed7c4;
+  background: rgba(43, 185, 153, .14);
+}
+.swatch-week {
+  width: 14px;
+  height: 13px;
+  border: 1px solid #8ed7c4;
+  border-top-width: 4px;
+  border-radius: 3px;
+}
+.chart-stage { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.chart-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+.chart-card.is-full .chart-main { flex: 1; }
+#chart-outlook {
+  flex: none;
+  margin-bottom: 6px;
+  background: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.outlook-strip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto 26px;
+  gap: clamp(6px, 1.4cqw, 28px);
+  align-items: center;
+  padding: 5px 9px;
+}
+.outlook-strip span { display: block; color: var(--muted); font-size: 11px; }
+.outlook-strip strong { display: block; font-weight: 650; font-size: 14px; }
+.outlook-base, .outlook-band, .outlook-delta { white-space: nowrap; }
+.outlook-base { padding-left: 5px; }
+.outlook-band strong { color: #94d9f4; }
+.outlook-delta strong { color: #dacbff; }
+.outlook-counts { display: none; }
+@container (min-width: 1080px) {
+  .outlook-strip:has(.outlook-counts:not([hidden])) { grid-template-columns: auto minmax(0, 1fr) auto auto auto 26px; }
+  .outlook-counts { display: block; white-space: nowrap; }
+  #outlook-up { color: #75dfc3; }
+  #outlook-down { color: #ffa2ab; }
+}
+#outlook-steps { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 4px; }
+#outlook-steps button, #outlook-help {
+  background: none;
+  border: 1px solid transparent;
+  color: var(--text);
+  border-radius: 6px;
+  font: inherit;
+  line-height: 1.35;
+  padding: 3px;
+  cursor: pointer;
+}
+#outlook-steps button:hover, #outlook-help:hover { background: var(--selected); }
+#outlook-steps button[aria-pressed="true"] { border-color: #f498d0; background: #3b243a; }
+#outlook-steps button[aria-pressed="true"] span { color: #ffbbe8; }
+#outlook-help { border: 1px solid #80749f; border-radius: 50%; color: #dfd2ff; height: 26px; }
+#outlook-guide { margin: 0; padding: 7px 12px; border-top: 1px solid #34414b; max-height: 12vh; overflow: auto; }
+@container (max-width: 900px) {
+  .outlook-strip { grid-template-columns: repeat(3, auto) 26px; gap: 3px 7px; padding: 4px; }
+  #outlook-steps { grid-column: 1 / -1; grid-row: 1; }
+  .outlook-strip strong { font-size: 12px; }
+  .outlook-strip span { font-size: 10px; }
+}
+@container (max-width: 475px) {
+  .outlook-strip { grid-template-columns: 1fr 1fr 24px; }
+  .outlook-base { display: none; }
+  #outlook-steps { gap: 2px; }
+  #outlook-steps button { padding-inline: 0; }
+  #outlook-help { height: 24px; }
+  .outlook-delta { padding-left: 5px; }
+}
+@media (max-height: 480px) {
+  .chart-card.is-full .outlook-strip { grid-template-columns: 1fr auto 24px; padding: 2px 4px; }
+  .chart-card.is-full #outlook-steps { grid-column: 1; }
+  .chart-card.is-full :is(.outlook-base, .outlook-band) { display: none; }
+  .chart-card.is-full #outlook-steps button { padding: 1px; }
+}
+.week-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px 18px;
+  padding: 8px 12px;
+  background: var(--glass-well);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.week-info { flex: 1 1 340px; max-width: 590px; }
+.week-info h3, .week-info p { margin: 0; }
+.week-info h3 { font-size: 14px; }
+.week-info h3 span, .week-info p { color: var(--muted); }
+#week-plot { flex: 1 1 330px; min-width: 0; max-width: 580px; }
+#week-plot svg { display: block; }
+#week-keys { display: flex; gap: 5px; margin: 5px 0; flex-wrap: wrap; }
+#week-keys button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--glass-well);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 6px;
+  font-size: 12px;
+}
+#week-line[aria-pressed="true"] { border-color: #f498d0; color: #ffbbe8; }
+#week-bands[aria-pressed="true"] { border-color: #58a8c6; color: #99e4f5; }
+#cone-until { color: #9fdce8; }
+.chart-card:has(#forecast-toggle[aria-pressed="false"]) #forecast-note { display: none; }
+#forecast-note {
+  padding: 10px 12px;
+  background: rgba(251, 128, 201, .07);
+  border-left: 3px solid var(--forecast);
+  color: var(--text);
+  font-size: 13px;
+}
 .range-cone-summary p { margin: 0; }
 .range-cone-summary .range-cone-guide {
   margin-top: 5px;
@@ -1691,7 +1916,7 @@ button {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 15px;
-  margin: 5px 0;
+  margin: 8px 0;
   font-variant-numeric: tabular-nums;
 }
 .cone-band-inner { color: #87e2ce; }
@@ -1793,11 +2018,6 @@ button {
   background: var(--up-fill);
 }
 
-.swatch-forecast {
-  width: 14px;
-  border-top: 2px dashed var(--forecast);
-}
-
 .swatch-volume {
   width: 10px;
   height: 10px;
@@ -1811,74 +2031,6 @@ button {
   height: 10px;
   border-radius: 2px;
   background: var(--up);
-}
-
-/* A forecast with no measured edge is drawn dimmer; no line on the chart: dimmer still. */
-.swatch-forecast.is-dim {
-  opacity: 0.55;
-}
-
-.swatch-forecast.is-off {
-  opacity: 0.3;
-}
-
-/* ---------- forecast words under the chart ---------- */
-
-.forecast-box {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--inset);
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--muted);
-}
-
-.forecast-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-}
-
-.forecast-title {
-  margin: 0;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.forecast-body {
-  display: grid;
-  gap: 6px;
-}
-
-.forecast-line {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.forecast-word,
-.forecast-num {
-  color: var(--text);
-  font-weight: 700;
-}
-
-.forecast-num {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.forecast-record {
-  color: var(--dim);
-}
-
-.forecast-foot {
-  margin: 0;
-  font-size: 12px;
-  color: var(--dim);
 }
 
 .swatch-sl {
@@ -2050,10 +2202,6 @@ button {
   margin: 0;
   font-size: 12px;
   color: var(--muted);
-}
-
-.forecast-toggle .swatch-forecast {
-  width: 18px;
 }
 
 /* The experimental layer's toggles side by side; a second row on a narrow screen. */
@@ -3266,7 +3414,19 @@ button {
 }
 
 .chart-card.is-full {
-  overflow: auto;
+  display: grid;
+  grid-template-areas:
+    "interval signals selection exit"
+    "tools tools tools tools"
+    "plot plot plot plot";
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 6px 12px;
+  padding: 8px 10px;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   border-radius: 0;
   background: var(--card);
   box-shadow: none;
@@ -3278,6 +3438,7 @@ button {
   inset: 0;
   margin: 0;
   border: 0;
+  height: 100dvh;
 }
 
 html.chart-max,
@@ -3285,43 +3446,265 @@ html.chart-max body {
   overflow: hidden;
 }
 
-.chart-card.is-full .chart-extra {
+.chart-card.is-full :is(.chart-head, .chart-actions, .chart-tools, .interval-group) {
+  display: contents;
+}
+
+.chart-card.is-full :is(.chart-heading, #mt5-btn, #positions-toggle, #ema-legend, #layer-legend,
+  #tf-label, #forecast-label, #chart-notes, #focus-bar,
+  #chart-signal-status, #positions-status, .chart-extra, .tool-note, .range-cone-summary, .trend-label) {
   display: none;
 }
 
-/* «EMA 50 / 100» in full screen: the two colour keys stay, the long sentence goes (room for the chart). */
-.chart-card.is-full .ema-legend-text {
-  display: none;
+.chart-card.is-full .tf-controls {
+  grid-area: interval;
+  flex-wrap: nowrap;
+  gap: 5px;
+  min-width: 0;
+}
+.chart-card.is-full #tf-quick {
+  max-width: 28vw;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: 1px;
+}
+.chart-card.is-full #tf-quick button { flex: none; height: 28px; font-size: 12px; padding: 0 7px; }
+.chart-card.is-full .chart-tools .tf-button { padding-inline: 7px; }
+/* Full screen opens the same fold and lays out the two rows without an extra card. */
+.chart-card.is-full .layers-fold[open],
+.chart-card.is-full .layers-body { display: contents; }
+.chart-card.is-full .layers-fold[open]::details-content { display: contents; }
+.chart-card.is-full .layers-summary,
+.chart-card.is-full .study-tools .tool-label { display: none; }
+.chart-card.is-full .study-tools { flex: 1 1 100%; }
+.chart-card.is-full .layer-toggles { gap: 5px; }
+.chart-card.is-full .layer-toggle {
+  border-radius: 8px;
+  padding: 3px 8px;
+  min-height: 34px;
+  gap: 5px;
+  font-size: 12px;
+}
+.chart-card.is-full .chart-actions .fs-btn {
+  grid-area: exit;
+  align-self: center;
+  justify-content: center;
+  height: 36px;
+  width: 36px;
+  padding: 0;
+  border-radius: 9px;
 }
 
-/* The chart layers in full screen: the keys of the layers that are on, side by side; the sentences go. */
-.chart-card.is-full .layer-legend {
+.chart-card.is-full #fs-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.chart-card.is-full .chart-signal-strip {
+  grid-area: signals;
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  max-width: 900px;
+}
+.chart-card.is-full .chart-signal-strip button {
+  justify-content: center;
+  align-items: center;
+  min-width: 0;
+  padding: 0 4px;
+  height: 36px;
+  font-size: 12px;
+  background: var(--glass-well);
+  border-color: var(--border);
+}
+.chart-card.is-full .chart-signal-strip button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.chart-card.is-full .chart-signal-strip strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.chart-signal-strip [data-bias="up"] strong { color: #92dccb; }
+.chart-signal-strip [data-bias="down"] strong { color: #f2a0a6; }
+.chart-card.is-full #chart-selected-direction {
+  grid-area: selection;
+  align-self: center;
+  font-size: 0;
+  margin: 0;
+}
+.chart-card.is-full #chart-selected-direction::before {
+  content: attr(data-compact);
+  font-size: 12px;
+}
+.chart-card.is-full .view-toolbar {
+  grid-area: tools;
   display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  row-gap: 5px;
+}
+.chart-card.is-full .view-toolbar :is(.history-group, .history-label, .range-row, .projection-group .layer-row, .segmented) {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+}
+.chart-card.is-full .view-toolbar :is(.tool-group, button, .history-label, .range-row, .projection-group .layer-row) {
+  flex: none;
+  white-space: nowrap;
+}
+.chart-card.is-full .view-toolbar [aria-disabled="true"] { display: none; }
+.chart-card.is-full .view-toolbar .projection-group { max-width: 100%; }
+.chart-card.is-full .view-toolbar .projection-group .layer-row { max-width: 100%; flex-wrap: wrap; }
+.chart-card.is-full .turns-detail { display: none; }
+.chart-card.is-full #range-state { padding-inline: 5px; }
+.chart-card.is-full .chart-tools .tf-button,
+.chart-card.is-full .chart-tools .projection-group .tool-btn {
+  height: 36px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.chart-card.is-full .view-toolbar .segmented button { height: 28px; padding: 0 6px; font-size: 12px; }
+.chart-card.is-full .chart-attr {
+  grid-area: plot;
+  align-self: end;
+  justify-self: start;
+  z-index: 1;
+  margin: 0 0 32px 5px;
+  padding: 1px 3px;
+  font-size: 10px;
+  border-radius: 4px;
+  background: var(--card);
 }
 
-.chart-card.is-full .layer-legend-text {
-  display: none;
+.chart-card.is-full .chart-stage {
+  grid-area: plot;
+  min-height: 0;
 }
-
-/* The range cone in full screen: the numbers stay, the explanation goes. */
-.chart-card.is-full .range-cone-guide {
-  display: none;
+.chart-card.is-full .week-panel {
+  max-height: 48%;
+  overflow: auto;
+  flex: none;
 }
-
 .chart-card.is-full .chart-box {
-  flex: 1 1 auto;
+  flex: 1;
   height: auto;
-  min-height: 240px;
+  min-height: 0;
+  border-radius: 6px;
 }
 
-.chart-card.is-full .chart-title {
-  font-size: 17px;
+@media (max-width: 1480px) {
+  .chart-card.is-full .chart-signal-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .chart-card.is-full .chart-signal-strip .tool-label { display: none; }
+  .chart-card.is-full .view-toolbar .history-label { display: none; }
 }
 
-.chart-card.is-full .ohlc {
-  font-size: 13.5px;
+@media (max-width: 1180px) {
+  .chart-card.is-full .layer-detail { display: none; }
+}
+@media (max-width: 1190px) {
+  .chart-card.is-full .view-toolbar .segmented { gap: 2px; }
+  .chart-card.is-full .view-toolbar .segmented button { padding-inline: 4px; font-size: 11px; }
+  .chart-card.is-full .cone-prefix { display: none; }
+}
+@media (max-width: 839px) {
+  .chart-card.is-full #range-compact { display: block; }
+  .chart-card.is-full #range-pick { display: none; }
+}
+
+@media (max-width: 990px) {
+  .chart-card.is-full { gap: 5px; padding: 5px; }
+  .chart-card.is-full .chart-signal-strip button {
+    flex-direction: column;
+    gap: 0;
+    line-height: 1.3;
+    padding: 0;
+    font-size: 11px;
+  }
+  .chart-card.is-full #tf-quick button { padding-inline: 4px; }
+  .chart-card.is-full .layer-toggle { padding-inline: 5px; }
+}
+
+@media (max-width: 1040px) {
+  .chart-card.is-full .view-toolbar :is(.forecast-prefix, .forecast-tf) { display: none; }
+  .chart-card.is-full .view-toolbar .forecast-name { text-transform: capitalize; }
+  .chart-card.is-full .chart-tools .projection-group .tool-btn { padding-inline: 6px; gap: 4px; }
+}
+@media (max-width: 830px) {
+  .chart-card.is-full .layer-toggles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .chart-card.is-full .layer-toggle { justify-content: center; height: 38px; }
+  .chart-card.is-full .layer-toggle span { font-size: 11px; }
+}
+@media (max-width: 730px) {
+  .chart-card.is-full {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-areas:
+      "interval selection exit"
+      "signals signals signals"
+      "tools tools tools"
+      "plot plot plot";
+  }
+  .chart-card.is-full #tf-quick { max-width: none; }
+  .chart-card.is-full .chart-signal-strip { gap: 3px; }
+  .chart-card.is-full .view-toolbar { gap: 5px; }
+  .chart-card.is-full .view-toolbar .projection-group .layer-row { gap: 5px; }
+  .chart-card.is-full .layer-toggles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .chart-card.is-full .layer-toggle { height: 34px; }
+}
+@media (max-width: 670px) {
+  .chart-card.is-full .view-toolbar .history-label { display: flex; }
+  .chart-card.is-full .history-label .tool-label { display: none; }
+  .chart-card.is-full .view-toolbar .history-group { flex: 1 0 100%; justify-content: space-between; }
+  .chart-card.is-full .view-toolbar .projection-group { flex: 1 1 100%; }
+  .chart-card.is-full .view-toolbar .projection-group .layer-row { justify-content: space-between; }
+  .chart-card.is-full .view-toolbar .tool-btn span { font-size: 11px; }
+  .chart-card.is-full .view-toolbar .swatch-cone { display: none; }
+  .chart-card.is-full .view-toolbar :is(.swatch-week, .ema-periods) { display: none; }
+  .chart-card.is-full .week-panel { padding: 4px 6px; gap: 0; }
+  .chart-card.is-full .week-help { display: none; }
+  .chart-card.is-full #week-keys button { font-size: 11px; padding: 5px; }
+}
+@media (max-width: 465px) {
+  .chart-card.is-full .view-toolbar :is(.turns-key, .swatch-ema) { display: none; }
+  .chart-card.is-full .view-toolbar .projection-group .layer-row { flex-wrap: wrap; }
+  .chart-card.is-full #cone-until { display: none; }
+  .chart-card.is-full #chart-selected-direction::before { font-size: 10px; }
+  .chart-card.is-full #tf-quick button { padding-inline: 3px; font-size: 11px; }
+}
+@media (max-width: 380px) {
+  .chart-card.is-full .view-toolbar .history-label { display: none; }
+  .chart-card.is-full .view-toolbar :is(.swatch-ema) { display: none; }
+  .chart-card.is-full #chart-selected-direction { max-width: 60px; line-height: 11px; }
+  .chart-card.is-full .chart-tools .projection-group .tool-btn { padding-inline: 4px; }
+}
+@media (max-height: 470px) and (min-width: 490px) {
+  .chart-card.is-full { gap: 3px; padding: 3px; }
+  .chart-card.is-full .layer-toggles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
+  .chart-card.is-full .layer-toggle { height: 32px; min-height: 0; padding: 0 3px; }
+  .chart-card.is-full .view-toolbar .history-label,
+  .chart-card.is-full .view-toolbar .ema-periods, .chart-card.is-full #cone-until { display: none; }
+  .chart-card.is-full .view-toolbar :is(.history-group, .projection-group) { flex: none; }
+  .chart-card.is-full .view-toolbar .tool-btn span { font-size: 11px; }
+  .chart-card.is-full .chart-stage { flex-direction: row-reverse; }
+  .chart-card.is-full .week-panel { width: 48%; max-height: 100%; padding: 4px; }
+  .chart-card.is-full .week-help, .chart-card.is-full #week-title { display: none; }
+  .chart-card.is-full #week-keys button { padding: 3px; font-size: 10px; }
+}
+@media (max-height: 470px) and (min-width: 490px) and (max-width: 740px) {
+  .chart-card.is-full .layer-toggle .swatch, .chart-card.is-full .view-toolbar .swatch { display: none; }
+  .chart-card.is-full .chart-tools .projection-group .tool-btn { padding-inline: 4px; }
+  .chart-card.is-full .layer-toggle span { font-size: 10px; }
 }
 
 .chart-extra {
@@ -3863,6 +4246,36 @@ html.chart-max body {
 }
 
 /* ---------- «Дохионы түүх»: labelled filters, the counts per origin, pages, the row dialog ---------- */
+
+.paper-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--inset);
+}
+
+.paper-stats > div { flex: 1 1 70px; }
+.paper-stats .paper-score { flex: 2 1 183px; }
+.paper-stats dt, #paper-sample { font-size: 12px; color: var(--muted); }
+
+.paper-stats dd {
+  margin: 2px 0 0;
+  font: 700 20px/1.3 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+#paper-rate { font-size: 26px; }
+#paper-sample { display: inline-block; font-weight: 400; }
+.paper-empty { font-size: 14px; }
+
+@media (max-width: 560px) {
+  .paper-stats .paper-score { flex-basis: 100%; }
+  .paper-stats > div { flex-basis: calc(50% - 10px); }
+}
 
 .filter-group {
   display: flex;

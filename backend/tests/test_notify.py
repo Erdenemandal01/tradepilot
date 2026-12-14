@@ -170,12 +170,14 @@ def test_every_documented_alert_code_has_a_mongolian_text():
     values = {"feed_down": {"seconds": 60}, "signal": {"side": "BUY", "grade": "B"}}
     values["signal_emailed"] = values["signal_pending"] = values["signal"]
     values["signal_email_failed"] = {**values["signal"], "reason": "TimeoutError"}
+    values["selected_signal"] = {"side": "BUY", "timeframe": "M5"}
     values["email_failed"] = {"reason": "TimeoutError"}
     values["history_gaps"] = {"count": 2}
     values["news_blocked"] = values["news_shadow"] = {"side": "BUY", "event": "Nonfarm Payrolls"}
     values["news_held"] = values["news_unavailable"] = {"side": "SELL"}
     documented = {"started", "feed_down", "feed_back", "reloaded", "email_failed", "email_test"}
     documented |= {"signal", "signal_pending", "signal_emailed", "signal_email_failed", "history_gaps"}
+    documented.add("selected_signal")
     documented |= {"news_blocked", "news_held", "news_unavailable", "news_shadow"}
     assert set(notify.ALERT_TEXTS) == documented
     for code in documented:

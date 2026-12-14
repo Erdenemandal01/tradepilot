@@ -60,6 +60,7 @@ import time
 from collections import deque
 from concurrent.futures import Executor, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
+from dataclasses import replace
 from typing import Any, Callable
 
 import numpy as np
@@ -149,6 +150,8 @@ class LiveFeed:
         self._journal_worker = journal_worker
         self._forecaster = forecaster  # None: no forecast is made or shown
         self._notifier = notifier
+        self._selective_only = settings.selective_only
+        self._selected_notice: dict[str, Any] | None = None
         self._clock = clock
         self._timer = timer
         self._closed_hours = closed_hours
@@ -413,6 +416,13 @@ class LiveFeed:
         closed = frame.loc[frame["closed"], "time"]
         return int(closed.iloc[-1]) if len(closed) else 0
 
+    def _legacy_decisions(self, decisions: list[fl.Decision]) -> list[fl.Decision]:
+        if not self._selective_only:
+            return decisions
+        # In selective mode only a committed, qualified multi-timeframe plan can announce
+        # or reserve a paper entry. Legacy proposals remain available as indicator readings.
+        return [replace(d, blocked="SELECTIVE_ONLY", run=0) if d.sent else d for d in decisions]
+
     def _apply(self, frame: pd.DataFrame, quote: Quote, reload: bool) -> None:
         first_load = self._candles is None
         self._candles = frame
@@ -465,6 +475,7 @@ class LiveFeed:
                 news=self._news_gate(None, live=False),
                 recorded=self._news_recorded(int(frame["time"].iloc[0])),
             )
+            self._decisions = self._legacy_decisions(self._decisions)
             self._last_sent = next((d for d in reversed(self._decisions) if d.sent), None)
             self._grade_history([d for d in self._decisions if d.sent])
             self._decided = newest
@@ -505,6 +516,7 @@ class LiveFeed:
                     dispatch_at=dispatch,
                     dispatch_from=dispatch_from,
                 )
+                fresh = self._legacy_decisions(fresh)
                 self._decisions = (self._decisions + fresh)[-KEEP_DECISIONS:]
                 for decision in fresh:
                     if decision.sent:
@@ -548,7 +560,7 @@ class LiveFeed:
                 journal_rows.append((decision, "late", self._grade_of(decision), self._news_context(decision, "late", now)))
             if decision.news is not None:
                 news_rows.append(audit_row(decision, "live" if timely else "late", decision.sent and timely, now))
-                if timely:
+                if timely and not self._selective_only:
                     self._news_alert(decision)
         if news_rows:
             self._to_news(news_rows)
@@ -852,7 +864,7 @@ class LiveFeed:
         if status == "down" and not self._down:
             self._down = True
             self._alert("down", "feed_down", seconds=int(self._stale_after))
-        if self._down and status == "down" and not self._down_emailed and age >= self._alert_after:
+        if self._down and status == "down" and not self._down_emailed and age >= self._alert_after and not self._selective_only:
             self._down_emailed = True
             self._email(*self._alert_email("feed_down", seconds=int(age)))
         if self._down and status == "ok":
@@ -882,7 +894,7 @@ class LiveFeed:
             }
         )
         self._version += 1
-        if email:
+        if email and not self._selective_only:
             self._email(*self._alert_email(code, **values))
         return self._alert_id
 
@@ -903,6 +915,23 @@ class LiveFeed:
         except Exception:  # noqa: BLE001 - a status line must never cost a signal
             log.exception("live feed: the backtest status failed")
             return None
+
+    def announce_selected(self, position: dict[str, Any]) -> None:
+        """Publish one newly committed paper plan to the browser and the configured notifier."""
+        with self._lock:
+            now = self.now()
+            at = position["signal_time"]
+            if (not self._selective_only or position.get("selective_qualified") is not True or
+                    (position.get("source"), position.get("source_symbol")) != (self._source.name, self._source.symbol)
+                    or self._status != "ok" or self._closed_hours(now) or not 0 <= now - at < 60
+                    or position["expires_at"] <= now or (self._selected_notice and at <= self._selected_notice["time"])):
+                return
+            details = {k: position[k] for k in ("timeframe", "side", "zone_low", "zone_high",
+                                                  "sl_distance", "tp_distance", "expires_at")}
+            self._selected_notice = {**details, "time": at, "selected": True}
+            self._alert("ok", "selected_signal", timeframe=details["timeframe"], side=details["side"])
+            subject, body = notify.selected_message(self._source.symbol, details, self._offset_hours)
+            self._email(subject, body)
 
     def _announce(self, decision: fl.Decision) -> None:
         at = int(decision.result.signal_time or 0)
@@ -1080,7 +1109,7 @@ class LiveFeed:
                 self._version += 1  # a window opened or closed, the calendar changed state: pages fetch again
         live = quote is not None and self._status != "down"
         price = quote.price if quote is not None else None
-        return {
+        tick = {
             "v": self._version,
             "now": now,
             "feed": self._status,
@@ -1096,6 +1125,11 @@ class LiveFeed:
             # known from the tick: a page whose /api/state fails has nothing else.
             "poll_seconds": self._poll_seconds,
         }
+        if self._selective_only:
+            notice = self._selected_notice
+            fresh = (notice is not None and 0 <= now - notice["time"] < 60 and now < notice["expires_at"])
+            tick.update(selective_only=True, selected_signal=notice if live and self._status == "ok" and fresh else None)
+        return tick
 
     def tick(self) -> dict[str, Any]:
         with self._lock:

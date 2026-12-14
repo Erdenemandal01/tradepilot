@@ -342,8 +342,8 @@ def test_the_model_line_names_the_service_that_made_the_slot_shown(tmp_path):
 
 
 # ---------------------------------------------------------------- five screens, the router, the theme
-# 2026-12-04 (the owner's UI map): five hash-routed screens with a left rail, one chart, the dark green
-# and lime palette, and one build for the page, its script and its stylesheet.
+# Five hash-routed screens with a left rail, one chart, the navy and blue palette
+# and one build for the page, its script and its stylesheet.
 
 ROUTES = ["live", "history", "research", "calendar", "settings"]
 ROUTE_WORDS = {"live": "Шууд самбар", "history": "Дохионы түүх", "research": "Судалгаа", "calendar": "Календарь",
@@ -440,7 +440,7 @@ def test_the_rail_links_the_five_screens_with_icons_and_words():
 
 def test_every_section_sits_on_its_screen_with_its_ids_kept():
     where = {
-        "live": ["chart", "chart-el", "tf-quick", "tf-button", "tf-menu", "fs-btn", "chart-follow", "focus-bar", "forecast-body",
+        "live": ["chart", "chart-el", "tf-quick", "tf-button", "tf-menu", "fs-btn", "chart-follow", "focus-bar", "zigzag-guide",
                  "side", "swing", "signal", "signal-body", "reasons-body", "swing-lines", "price-tile", "today-total", "news-tile",
                  "rules-status", "mt5-btn"],
         "history": ["outcomes", "out-period", "out-side", "out-origin", "out-stats", "out-help", "out-rows", "out-empty",
@@ -568,17 +568,17 @@ def test_the_palette_is_navy_and_blue_in_the_stylesheet_and_on_the_chart():
     for name, value in (("--bg", "#070b14"), ("--panel", "#0d1422"), ("--muted", "#9aa7bd"), ("--line", "#26324a"),
                         ("--blue", "#8fb0ff"), ("--purple", "#a68aff"), ("--red", "#ff9b9d"), ("--white", "#f1f5fb")):
         assert f"  {name}: {value};" in root, name
-    assert "--accent: var(--blue);" in root and "--forecast: var(--purple);" in root and "--history: var(--blue);" in root
+    assert "--accent: var(--blue);" in root and "--forecast: #ffa0dd;" in root and "--history: var(--blue);" in root
     assert "lime" not in root and "186, 249, 26" not in CSS and "baf91a" not in CSS.lower()
-    # The canvas cannot read the variables: app.js repeats them. Candles teal / rose, the forecast purple dashed,
-    # an old signal's focus lines blue (never purple: they must not pass for the forecast).
+    # The canvas repeats the CSS colours. Teal and rose candles, a pink projection and blue history focus lines.
     color = APP[APP.index("  const COLOR = {"):APP.index("  };", APP.index("  const COLOR = {"))]
     for key, value in (("card", "#0d1422"), ("page", "#070b14"), ("accent", "#8fb0ff"), ("up", "#32c8ac"),
                        ("down", "#f47787"), ("history", "#8fb0ff"), ("border", "#26324a")):
         assert f"    {key}: '{value}'," in color, key
     forecast = APP[APP.index("  const FORECAST_COLOR = {"):APP.index("  };", APP.index("  const FORECAST_COLOR = {"))]
-    assert "line: '#a68aff'," in forecast and "lineStyle: LWC.LineStyle.Dashed," in APP
+    assert "line: '#ffa0dd'," in forecast and "FORECAST_COLOR.line" in js_part("drawZigzag")
     assert "a68aff" not in color.lower() and "166, 138, 255" not in color
+    assert "ffa0dd" not in color.lower() and "255, 160, 221" not in color
     # The current entry zone is not blue either (blue is the focus lines): its own colour on the chart and the swatch.
     assert "add(card.zone_high, COLOR.zone," in APP and "border-top: 2px dotted var(--zone);" in CSS
     # The old navy, sky, pink and violet are gone from the page, its script, its stylesheet and the login page.
@@ -690,12 +690,13 @@ def test_the_live_screen_has_its_chart_tools_card_order_and_lower_cards():
     # The interval («Интервал (лааны хэмжээ)») and the viewing range («Харах хүрээ») are two named controls.
     assert TREE.by_id("tf-label")["text"].strip() == "Интервал (лааны хэмжээ)"
     assert TREE.by_id("tf-quick")["attrs"]["aria-labelledby"] == "tf-label"
-    assert TREE.by_id("range-label")["text"].strip() == "Харах хүрээ"
+    assert TREE.by_id("range-label")["text"].strip() == "Өмнөх лаанууд"
     group = TREE.by_id("range-pick")
     assert group["attrs"]["aria-labelledby"] == "range-label" and group["attrs"]["role"] == "group"
     options = [n for n in TREE.nodes if group in n["parents"] and "data-range" in n["attrs"]]
     assert [(n["attrs"]["data-range"], n["text"].strip()) for n in options] == [
-        ("6h", "6 цаг"), ("1d", "1 өдөр"), ("2d", "2 өдөр"), ("5d", "5 өдөр"), ("all", "Бүгд")]
+        ("30m", "30 мин"), ("1h", "1 цаг"), ("6h", "6 цаг"), ("1d", "1 өдөр"),
+        ("2d", "2 өдөр"), ("5d", "5 өдөр"), ("all", "Бүгд")]
     assert all(n["tag"] == "button" and n["attrs"]["aria-pressed"] == "false" for n in options)
     manual = TREE.by_id("range-state")
     assert manual["text"].strip() == "Гараар" and "hidden" in manual["attrs"]
@@ -780,17 +781,20 @@ def test_the_viewing_range_only_sets_the_visible_range_and_can_say_why_an_option
         "out.words = [spanWords(25 * 3600), spanWords(5.26 * 86400), spanWords(1800)];\n"
         "chart.tf = 'M15'; chart.loadedTf = 'M15'; chart.bars = barsOf('M15', 1300);\n"
         "out.six = rangeLogical('6h', scale); out.all = rangeLogical('all', scale);\n"
+        "chart.tf = chart.loadedTf = 'M1'; chart.bars = barsOf('M1',1500); chart.bars[1499].closed=false;\n"
+        "chart.coneSteps=30; out.cone = rangeLogical('30m',scale);\n"
         "process.stdout.write(JSON.stringify(out));\n"
     )
     got = run_node(tmp_path, "range_limits.js", script)
-    # 1300 M15 candles (13.5 days) hold every option.
-    assert got["m15"] == [[r, "", r] for r in ("6h", "1d", "2d", "5d", "all")]
+    assert got["m15"] == [["30m", "short", None]] + [[r, "", r] for r in ("1h", "6h", "1d", "2d", "5d", "all")]
     # 1500 M1 candles are 25 hours: 2 and 5 days do not fit (shown as all there is), with that reason.
-    assert got["m1"] == [["6h", "", "6h"], ["1d", "", "1d"], ["2d", "long", "all"], ["5d", "long", "all"], ["all", "", "all"]]
+    assert got["m1"] == [[r, "", r] for r in ("30m", "1h", "6h", "1d")] + [
+        ["2d", "long", "all"], ["5d", "long", "all"], ["all", "", "all"]]
+    assert got["cone"] == {"from": 1469.5, "to": 1531}
     # On H4 six hours are under three candles; on 13 D1 candles so are 6 h, 1 and 2 days.
-    assert got["h4"][0] == ["6h", "short", None] and got["h4"][1] == ["1d", "", "1d"]
-    assert [row[1] for row in got["d1"]] == ["short", "short", "short", "", ""]
-    assert got["words"] == ["25 цаг", "5.2 өдөр", "1 цаг"]
+    assert got["h4"][2] == ["6h", "short", None] and got["h4"][3] == ["1d", "", "1d"]
+    assert [row[1] for row in got["d1"]] == ["short"] * 5 + ["", ""]
+    assert got["words"] == ["25 цаг", "5.2 өдөр", "30 мин"]
     # 6 hours of M15 = the newest 24 candles, plus the chart's right gap; «Бүгд» starts at the first loaded candle.
     assert got["six"] == {"from": 1299 - 23 - 0.5, "to": 1299 + 4} and got["all"] == {"from": -0.5, "to": 1299 + 4}
 
@@ -829,34 +833,24 @@ def test_the_interval_note_and_the_forecast_words_in_node(tmp_path):
         + "function setText(node, text) { if (node && node.textContent !== text) { node.textContent = text; } }\n"
         + "function show(node, on) { if (node && node.hidden === on) { node.hidden = !on; } }\n"
         + "const chart = { tf: 'H1' }; const state = { timeframe: 'M15' }; let positionsOn = true;\n"
-        + js_parts("ENTRY_INTERVALS", "SIGNAL_INTERVALS", "renderTfNote", "FORECAST_WHY", "forecastWords")
+        + js_parts("ENTRY_INTERVALS", "SIGNAL_INTERVALS", "renderTfNote")
         + "const out = [];\n"
         "renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "positionsOn = false; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "chart.tf = 'M15'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "chart.tf = 'M30'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "chart.tf = 'D1'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
-        "out.push(forecastWords({ kind: 'hidden' }, false), forecastWords({ kind: 'other_tf' }, false),\n"
-        "  forecastWords({ kind: 'drawn' }, true), forecastWords({ kind: 'drawn' }, false),\n"
-        "  forecastWords({ kind: 'off', why: 'no_model' }, false));\n"
         "process.stdout.write(JSON.stringify(out));\n"
     )
-    h1_positions, h1_signals, m15, m30, daily, hidden, other, unproven, proven, off = run_node(tmp_path, "tf_note.js", script)
+    h1_positions, h1_signals, m15, m30, daily = run_node(tmp_path, "tf_note.js", script)
     assert h1_positions == h1_signals == m15 == m30 == ["", True]
     assert daily == ["Дохионы интервал M15", False]
-    assert hidden == "Туршилтын таамаг нуугдсан" and other == "Таамаг зөвхөн M15 дээр харагдана"
-    assert unproven == "Туршилтын таамаг · давуу тал батлагдаагүй"  # the server's better_than_baseline is false
-    # «туршилтын» once (in the name), not «Туршилтын таамаг · туршилтын · …» (2026-12-04 review).
-    assert proven == "Туршилтын таамаг · баталгаа биш"
-    assert off == "Таамаг бэлэн биш: модель хараахан сургагдаагүй"
-    # Off by default and remembered; checked before anything else, so nothing is drawn while off; M15 only.
-    assert "const forecastPref = { on: readStore(STORE.forecast) === '1' };" in APP
+    assert 'id="zigzag-toggle"' not in PAGE and 'id="week-zigzag"' not in PAGE
     assert "writeStore(STORE.forecast, forecastPref.on ? '1' : '0');" in js_part("toggleForecast")
-    view = js_part("forecastView")
-    assert view.index("if (!forecastPref.on) {") < view.index("if (chart.tf !== FORECAST_TF) {") < view.index("return { kind: 'drawn'")
-    assert "const FORECAST_TF = 'M15';" in APP and "const dim = drawn && !shown.skill.better_than_baseline;" in APP
-    assert "lineStyle: LWC.LineStyle.Dashed," in js_part("initForecastSeries")  # its own dashed series, off the price scale
-    assert "autoscaleInfoProvider: function () {\n        return null;" in js_part("initForecastSeries")
+    assert "forecastPref.on" in js_part("syncForecast")
+    assert "projection.points" in js_part("drawRangeCone")
+    assert "snapshot.prediction" not in js_part("syncForecast") and "drawForecastSeries" not in APP
+    assert "visible: false" in js_part("initRangeCone")
 
 
 def test_the_signal_card_says_what_why_and_when_and_folds_the_reasons_once():
@@ -1680,9 +1674,9 @@ def test_the_forecast_record_on_research_shows_only_the_servers_numbers_in_node(
                                "60 минутын дараах дундаж алдаа", "Зурваст багтсан", "Интервал"]
     for words in ("давуу тал батлагдаагүй", "n = 1,234", "n = 120 (өсөх 70, буурах 50)", "52.5% · үргэлж «өсөх» гэвэл 55.0%",
                   "4.31 · «ханш байрандаа үлдэнэ» гэвэл 4.12", "79.0%", "интервал тооцоогүй · n = 1,234",
-                  "товч: унтраалттай (анхдагч)", "Тооцооллын арга ба хязгаарлалт"):
+                  "M15-ийн 60 минутын загварыг үнэлсэн", "Тооцооллын арга ба хязгаарлалт"):
         assert words in record["text"], words
-    assert "товч: асаалттай" in got["on"]["text"]
+    assert got["on"]["text"] == record["text"]  # chart toggle is independent of the M15 research record
     assert "Таамгийн загварын файл алга" in got["noModel"]["text"] and got["noModel"]["terms"] == []
     # A record that claims an edge its own numbers do not show is not shown at all.
     assert "бүтэн биш эсвэл өөртэйгөө зөрчилдсөн" in got["claims"]["text"] and got["claims"]["terms"] == []
@@ -2261,9 +2255,11 @@ def test_the_layer_toggles_sit_in_one_closed_fold_and_the_key_numbers_stand_abov
     assert TREE.by_id("chart") in fold["parents"]
     summary = TREE.by_id("layers-summary")
     assert summary["tag"] == "summary" and fold in summary["parents"]
-    for ident in ("positions-toggle", "forecast-toggle", "range-cone-toggle", "ema-toggle", "chart-layers"):
+    for ident in ("positions-toggle", "forecast-toggle", "range-cone-toggle", "week-toggle", "ema-toggle",
+                  "turns-toggle", "chart-layers"):
         assert fold in TREE.by_id(ident)["parents"], ident
-    for ident in ("forecast-note", "ema-note", "layer-note", "ema-legend", "layer-legend", "chart-signal-strip"):
+    for ident in ("forecast-note", "ema-note", "layer-note", "ema-legend", "layer-legend", "chart-signal-strip",
+                  "chart-outlook", "zigzag-guide", "range-cone-summary", "week-panel", "positions-status"):
         assert fold not in TREE.by_id(ident)["parents"], ident
     assert "layersFold: 'tradepilot.chart.layersFold'," in APP and "readStore(STORE.layersFold) === '1'" in APP
     assert PAGE.index('<section class="tiles"') < PAGE.index('<div class="workspace">')
@@ -2280,4 +2276,4 @@ def test_the_moving_background_sits_under_the_cards_and_can_be_switched_off():
     assert "position: fixed;" in rule and "z-index: -1;" in rule and "pointer-events: none;" in rule
     sync = APP[APP.index("function syncBackgroundNet"):APP.index("function onBgNetClick")]
     assert "reducedMotion()" in sync and "bgNet: 'tradepilot.page.bgNet'," in APP
-    assert "const BG_NET_RGB = '143, 176, 255';" in APP  # the accent blue: never the forecast's purple
+    assert "const BG_NET_RGB = '143, 176, 255';" in APP  # the blue accent, distinct from the pink projection

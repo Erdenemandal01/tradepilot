@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # The forecast model written by `python -m backend.scripts.train_forecast`.
     # No file: no forecast is shown.
     forecast_model_path: str = "data/forecast_model.json"
+    # Offline directional classifier and its evidence. Strict mode admits only verified fresh episodes.
+    selective_model_path: str = "data/selective_direction_model.json"
+    selective_only: bool = False
 
     # The «Зах зээлийн шинжилгээ» panel (GET /api/analysis, backend/app/analysis.py). The level-hit model
     # written by `python -m backend.scripts.train_levelprob` (no file: no percentages, re-read when it

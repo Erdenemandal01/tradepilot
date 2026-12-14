@@ -42,6 +42,7 @@ from backend.app.analysis import WINDOW_SECONDS, AnalysisService, level_window
 from backend.app.chart import ChartCandles, ChartUnavailable
 from backend.app.config import Settings, get_settings
 from backend.app.core import quality as qual
+from backend.app.core import rangecone
 from backend.app.datasource import DataSource, DataSourceError, make_source
 from backend.app.forecast import Forecaster
 from backend.app.live import HIGHER, LiveFeed
@@ -438,7 +439,8 @@ def create_app(
         headline_block=headlines.block,  # read only while the digest is active (switched on, with a key)
     )
     tracker = jr.Tracker(
-        journal, price_source, cost_usd=settings.outcome_cost_usd, timeframe=settings.signal_timeframe, grader=digest.grade_at
+        journal, price_source, cost_usd=settings.outcome_cost_usd, timeframe=settings.signal_timeframe,
+        grader=digest.grade_at, selective_only=settings.selective_only,
     )
     news_audit = NewsAudit(
         settings.news_audit_path, (price_source.name, price_source.symbol, settings.signal_timeframe)
@@ -471,6 +473,8 @@ def create_app(
     timeframe_positions = TimeframePositions(
         chart, feed.now, settings.journal_path, (price_source.name, price_source.symbol),
         cost_usd=settings.outcome_cost_usd, news=news_filter, feed_status=lambda: feed.health()["feed"],
+        model_path=settings.selective_model_path, selective_only=settings.selective_only, on_selected=feed.announce_selected,
+        fetch_history=getattr(price_source, "fetch_history", None),
     )
     # The «Зах зээлийн шинжилгээ» panel: worked out on its own thread from the chart's candle stores, never
     # inside the feed's loop; predictions are written and settled only while the live feed runs.
@@ -525,6 +529,7 @@ def create_app(
                 cutoff = feed.now()
                 while not stop.is_set():
                     try:
+                        tracker.prepare_entry_cutoff()
                         timeframe_positions.capture_legacy(lambda: legacy_position(journal, cutoff, settings.outcome_cost_usd))
                         break
                     except (OSError, sqlite3.Error):
@@ -549,6 +554,7 @@ def create_app(
         finally:
             undo()
             stop.set()
+            timeframe_positions.projection_history.close()
             chart.close(timeout=0.5)  # a stream thread stuck in a connect does not hold Ctrl-C up
             feed.close()
             if thread is not None:
@@ -888,6 +894,23 @@ def create_app(
         except sqlite3.Error as error:
             raise journal_unavailable(error) from None
 
+    def history_cursor(limit: int | None, before: str | None) -> tuple[int, str] | None:
+        if limit is not None and not 1 <= limit <= jr.PAGE_LIMIT_MAX:
+            raise HTTPException(status_code=422, detail=f"limit 1 to {jr.PAGE_LIMIT_MAX}")
+        try:
+            return jr.parse_cursor(before) if before is not None else None
+        except ValueError:
+            raise HTTPException(status_code=400, detail={"code": "bad_cursor"}) from None
+
+    @api.get("/paper-history")
+    def paper_history(limit: int = 20, before: str | None = None) -> dict[str, Any]:
+        """Filled selective paper trades across entry intervals and their all-time TP / (TP + SL)."""
+        cursor = history_cursor(limit, before)
+        try:
+            return timeframe_positions.paper_history(limit, cursor)
+        except (sqlite3.Error, OSError, json.JSONDecodeError) as error:
+            raise journal_unavailable(error) from None
+
     @api.get("/timeframe-positions")
     def selected_positions(tf: str = "M15") -> dict[str, Any]:
         """Per-timeframe studies and the paper trades opened by that timeframe."""
@@ -897,11 +920,13 @@ def create_app(
             raise HTTPException(status_code=400, detail="unsupported analysis timeframe") from error
 
     @api.get("/range-cone")
-    def range_cone(tf: str = "H1") -> dict[str, Any]:
+    def range_cone(tf: str = "H1", horizon: str | None = None) -> dict[str, Any]:
         """Closing-price bands and historical target touches for the selected chart interval."""
         if tf not in chart.timeframes():
             raise HTTPException(status_code=422, detail="a timeframe this source can show")
-        return timeframe_positions.range_cone(tf)
+        if horizon is not None and (horizon != "4h" or tf not in rangecone.FOUR_HOUR_STEPS):
+            raise HTTPException(status_code=422, detail="4h is supported on minute charts only")
+        return timeframe_positions.range_cone(tf, four_hour=horizon == "4h")
 
     @api.get("/outcomes")
     def outcomes(
@@ -916,14 +941,7 @@ def create_app(
             raise HTTPException(
                 status_code=422, detail="period today, 7d, 30d or all; side BUY, SELL or all; origin announced or all"
             )
-        if limit is not None and not 1 <= limit <= jr.PAGE_LIMIT_MAX:
-            raise HTTPException(status_code=422, detail=f"limit 1 to {jr.PAGE_LIMIT_MAX}")
-        cursor = None
-        if before is not None:
-            try:
-                cursor = jr.parse_cursor(before)
-            except ValueError:  # the value is not repeated: say what is wrong, never what was sent
-                raise HTTPException(status_code=400, detail={"code": "bad_cursor"}) from None
+        cursor = history_cursor(limit, before)
         try:
             return jr.outcomes(
                 journal,

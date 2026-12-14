@@ -1,6 +1,7 @@
 from datetime import date
 
 import pandas as pd
+import pytest
 
 from backend.scripts import evaluate_range_cone as audit
 
@@ -45,3 +46,27 @@ def test_calendar_horizons_follow_the_next_available_chart_boundary():
     assert list(audit._origins(stamp(1, 4), stamp(2), "MN1", True)) == []
     assert list(audit._origins(stamp(1, 4), stamp(9), "MN1", True)) == [stamp(2), stamp(5), stamp(8)]
     assert list(audit._origins(stamp(1, 4), stamp(2, 7), "W1", True)) == [stamp(1, 10)]
+
+
+@pytest.mark.parametrize(("tf", "minutes", "steps"), [("M1", 1, 240), ("M30", 30, 8), ("M45", 45, 6)])
+def test_four_hour_chart_projection_uses_complete_candles_and_matching_origin_spacing(tf, minutes, steps):
+    start = audit.midnight_utc(date(2026, 11, 1))
+    period = minutes * 60
+    horizon = period * steps
+    history = audit.rangecone.MIN_SAMPLES * steps + 1
+    times = range(start - history * period, start + 2 * horizon, period)
+    bars = pd.DataFrame({"time": times, "open": 100., "high": 100., "low": 100., "close": 100., "closed": True})
+    # Only the final bar of the first full horizon escapes the previously flat band.
+    bars.loc[history + steps - 1, ["high", "close"]] = 110.
+    once = audit.evaluate(bars, start, start + 2 * horizon, tf, four_hour=True)
+    assert once["origins"] == once["scored"] == 1
+    assert once["covered"]["80"] == 0
+    full = audit.evaluate(bars, start, start + 2 * horizon, tf, four_hour=True, every_horizon=True)
+    assert full["origins"] == full["scored"] == 2
+    partial = audit.evaluate(bars, start, start + 2 * horizon - 1, tf, four_hour=True, every_horizon=True)
+    assert partial["origins"] == 2 and partial["scored"] == 1
+
+
+def test_four_hour_mode_rejects_non_minute_intervals():
+    with pytest.raises(ValueError, match="minute interval"):
+        audit.evaluate(pd.DataFrame(), 0, 86400, "H1", four_hour=True)

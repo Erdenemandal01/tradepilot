@@ -494,6 +494,18 @@ class Journal:
             raise RuntimeError("the journal has no feed (source, symbol, signal timeframe)")
         return self.feed.key()
 
+    def _entry_cutoff_prefix(self) -> str:
+        return "selective.entry_until." + json.dumps(self._key(), separators=(",", ":")) + "."
+
+    def cancel_pending_entries(self, at: float) -> None:
+        """Persist the first strict-mode cancellation of each legacy reservation on this feed."""
+        with self._lock:
+            self._conn().execute(
+                f"INSERT OR IGNORE INTO meta (key,value) SELECT ? || id, ? FROM signals WHERE {FEED_KEY} "
+                "AND expires_at > ? AND fill_time IS NULL AND (state IS NULL OR state IN (?,?))",
+                (self._entry_cutoff_prefix(), repr(at), *self._key(), at, sim.PENDING_ENTRY, sim.UNCERTAIN),
+            )
+
     def _conn(self) -> sqlite3.Connection:
         if self._db is None:
             key = self._key()
@@ -895,10 +907,11 @@ class Journal:
             bars = pd.DataFrame.from_records(data.fetchall(), columns=columns)
             observed_at = int(bars["time"].iat[-1]) + sim.BAR_SECONDS if not bars.empty else None
             rows = [dict(row) for row in db.execute(
-                "SELECT signals.*, d.entry_from FROM signals LEFT JOIN signal_diagnostics AS d "
+                "SELECT signals.*, d.entry_from, CAST(m.value AS REAL) AS entry_until FROM signals LEFT JOIN signal_diagnostics AS d "
                 "USING (source, source_symbol, timeframe, id) "
+                "LEFT JOIN meta m ON m.key = ? || signals.id "
                 f"WHERE {FEED_KEY} AND signal_time <= ? ORDER BY signal_time, id",
-                (*self._key(), observed_at or 0),
+                (self._entry_cutoff_prefix(), *self._key(), observed_at or 0),
             )]
             candidates = (
                 serial_positions.PositionCandidate(
@@ -965,12 +978,14 @@ class Journal:
         with self._lock:
             src, sym, tf = self._key()
             found = self._conn().execute(
-                "SELECT s.*, d.entry_from AS entry_from FROM signals s LEFT JOIN signal_diagnostics d "
+                "SELECT s.*, d.entry_from, CAST(m.value AS REAL) AS entry_until FROM signals s LEFT JOIN signal_diagnostics d "
                 "ON d.source = s.source AND d.source_symbol = s.source_symbol AND d.timeframe = s.timeframe AND d.id = s.id "
+                "LEFT JOIN meta m ON m.key = ? || s.id "
                 "WHERE s.source = ? AND s.source_symbol = ? AND s.timeframe = ? AND (s.state IS NULL OR "
                 "(s.signal_time >= ? AND (s.state IN (?, ?) "
                 f"OR (s.state = ? AND s.uncertain_reason IN ({marks})) OR s.ref_kind IS NULL))) ORDER BY s.signal_time",
-                (src, sym, tf, int(since), sim.PENDING_ENTRY, sim.OPEN, sim.UNCERTAIN, *RETRY_REASONS),
+                (self._entry_cutoff_prefix(), src, sym, tf, int(since), sim.PENDING_ENTRY, sim.OPEN,
+                 sim.UNCERTAIN, *RETRY_REASONS),
             ).fetchall()
         return [dict(row) for row in found]
 
@@ -1153,6 +1168,7 @@ class Tracker:
         fine_spacing: float = FINE_SPACING,
         shadow_variants: tuple[shd.ShadowVariant, ...] = shd.VARIANTS,
         grader: Callable[[str, float], Any] | None = None,
+        selective_only: bool = False,
     ) -> None:
         if not math.isfinite(cost_usd) or cost_usd < 0:
             raise ValueError("outcome_cost_usd must be a finite, non-negative amount")
@@ -1167,6 +1183,7 @@ class Tracker:
         self._fine_spacing = fine_spacing
         self._fine = _FineState()
         self._lock = threading.Lock()  # one update at a time
+        self._entry_cutoff = clock() if selective_only else None
         # Email results that came before their row was written (the row goes on the journal thread).
         self._email_lock = threading.Lock()
         self._email_waiting: dict[str, tuple[str, str | None, float | None]] = {}
@@ -1189,6 +1206,14 @@ class Tracker:
         journal.bind(Feed(source.name, source.symbol, timeframe))
 
     # --- writing ---------------------------------------------------------------------------
+
+    def prepare_entry_cutoff(self) -> None:
+        """Cancel existing unfilled legacy orders before refreshing prices, even if the feed is offline."""
+        cutoff = self._entry_cutoff
+        if cutoff is not None:
+            if self.journal.path.is_file():
+                self.journal.cancel_pending_entries(cutoff)
+            self._entry_cutoff = None  # each affected reservation now carries its own durable deadline
 
     def grade_for(self, decision: fl.Decision, at: float) -> dict[str, Any]:
         """A grade for a row that came without one: the tracker's grader, else B ``disabled``."""
@@ -1391,6 +1416,7 @@ class Tracker:
         with self._lock:
             written = not sent
             try:
+                self.prepare_entry_cutoff()
                 if not self._shadow_ready:
                     # The observation start: the first time the tracker runs on this file, never moved after.
                     # A signal decided before it is never given a shadow outcome (no back-filling).
@@ -1615,6 +1641,7 @@ def _sim_signal(row: dict[str, Any]) -> sim.SimSignal:
         tp_distance=float(row["tp_distance"]),
         expires_at=int(row["expires_at"]),
         signal_id=row["id"],
+        entry_until=row.get("entry_until"),
     )
 
 

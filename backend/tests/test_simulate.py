@@ -676,3 +676,25 @@ def test_entry_from_moves_no_level_and_no_cost() -> None:
 def test_entry_from_must_be_finite() -> None:
     with pytest.raises(ValueError):
         sm.simulate(signal(), frame(quiet(SIG)), entry_from=float("nan"))
+
+
+def test_cancelled_entry_waits_for_evidence_inside_the_cutover_candle():
+    cut = SIG + 2 * M1 + 10
+    fine = m1_candles(SIG, [(103, 103, 103, 103)] * 2 + [(103, 103, 100, 100)])
+    coarse = frame(bar(SIG, 103, 103, 100, 100))
+    for lookup, reason in [(None, sm.NO_FINE_DATA), (Lookup({SIG: fine}), sm.FINE_TIE)]:
+        result = sm.simulate(signal(entry_until=cut), coarse, fine=lookup, now=SIG + M15)
+        assert result.state == sm.UNCERTAIN and result.uncertain_reason == reason
+        assert result.fill_price is None and result.net_r is None
+    at_boundary = sm.simulate(signal(entry_until=SIG + 2 * M1), coarse, fine=Lookup({SIG: fine}), now=SIG + M15)
+    assert at_boundary.state == sm.NO_ENTRY and at_boundary.fill_price is None
+
+
+def test_cancelled_entry_keeps_fine_fills_proven_before_cutover_and_later_exits():
+    fine = m1_candles(SIG, [(103, 103, 103, 103), (103, 103, 100, 100), (100, 101, 100, 101),
+                            (101, 111, 101, 110)])
+    coarse = frame(bar(SIG, 103, 111, 100, 110))
+    result = sm.simulate(signal(entry_until=SIG + 2 * M1), coarse, fine=Lookup({SIG: fine}), now=SIG + M15)
+    assert result.fill_time == SIG + M1 and result.exit_time == SIG + 3 * M1
+    assert result.state == sm.WIN and result.exit_reason == sm.EXIT_TP
+    assert sm.simulate(signal(entry_until=SIG + M1), coarse, entry_from=SIG + M1).state == sm.NO_ENTRY

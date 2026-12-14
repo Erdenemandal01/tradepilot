@@ -3,8 +3,9 @@
 from unittest.mock import patch
 
 import pandas as pd
+import pytest
 
-from backend.app.core import rangecone
+from backend.app.core import candles, rangecone
 from backend.tests.test_multiframe import T, prices
 from backend.tests.test_timeframe_positions import Chart, service
 from backend.tests.test_web import site  # noqa: F401 - authenticated app fixture
@@ -102,8 +103,66 @@ def test_range_cone_route_requires_login_and_supports_a_cold_start(site):
     assert not body["available"] and body["feed"]["timeframe"] == "H1"
     assert body["reason"] == "warming_up" and body["points"] == body["targets"] == []
     assert app.member().get("/api/range-cone?tf=M30").json()["horizon_seconds"] == 3600
+    extended = app.member().get("/api/range-cone?tf=M30&horizon=4h")
+    assert extended.status_code == 200 and extended.json()["horizon_seconds"] == 14400
+    assert app.visitor().get("/api/range-cone?tf=M30&horizon=4h").status_code == 401
+    assert app.member().get("/api/range-cone?tf=M30&horizon=999h").status_code == 422
+    assert app.member().get("/api/range-cone?tf=H1&horizon=4h").status_code == 422
     assert app.member().get("/api/range-cone?tf=invalid").status_code == 422
     assert app.visitor().get("/api/range-cone?tf=M30").status_code == 401
+
+
+@pytest.mark.parametrize("tf,steps", [
+    ("M1", 240), ("M2", 120), ("M3", 80), ("M5", 48),
+    ("M10", 24), ("M15", 16), ("M30", 8), ("M45", 6),
+])
+def test_chart_projection_covers_four_hours_of_real_candle_steps(tmp_path, tf, steps):
+    # Include a forming bar and make all history end at a common UTC midnight.
+    end = T // 86400 * 86400
+    clock, chart = [end + 3], Chart()
+    minutes = prices("M1", 16801, end=end + 60)
+    minutes.loc[16800, "closed"] = False
+    native = minutes if tf == "M1" else candles.aggregate(minutes, "M1", tf)
+    chart.frames[tf] = native.tail(1500)
+    job = service(tmp_path, chart, clock)
+    job.projection_history.store(minutes)
+    prior = rangecone.HORIZON_STEPS[tf]
+    answer = job.range_cone(tf, four_hour=True)
+    assert not job.path.exists()  # a chart request did not seed or replay the paper database
+    assert answer["available"] and answer["samples"] == 60
+    assert answer["anchor"] == minutes.close.iat[-2] and answer["as_of"] == end
+    assert answer["horizon_steps"] == steps
+    assert answer["horizon_seconds"] == (16200 if tf == "M45" else 14400)
+    assert [p["time"] for p in answer["points"]] == [
+        end + i * candles.timeframe_seconds(tf) for i in range(steps + 1)]
+    assert answer["points"] == rangecone.forecast(native, tf=tf, now=end, four_hour=True)["points"]
+    assert job.range_cone(tf)["horizon_steps"] == prior
+    assert job.range_cone(tf, four_hour=True) == answer
+    clock[0] += candles.timeframe_seconds(tf)
+    stale = job.range_cone(tf, four_hour=True)
+    assert stale["reason"] == "stale" and not stale["points"] and stale["horizon_steps"] == steps
+
+
+def test_four_hour_history_needs_complete_windows_and_uses_corrected_live_candles(tmp_path):
+    chart = Chart()
+    minutes = prices("M1", 14401)
+    chart.frames["M1"] = minutes.tail(1500).copy()
+    job = service(tmp_path, chart, [T])
+    cold = job.range_cone("M1", four_hour=True)
+    assert cold["reason"] == "insufficient_history" and cold["samples"] == 6
+    assert not cold["points"] and not cold["targets"]
+    with job._transaction() as db:
+        older = minutes.iloc[:-1500].drop(index=100)[["time", "open", "high", "low", "close"]]
+        job._store_bars(db, {"M1": list(older.itertuples(index=False, name=None))})
+    before = job.range_cone("M1", four_hour=True)
+    assert before["samples"] == 59
+    chart.frames["M1"].loc[14400, "close"] += .25
+    after = job.range_cone("M1", four_hour=True)
+    assert after["anchor"] == before["anchor"] + .25
+    assert after["points"] != before["points"]
+    job.feed_status = lambda: "late"
+    lost = job.range_cone("M1", four_hour=True)
+    assert lost["reason"] == "unavailable" and lost["horizon_steps"] == 240
 
 
 def test_native_cones_use_their_own_clocks_and_full_minute_archive(tmp_path):
