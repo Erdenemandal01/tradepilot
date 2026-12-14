@@ -2491,7 +2491,7 @@ On the chart:
   averages of the close over the candles of whatever interval is on screen:
   EMA 50 in red #e53935 and EMA 100 in blue #4d7cff, solid, width 2 (the red
   is deeper and more saturated than the down candles' rose #f47787: contrast
-  1.58:1 against it, 4.31:1 against the background; blue is apart from the
+  1.58:1 against it, 4.66:1 against the navy background; blue is apart from the
   purple forecast). A view only: computed in the page from the candles
   already loaded (no request); it never creates, flips, blocks or grades a
   signal, and the live rule (M15 with the H1 filter, which already scores
@@ -2583,26 +2583,36 @@ XAUUSDT trades through the weekend). Those candles are real trades of the
 source and are drawn; the chart says so in a note while `market_closed` is
 true, and no signal is sent in those hours.
 
-## The page's layout and panels (2026-12-04: five screens, dark green and lime)
+## The page's layout and panels (2026-12-04: five screens; navy and blue since 2026-12-14)
 
 The owner's UI map of 2026-12-04 (a clickable demo, never copied: its fake data,
 scenario selector and SVG chart are not on the page) put the page on five
-hash-routed screens. The look is dark green with a lime accent (docs/PLAN.md
-section 11). Since 2026-12-13 (the owner's request) the surfaces are glass:
-every `.card` is a translucent, blurred panel over a fixed light field of teal
-and lime (`body::before`; never purple). The blur is a layer of its own
-(`.card::before`, z-index -1), never a filter on the card or on an ancestor of
-one: a filter there would make the card a stacking context and the containing
-block of its fixed children (the timeframe menu's bottom sheet, the chart in
-window full screen). Tiles, lines and controls inside a panel are plain tints
-(`--inset`, `--raised`, `--border`); menus, dialogs and the button over the
-candles take the dense fill (`--glass-dense`); sticky table cells and the
-full-screen chart stay solid (`--card`). The chart's canvas has no fill of its
-own and shows `.chart-box`, a dark, even well (`--glass-plot`). Where the
-browser cannot blur, or the visitor asked for less transparency
-(`prefers-reduced-transparency`), the panels take the dense fill. `--bg`,
-`--panel`, `--page` and `--card` stay solid colours. Everything below is drawn
-from the real API.
+hash-routed screens. Since 2026-12-14 (the owner's choice, from reference
+pictures) the look is dark navy with a soft blue accent (`--blue` #8fb0ff;
+dark green and lime from 2026-12-04 before) and glass: the whole page sits in
+one translucent, blurred window (`.page::before`, z-index -1) over a fixed
+field of blue light (`body::before`; never purple), and the cards are quiet
+tiles in it (`--tile`, `--tile-border`, no blur of their own). The blur is a
+layer of its own, never a filter on `.page` or on any ancestor of a card: a
+filter there would become the containing block of the chart in window full
+screen and of the timeframe menu's bottom sheet. The top bar, the rail and
+the footer are flat in the window, set off by hairlines; the screen on show
+is a lit item with a blue bar. Chosen items (a segment, a tab) are a light
+fill (`--selected`), not a solid accent. Tiles, lines and controls are plain
+tints (`--inset`, `--raised`, `--border`); neutral chips are solid (`--chip`);
+menus, dialogs and the button over the candles take the dense fill
+(`--glass-dense`); sticky table cells and the full-screen chart stay solid
+(`--card`). The chart's canvas has no fill of its own and shows `.chart-box`,
+a dark, even well (`--glass-plot`). Where the browser cannot blur, or the
+visitor asked for less transparency (`prefers-reduced-transparency`), the
+window takes the dense fill. The login page has no window: its card carries
+the glass itself. On «Шууд самбар» the three key numbers (price, «Өнөөдрийн
+дохио», rule status) stand above the chart (on a phone too), and the
+chart's layer toggles («Long / Short», the experimental layers, EMA, the six
+analysis layers) sit in one fold «Давхарга», closed by default and remembered
+in this browser (`tradepilot.chart.layersFold`); its summary counts the toggles
+that are on, and the note of each one that is on stays in view outside the
+fold. Everything below is drawn from the real API.
 
 Shell. The top bar keeps the brand, the status pill (feed state and price age),
 the clock and «Системээс гарах»; under it two global banners: the build banner
@@ -2651,10 +2661,10 @@ page"). Under the chart (in one column: after the analysis card) «Дарааг�
 event's dialog, and «Календарь нээх →»), «Сүүлийн дохио»
 (`/api/outcomes?origin=announced&limit=3`, «Симуляц», «Бүх дохионы түүх →»; a
 row, or its time button, moves the chart to that signal unless its feed differs,
-said in words) and the tiles (price, «Өнөөдрийн дохио» from the journal: today
-and announced only, rule status). Chart colours (the canvas cannot read the CSS
+said in words). The tiles (price, «Өнөөдрийн дохио» from the journal: today
+and announced only, rule status) stand above the chart. Chart colours (the canvas cannot read the CSS
 variables, so app.js repeats them): up candles #32c8ac, down #f47787, the
-forecast purple dashed, an old signal's focus lines lime (never purple), the
+forecast purple dashed, an old signal's focus lines blue #8fb0ff (never purple), the
 current entry zone white, «EMA 50 / 100» red #e53935 (EMA 50) and blue #4d7cff
 (EMA 100), both solid (app.js `EMA_COLOR`, styles.css `--ema-fast` / `--ema-slow`); the chart layers (app.js `SMC_COLOR`, styles.css `--smc-*`): order
 blocks / BOS / CHoCH bullish #33ccff and bearish #f040d0, gaps #90a4ae / #bcaaa4, liquidity #e2c07d, kill zones

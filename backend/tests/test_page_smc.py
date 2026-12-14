@@ -34,7 +34,7 @@ VIEW_ONLY = "Зөвхөн харах, дохио биш."
 # The buttons' words (and the note's names): Mongolian, the SMC term kept in brackets.
 NAMES = {"zones": "Бүс", "ob": "Захиалгын блок (OB)", "fvg": "Үнийн цоорхой (FVG)", "structure": "Бүтэц (BOS / CHoCH)",
          "liquidity": "Хөрвөх чадвар (Liquidity)", "killzones": "Идэвхтэй цаг (Kill zone)"}
-BG = "#071818"  # --bg, the page and the chart's background
+BG = "#070b14"  # --bg, the page and the chart's background (navy since 2026-12-14)
 
 
 def lab(rgb: tuple[float, float, float]) -> tuple[float, float, float]:
@@ -736,7 +736,7 @@ def test_the_layer_colours_are_their_own_and_readable():
         assert f"  {var}: {value};" in root and value in smc, var
     # Every word drawn on the canvas stays readable on the page background and the card.
     for text in ("#33ccff", "#f040d0", "#90a4ae", "#bcaaa4", "#e2c07d", "#9fb3ad"):
-        assert contrast(text, "#071818") >= 4.5 and contrast(text, "#0c2220") >= 4.0, text
+        assert contrast(text, "#070b14") >= 4.5 and contrast(text, "#0d1422") >= 4.0, text
 
 
 def test_order_blocks_and_breaks_look_apart_from_the_zones_candles_and_other_lines_not_only_by_their_strings():

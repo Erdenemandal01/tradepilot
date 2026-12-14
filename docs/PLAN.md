@@ -575,7 +575,7 @@ account, no trading API keys.
 The owner's requests of 2026-11-11, and his UI map of 2026-12-04 (below, "Five screens"), which
 replaces the 2026-11-11 layout and look. Not yet in the Mongolian original of this plan.
 
-### Five screens, dark green and lime (2026-12-04, current)
+### Five screens (2026-12-04, current; navy and blue since 2026-12-14)
 
 The owner's request of 2026-12-04: check the data, then rebuild the page on his five-screen UI
 map (a clickable demo), wired to the real API and data; never copy the demo's fake data,
@@ -587,15 +587,16 @@ panels").
   #calendar «Календарь», #settings «Тохиргоо». One h1 per screen, focused on a change of screen;
   the streams and the polling keep running on every screen; one chart, whose view is kept
   while its screen is hidden; full screen with Esc and the window fallback.
-- Palette: dark green with a lime accent: --bg #071818, --panel #0c2220, --muted #a3b5af,
-  --line #31504a, --lime #baf91a (the accent and the active state), --purple #a68aff (the
-  experimental forecast only), --red #ff9b9d, --white #f3fbf6. On the chart canvas: up candles
-  #32c8ac, down #f47787, the forecast purple dashed, an old signal's focus lines lime (never
-  purple), the current entry zone white.
-- Surfaces (2026-12-13, the owner's request): glass. The cards are translucent, blurred panels over
-  a fixed light field of teal and lime; the palette, the layout and the meaning of every colour are
-  unchanged (docs/WEB.md «The page's layout and panels»).
-- «Шууд самбар»: the big chart and the signal card first; the interval («Интервал (лааны
+- Palette (2026-12-14, the owner's choice from reference pictures; dark green and lime before): navy
+  with a soft blue accent: --bg #070b14, --panel #0d1422, --muted #9aa7bd, --line #26324a, --blue
+  #8fb0ff (the accent), --purple #a68aff (the experimental forecast only), --red #ff9b9d, --white
+  #f1f5fb. On the chart canvas: up candles #32c8ac, down #f47787, the forecast purple dashed, an old
+  signal's focus lines blue (never purple), the current entry zone white.
+- Surfaces: glass. The whole page sits in one translucent, blurred window over a field of blue light;
+  the cards are quiet tiles in it (2026-12-14; a blurred panel per card from 2026-12-13). The key
+  numbers stand above the chart and the layer toggles sit in one fold «Давхарга» (docs/WEB.md «The
+  page's layout and panels»).
+- «Шууд самбар»: the key numbers, then the big chart and the signal card; the interval («Интервал (лааны
   хэмжээ)») and the viewing range («Харах хүрээ») as two controls; a note when the chart's
   interval is not the M15 signal rule's; «Туршилтын таамаг» off by default, with «давуу тал
   батлагдаагүй» while the measured record shows no edge; the signal card says what, why and

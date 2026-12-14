@@ -1,44 +1,49 @@
 /*
  * TradePilot AI: one stylesheet for the dashboard and the login page.
  * Layout: five screens with a left rail (the owner's UI map, 2026-12-04); proportions follow the
- * mock-up approved on 2026-11-11 (docs/PLAN.md, section 11). Palette: dark green and lime (2026-12-04).
- * Surfaces: glass (2026-12-13, the owner's request): translucent, blurred panels over a fixed light field.
+ * mock-up approved on 2026-11-11 (docs/PLAN.md, section 11). Palette: navy and blue (2026-12-14, the owner's
+ * choice from a reference; dark green and lime before).
+ * Surfaces: glass. One translucent, blurred window over a fixed light field holds the whole page; the cards
+ * are quiet tiles in it (2026-12-14; a blurred panel per card on 2026-12-13).
  * System fonts only: the pages load nothing from another host.
  * The chart's canvas cannot read these variables: app.js COLOR / FORECAST_COLOR repeat them.
  */
 
 :root {
-  /* The palette of 2026-12-04, by its own names. */
-  --bg: #071818;
-  --panel: #0c2220;
-  --muted: #a3b5af;
-  --line: #31504a; /* the chart's axis lines (app.js COLOR.border); the page's hairlines are --border */
-  --lime: #baf91a; /* the accent and the active state */
-  --lime-ink: #132200; /* text on lime */
+  /* The palette of 2026-12-14, by its own names. */
+  --bg: #070b14;
+  --panel: #0d1422;
+  --muted: #9aa7bd;
+  --line: #26324a; /* the chart's axis lines (app.js COLOR.border); the page's hairlines are --border */
+  --blue: #8fb0ff; /* the accent: links, the focus ring, the primary action */
+  --accent-ink: #071022; /* text on the accent */
   --purple: #a68aff; /* the experimental forecast only */
   --red: #ff9b9d;
-  --white: #f3fbf6;
+  --white: #f1f5fb;
 
   /* The roles the rules below use. */
   --page: var(--bg);
   --card: var(--panel);
   --inset: rgba(255, 255, 255, 0.05); /* a tile or a control inside a panel: a tint, no blur */
   --raised: rgba(255, 255, 255, 0.10); /* hover and pressed (app.js COLOR.raised stays solid) */
-  --chip: #17352f; /* a neutral chip or band: solid, so its grey text reads the same on any row or tile */
+  --chip: #18223a; /* a neutral chip or band: solid, so its grey text reads the same on any row or tile */
+  --tile: rgba(255, 255, 255, 0.028); /* a card: a quiet tile in the window */
+  --tile-border: rgba(255, 255, 255, 0.07);
+  --selected: rgba(255, 255, 255, 0.10); /* the chosen item: the screen on show, a pressed segment, a tab */
   --border: rgba(255, 255, 255, 0.12); /* hairlines and edges on glass (app.js COLOR.border stays --line) */
   --border-strong: rgba(255, 255, 255, 0.24);
-  --grid: #163430;
+  --grid: #1a2540;
 
   --text: var(--white);
-  --dim: #9cb0a9; /* lighter than the canvas' axis text (app.js COLOR.dim): it lies on glass, not on the plot */
+  --dim: #8b98ae;
 
-  --accent: var(--lime);
+  --accent: var(--blue);
   --up: #32c8ac;
   --down: var(--red);
   --warn: #FBBF24;
   --forecast: var(--purple);
   --zone: var(--white); /* the current signal's entry zone on the chart (app.js COLOR.zone) */
-  --history: var(--lime); /* an old signal's focus lines (app.js COLOR.history): never purple */
+  --history: var(--blue); /* an old signal's focus lines (app.js COLOR.history): never purple */
   --ema-fast: #e53935; /* «EMA 50 / 100»: EMA 50 (app.js EMA_COLOR.fast), deeper than the down candles' rose */
   --ema-slow: #4d7cff; /* EMA 100 (app.js EMA_COLOR.slow), apart from the purple forecast */
   /* The chart layers (app.js SMC_COLOR): bullish / bearish order blocks and BOS / CHoCH (sky blue / magenta, apart
@@ -49,29 +54,28 @@
   --smc-fvg-bear: #bcaaa4;
   --smc-liquidity: #e2c07d;
 
-  --accent-fill: rgba(186, 249, 26, 0.14);
+  --accent-fill: rgba(143, 176, 255, 0.14);
   --up-fill: rgba(50, 200, 172, 0.15);
   --down-fill: rgba(255, 155, 157, 0.14);
   --warn-fill: rgba(251, 191, 36, 0.13);
   --up-line: rgba(50, 200, 172, 0.45);
   --down-line: rgba(255, 155, 157, 0.45);
   --warn-line: rgba(251, 191, 36, 0.45);
-  --history-fill: rgba(186, 249, 26, 0.14);
-  --history-line: rgba(186, 249, 26, 0.55);
+  --history-fill: rgba(143, 176, 255, 0.14);
+  --history-line: rgba(143, 176, 255, 0.55);
 
-  /* Glass (2026-12-13). A panel is a translucent fill with a blur over the fixed light field (body::before).
-     --bg, --panel, --page and --card above stay solid: the sticky table cells, the full-screen chart and
-     app.js COLOR use them. Whatever text or candles pass under (menus, dialogs, the button over the chart)
-     takes the dense fill; so does every panel where the browser cannot blur. */
-  --glass: rgba(12, 36, 33, 0.62);
-  --glass-dense: rgba(9, 28, 26, 0.92);
-  --glass-well: rgba(2, 12, 12, 0.40); /* a recess in a panel: inputs, button tracks, tool buttons */
-  --glass-plot: rgba(3, 14, 14, 0.62); /* the chart's plot: dark and even behind the candles */
+  /* Glass. The window (.page::before) is a translucent fill with a blur over the fixed light field
+     (body::before). --bg, --panel, --page and --card above stay solid: the sticky table cells, the
+     full-screen chart and app.js COLOR use them. Whatever text or candles pass under (menus, dialogs, the
+     button over the chart) takes the dense fill; so does the window where the browser cannot blur. */
+  --glass: rgba(13, 19, 33, 0.58);
+  --glass-dense: rgba(8, 12, 21, 0.93);
+  --glass-well: rgba(2, 5, 12, 0.42); /* a recess in a tile: inputs, button tracks, tool buttons */
+  --glass-plot: rgba(3, 6, 13, 0.60); /* the chart's plot: dark and even behind the candles */
   --glass-sheen: linear-gradient(145deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.01) 42%, rgba(255, 255, 255, 0));
   --glass-blur: blur(22px) saturate(140%);
   --glass-blur-soft: blur(8px); /* the button over the candles, the veil behind a dialog */
   --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.10); /* the lit top edge of a panel */
-  --glass-shadow: 0 20px 44px -26px rgba(0, 0, 0, 0.7);
 
   --font-text: "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
@@ -116,10 +120,10 @@ body {
   line-height: 1.45;
 }
 
-/* The light the glass is seen against. Fixed, so the panels pass over it while the page scrolls. Two discs
-   with an edge (the frost shows where a panel covers part of one) and two soft fields; teal and lime only,
-   never purple. body keeps the solid --page under it (its fill is the canvas'), and html takes no fill of
-   its own: with one, body's would be painted over this layer. */
+/* The light the glass is seen against. Fixed, so the window passes over it while the page scrolls. Soft blue
+   from above and from the left, as on the owner's reference; never purple. body keeps the solid --page
+   under it (its fill is the canvas'), and html takes no fill of its own: with one, body's would be painted
+   over this layer. */
 body::before {
   content: "";
   position: fixed;
@@ -127,12 +131,9 @@ body::before {
   z-index: -2;
   pointer-events: none;
   background:
-    radial-gradient(circle at 90% 6%, rgba(50, 200, 172, 0.22) 0, rgba(50, 200, 172, 0.12) 22vmax, transparent 22.15vmax),
-    radial-gradient(circle at 6% 80%, rgba(186, 249, 26, 0.16) 0, rgba(186, 249, 26, 0.07) 15vmax, transparent 15.15vmax),
-    radial-gradient(circle at 46% 64%, rgba(50, 200, 172, 0.11) 0, rgba(50, 200, 172, 0.05) 11vmax, transparent 11.1vmax),
-    radial-gradient(60vmax 46vmax at 50% 118%, rgba(50, 200, 172, 0.20), transparent 70%),
-    radial-gradient(54vmax 40vmax at 18% -16%, rgba(50, 200, 172, 0.15), transparent 70%),
-    linear-gradient(155deg, rgba(50, 200, 172, 0.07), transparent 45%);
+    radial-gradient(72vmax 44vmax at 50% -16%, rgba(72, 112, 224, 0.44), transparent 68%),
+    radial-gradient(30vmax 62vmax at -10% 36%, rgba(64, 120, 232, 0.22), transparent 70%),
+    radial-gradient(42vmax 30vmax at 106% 98%, rgba(60, 96, 200, 0.12), transparent 70%);
 }
 
 h1,
@@ -176,7 +177,7 @@ button {
   padding: 10px 14px;
   border-radius: 10px;
   background: var(--accent);
-  color: var(--lime-ink);
+  color: var(--accent-ink);
   font-weight: 700;
   text-decoration: none;
 }
@@ -217,62 +218,48 @@ button {
 /* ---------- page frame ---------- */
 
 .page {
+  position: relative; /* holds the window below */
   min-height: 100vh;
-  padding: clamp(12px, 2vw, 20px);
+  padding: clamp(16px, 2.4vw, 34px);
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-/* Every panel of both pages. position: relative holds the glass layer below. Two cards set a position of
-   their own further down: the chart in window full screen (fixed, solid there) and the rail (see below). */
+/* The window: one sheet of glass behind the whole page, as on the owner's reference. It is a layer of its
+   own (z-index -1, painted under all content and over body::before), never a filter on .page: a filter on
+   an ancestor of the chart card would become the containing block of the chart in window full screen and
+   of the timeframe menu's bottom sheet. So .page, .shell, .main, .screen and .workspace get no fill, no
+   filter, no transform and no opacity. Where the browser cannot blur, the sheet is dense. */
+.page::before {
+  content: "";
+  position: absolute;
+  inset: clamp(6px, 1vw, 16px);
+  z-index: -1;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--glass-dense);
+  box-shadow: var(--glass-shine), 0 40px 120px -50px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .page::before {
+    background: var(--glass-sheen), var(--glass);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
+}
+
+/* Every panel of both pages: a quiet tile in the window. No blur of its own, and no overflow: hidden (the
+   timeframe menu and the focus rings reach outside a card). A card that adds a tint adds it as a
+   background-image, so this fill stays under it. */
 .card {
   position: relative;
   min-width: 0;
-  background: var(--glass-dense);
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  box-shadow: var(--glass-shine), var(--glass-shadow);
-}
-
-/* The frost is a layer of its own under the panel's content, not a filter on the panel: a filter on .card
-   would make each panel a stacking context and the containing block of its fixed children (the timeframe
-   menu is a fixed bottom sheet on a phone, and hangs out of the chart card on a desktop). With z-index -1
-   and no stacking context on the card the layer is painted under all content, over body::before. So no
-   ancestor of a card may get a fill, a filter, a transform or an opacity, and a card that must be
-   positioned otherwise than relative needs its own answer, as the rail has. No overflow: hidden on a card
-   either: the menu and the focus rings reach outside it. Where the browser cannot blur, the card keeps
-   the dense fill above; a card that adds a tint of its own adds it as a background-image, never as a
-   background, so that fill stays under it. */
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .card {
-    background: none;
-  }
-
-  .card::before {
-    content: "";
-    position: absolute;
-    inset: -1px; /* under the border too, so the corner matches the card's */
-    z-index: -1;
-    border-radius: inherit;
-    background: var(--glass-sheen), var(--glass);
-    -webkit-backdrop-filter: var(--glass-blur);
-    backdrop-filter: var(--glass-blur);
-    pointer-events: none;
-  }
-
-  /* The rail is the one card positioned on its own: sticky (a stacking context, where the layer would lie
-     over the rail's own border) and static at 860px and narrower (where the layer would leave the rail for
-     the page). It has no fixed child, so it carries its glass itself. */
-  .card.rail {
-    background: var(--glass-sheen), var(--glass);
-    -webkit-backdrop-filter: var(--glass-blur);
-    backdrop-filter: var(--glass-blur);
-  }
-
-  .card.rail::before {
-    display: none;
-  }
+  background: var(--tile);
+  border: 1px solid var(--tile-border);
+  border-radius: 14px;
 }
 
 .label {
@@ -293,7 +280,11 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 10px 20px;
-  padding: 10px 16px;
+  padding: 4px 4px 14px;
+  border-width: 0 0 1px;
+  border-color: var(--tile-border);
+  border-radius: 0;
+  background: none;
 }
 
 .brand {
@@ -511,13 +502,13 @@ button {
   width: 100%;
   border-color: var(--accent);
   background: var(--accent);
-  color: var(--lime-ink);
+  color: var(--accent-ink);
   font-weight: 700;
 }
 
 .btn-primary:hover {
-  border-color: #d3fb6a;
-  background: #d3fb6a;
+  border-color: #b0c8ff;
+  background: #b0c8ff;
 }
 
 .btn-primary:disabled,
@@ -531,7 +522,7 @@ button {
 
 .shell {
   display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-columns: 196px minmax(0, 1fr);
   grid-template-areas:
     "rail main"
     "rail foot";
@@ -540,13 +531,18 @@ button {
   align-content: start;
 }
 
-/* The rail: five screens, an icon and a word each; the screen on show carries aria-current="page". */
+/* The rail: five screens, an icon and a word each; the screen on show carries aria-current="page". Flat in
+   the window, as on the owner's reference: no tile of its own, a hairline on its right. */
 .rail {
   grid-area: rail;
   align-self: start;
   position: sticky;
   top: 12px;
-  padding: 8px;
+  padding: 4px 12px 4px 0;
+  border-width: 0 1px 0 0;
+  border-color: var(--tile-border);
+  border-radius: 0;
+  background: none;
 }
 
 .rail-list {
@@ -562,6 +558,7 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
+  position: relative;
   min-height: 44px;
   padding: 0 12px;
   border-radius: 10px;
@@ -582,10 +579,25 @@ button {
 }
 
 .rail-link[aria-current="page"] {
-  background: var(--accent);
-  color: var(--lime-ink);
+  background: var(--selected);
+  color: var(--text);
   font-weight: 700;
-  box-shadow: 0 8px 22px -10px rgba(186, 249, 26, 0.6);
+}
+
+/* The bar beside the screen on show: the mark is the bar and the bold word, not the colour alone. */
+.rail-link[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  right: -13px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.rail-link[aria-current="page"] svg {
+  color: var(--accent);
 }
 
 .rail-link:focus-visible {
@@ -704,7 +716,11 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px 20px;
-  padding: 12px 16px;
+  padding: 14px 4px 4px;
+  border-width: 1px 0 0;
+  border-color: var(--tile-border);
+  border-radius: 0;
+  background: none;
   font-size: 12px;
   color: var(--muted);
 }
@@ -1122,7 +1138,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 12px 14px;
+  padding: 14px 16px;
 }
 
 .tile-label {
@@ -1137,8 +1153,8 @@ button {
 .tile-value {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 24px;
-  line-height: 1.2;
+  font-size: 22px;
+  line-height: 1.25;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -1315,7 +1331,7 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 50px;
+  height: 44px;
   padding: 0 14px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -1508,8 +1524,8 @@ button {
 }
 
 .segmented button {
-  min-width: 60px;
-  height: 44px;
+  min-width: 52px;
+  height: 36px;
   padding: 0 14px;
   border: 0;
   border-radius: 9px;
@@ -1525,8 +1541,9 @@ button {
 }
 
 .segmented button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--lime-ink);
+  background: var(--selected);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 /* The plot is a dark, even well in the glass card: the canvas has no fill of its own (app.js initChart), and
@@ -1631,7 +1648,7 @@ button {
 }
 
 .positions-status {
-  margin: 4px 0 8px;
+  margin: 0;
   color: var(--muted);
   font-size: 12px;
 }
@@ -1639,14 +1656,16 @@ button {
 .swatch-cone {
   width: 14px;
   height: 10px;
-  background: linear-gradient(to right, #27617c, #62d3ba);
+  background: linear-gradient(to right, #3a5f86, #8fb0ff);
   clip-path: polygon(0 50%, 100% 0, 100% 100%);
 }
+/* «Таамгийн хүрээ»: a tile like the forecast's, not a solid block. */
 .range-cone-summary {
-  margin: 6px 0;
-  padding: 8px 10px;
-  border-left: 2px solid #62a9ce;
-  background: var(--panel);
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--inset);
   font-size: 12px;
 }
 .range-cone-summary p { margin: 0; }
@@ -1670,31 +1689,43 @@ button {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin: 4px 0 6px;
+  gap: 6px;
+  margin: 0;
 }
 
+/* The six intervals' buttons: the page's control look; the chosen one lit like a chosen segment. */
 .chart-signal-strip button {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
-  padding: 5px 8px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: transparent;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--glass-well);
   color: var(--muted);
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.chart-signal-strip button[aria-pressed="true"] { border-color: var(--up); }
+.chart-signal-strip button:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.chart-signal-strip button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--selected);
+  color: var(--text);
+}
 .chart-signal-strip button[data-side="BUY"] strong { color: var(--up); }
 .chart-signal-strip button[data-side="SELL"] strong { color: var(--down); }
 .chart-signal-strip button:disabled { opacity: .65; cursor: default; }
 
 .chart-signal-status {
-  margin: 4px 0;
+  margin: 0;
   font-size: 13px;
   font-weight: 600;
 }
@@ -2574,6 +2605,18 @@ button {
   flex-direction: column;
   gap: 18px;
   padding: 24px;
+  border-color: var(--border);
+  border-radius: 20px;
+  background: var(--glass-dense);
+  box-shadow: var(--glass-shine), 0 40px 100px -40px rgba(0, 0, 0, 0.85);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .login-card {
+    background: var(--glass-sheen), var(--glass);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
 }
 
 .login-title {
@@ -2772,7 +2815,7 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 50px;
+  height: 40px;
   padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -2796,6 +2839,59 @@ button {
   background: var(--accent-fill);
 }
 
+.tool-btn:disabled {
+  border-color: var(--border);
+  color: var(--dim);
+  cursor: not-allowed;
+}
+
+/* «Давхарга»: the chart's layer toggles in one fold above the plot, closed by default (app.js keeps it as
+   the reader left it). The summary is a tool button with the number of layers that are on. */
+.layers-fold {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.layers-summary {
+  list-style: none;
+  width: fit-content;
+}
+
+.layers-summary::-webkit-details-marker {
+  display: none;
+}
+
+.layers-summary svg {
+  color: var(--accent);
+}
+
+.layers-fold[open] > .layers-summary {
+  border-color: var(--border-strong);
+  background: var(--selected);
+}
+
+.layers-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 11.5px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.layers-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--inset);
+}
+
 .tool-btn svg {
   flex: none;
   color: var(--accent);
@@ -2809,7 +2905,7 @@ button {
   gap: 8px;
   padding: 12px 16px;
   border: 1px solid var(--warn-line);
-  /* The tint over a dense base, both as images: .card's own fill stays under them where there is no blur. */
+  /* The tint over a dense base, both as images: the text never depends on the window behind. */
   background-image: linear-gradient(var(--warn-fill), var(--warn-fill)), linear-gradient(var(--glass-dense), var(--glass-dense));
 }
 
@@ -3163,16 +3259,6 @@ button {
   box-shadow: none;
 }
 
-/* No glass layer in either mode: the card is solid there. Two rules: a browser that does not know
-   :fullscreen would drop a shared one, and window full screen is what such a browser uses. */
-.chart-card:fullscreen::before {
-  display: none;
-}
-
-.chart-card.is-full::before {
-  display: none;
-}
-
 .chart-card.is-full.is-window {
   position: fixed;
   z-index: 60;
@@ -3203,6 +3289,11 @@ html.chart-max body {
 }
 
 .chart-card.is-full .layer-legend-text {
+  display: none;
+}
+
+/* The range cone in full screen: the numbers stay, the explanation goes. */
+.chart-card.is-full .range-cone-guide {
   display: none;
 }
 
@@ -3405,8 +3496,9 @@ html.chart-max body {
 }
 
 .tab[aria-selected="true"] {
-  background: var(--accent);
-  color: var(--lime-ink);
+  background: var(--selected);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .tab-dot {
@@ -4089,7 +4181,18 @@ html.chart-max body {
 
   .rail {
     position: static;
-    padding: 6px;
+    border-width: 0 0 1px;
+    padding: 0 0 8px;
+  }
+
+  /* The bar of the screen on show sits under its word when the rail is a row. */
+  .rail-link[aria-current="page"]::after {
+    top: auto;
+    right: 12px;
+    bottom: 2px;
+    left: 12px;
+    width: auto;
+    height: 2px;
   }
 
   .rail-list {
@@ -4160,6 +4263,14 @@ html.chart-max body {
 
   .chart-price {
     font-size: 16px;
+  }
+
+  .chart-signal-strip button {
+    min-height: 44px;
+  }
+
+  .segmented button {
+    height: 44px;
   }
 
   .tool-btn,

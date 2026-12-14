@@ -89,9 +89,10 @@
     ema: 'tradepilot.chart.ema', // '1': «EMA 50 / 100» is drawn over the candles (off by default)
     positions: 'tradepilot.chart.positions',
     // + a chart layer's name (LAYERS: 'zones', 'ob', 'fvg', 'structure', 'liquidity', 'killzones'): '1' drawn, '0'
-    // hidden; none kept: the layer's default («Бүс» on, the rest off)
+    // hidden; none kept: the layer's default (all off)
     layer: 'tradepilot.chart.layer.',
     reasons: 'tradepilot.side.reasons', // '1': «Үндэслэл» under the signal card is open (closed by default)
+    layersFold: 'tradepilot.chart.layersFold', // '1': «Давхарга» above the chart is open (closed by default)
     tab: 'tradepilot.side.tab', // 'swing' | 'signal': the right panel's open tab
     swingLines: 'tradepilot.swing.lines', // '1': the swing levels are drawn on the chart
     analysisWindow: 'tradepilot.analysis.window', // «Зах зээлийн шинжилгээ»: the targets' window, '30m' | '1h' | '4h'
@@ -102,26 +103,26 @@
     digest: 'tradepilot.news.digest', // '1': the «AI мэдээний нэгтгэл» fold on «Календарь» is open (closed by default)
   };
   const MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace';
-  // The chart's colours (the canvas cannot read the stylesheet's variables): the dark green and lime
-  // palette of 2026-12-04 (styles.css :root). Lime is the accent and an old signal's focus lines;
-  // purple is the experimental forecast only, so the two can never be taken for each other.
+  // The chart's colours (the canvas cannot read the stylesheet's variables): the navy and blue palette
+  // of 2026-12-14 (styles.css :root). Blue is the accent and an old signal's focus lines; purple is the
+  // experimental forecast only, so the two can never be taken for each other.
   const COLOR = {
-    card: '#0c2220',
-    raised: '#17352f',
-    border: '#31504a',
-    grid: '#163430',
-    dim: '#8fa59e',
-    muted: '#a3b5af', // the newest close's price line: quieter than the signal's own levels
-    accent: '#baf91a',
-    zone: '#f3fbf6', // the current signal's entry zone (white: lime is taken by the focus lines)
+    card: '#0d1422',
+    raised: '#18223a',
+    border: '#26324a',
+    grid: '#1a2540',
+    dim: '#8b98ae',
+    muted: '#9aa7bd', // the newest close's price line: quieter than the signal's own levels
+    accent: '#8fb0ff',
+    zone: '#f1f5fb', // the current signal's entry zone (white: blue is taken by the focus lines)
     up: '#32c8ac',
     down: '#f47787',
     upSoft: 'rgba(50, 200, 172, 0.16)', // the body of a candle that is still forming
     downSoft: 'rgba(244, 119, 135, 0.16)',
-    page: '#071818',
+    page: '#070b14',
     warn: '#FBBF24',
-    // An old signal's levels (a history or outcomes row clicked): lime, never purple (the forecast).
-    history: '#baf91a',
+    // An old signal's levels (a history or outcomes row clicked): blue, never purple (the forecast).
+    history: '#8fb0ff',
     historyTp: 'rgba(50, 200, 172, 0.75)',
     historySl: 'rgba(244, 119, 135, 0.75)',
     invalidate: '#FB923C',
@@ -5521,6 +5522,7 @@
       toggle.setAttribute('aria-pressed', forecastPref.on ? 'true' : 'false');
     }
     setText($('forecast-note'), legend); // beside the toggle: what it shows now, and how far to trust it
+    show($('forecast-note'), forecastPref.on); // in view while it is on, also with «Давхарга» closed
 
     const body = $('forecast-body');
     if (!body) {
@@ -5757,6 +5759,7 @@
       toggle.setAttribute('aria-pressed', emaPref.on ? 'true' : 'false');
     }
     setText($('ema-note'), emaWords(shown));
+    show($('ema-note'), emaPref.on); // in view while it is on, also with «Давхарга» closed
     show($('ema-legend'), shown.kind === 'drawn'); // what red and blue mean, while they are on the chart
   }
 
@@ -10759,7 +10762,7 @@
    *   only: on longer candles a 3 or 4 hour window is less than a candle.
    * - One series primitive draws them on the canvas (no element, no inline style): kill zones, FVGs and order blocks
    *   under the candles; BOS / CHoCH lines, liquidity lines and sweep marks over them. Colours of their own, apart
-   *   from the candles (teal / rose), the analysis zones, the purple forecast, EMA red / blue, lime and the swing
+   *   from the candles (teal / rose), the analysis zones, the purple forecast, EMA red / blue, the accent blue and the swing
    *   lines' amber by a perceptual distance (SMC_COLOR); order blocks are hatched and outlined, never a flat fill like
    *   the zones'. Up to SMC_MAX of each kind a frame, the newest by known_at.
    * - A failure costs the layers only: every part runs under safe(), the primitive draws under try / catch.
@@ -10789,7 +10792,7 @@
   const KILL_ZONE_WORDS = { asian: 'Ази', london: 'Лондон', new_york: 'Нью-Йорк' };
   // The layers on the canvas. Sky blue and magenta for bullish / bearish (order blocks, BOS / CHoCH): at least 15 apart
   // in CIEDE2000 from the candles' teal / rose and the analysis zones in them, the history TP / SL lines, EMA red /
-  // blue, the purple forecast, lime, amber, orange and white, measured as drawn over the page background
+  // blue, the purple forecast, the accent blue, amber, orange and white, measured as drawn over the page background
   // (test_page_smc). An order block is hatched (hatch) and outlined (line), never a flat fill like a zone's; broken,
   // both faint. Grey tints for the gaps, sand for liquidity, a faint grey for the kill zones.
   const SMC_COLOR = {
@@ -11115,6 +11118,8 @@
   function syncSmcLayers() {
     const view = smcView();
     setText($('layer-note'), view.words);
+    // In view while a layer is on (its failure too), also with «Давхарга» closed; no line while all are off.
+    show($('layer-note'), LAYERS.some(function (item) { return layerPref[item[0]]; }));
     const dim = analysisStale();
     const key = JSON.stringify([view.items, dim]);
     if (key === smcChart.key) {
@@ -13607,6 +13612,33 @@
           toggleLayer(button.getAttribute('data-layer'));
         }
       });
+    });
+
+    safe(function () {
+      // «Давхарга» above the chart: the layer toggles in one fold, closed by default and open or closed as the
+      // reader left it. Its summary counts the toggles that are on (drawn on this interval or not); the notes of
+      // the ones that are on stay outside the fold.
+      const fold = on('layers-fold', 'toggle', function () {
+        writeStore(STORE.layersFold, fold && fold.open ? '1' : '0');
+      });
+      if (!fold) {
+        return;
+      }
+      fold.open = readStore(STORE.layersFold) === '1';
+      const count = $('layers-count');
+      const recount = function () {
+        const n = fold.querySelectorAll('button[aria-pressed="true"]').length;
+        setText(count, n > 0 ? String(n) : '');
+        show(count, n > 0);
+        const summary = $('layers-summary');
+        if (summary) {
+          summary.setAttribute('aria-label', n > 0 ? 'Давхарга, ' + n + ' асаалттай' : 'Давхарга');
+        }
+      };
+      recount();
+      if (window.MutationObserver) {
+        new MutationObserver(recount).observe(fold, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
+      }
     });
 
     safe(function () {
