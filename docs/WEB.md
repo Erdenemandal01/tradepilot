@@ -2612,7 +2612,14 @@ chart's layer toggles («Long / Short», the experimental layers, EMA, the six
 analysis layers) sit in one fold «Давхарга», closed by default and remembered
 in this browser (`tradepilot.chart.layersFold`); its summary counts the toggles
 that are on, and the note of each one that is on stays in view outside the
-fold. Everything below is drawn from the real API.
+fold. «Хөдөлгөөнт дэвсгэр» (2026-12-14, from a reference video the owner
+sent): blue points drift over the window and nearby ones are joined by thin
+lines; the mouse joins the points near it. One canvas (`#bg-net`, after
+`.page`, z-index -1) over the window and under the cards, whose denser fill
+(`--tile`) lets only a trace through; about 30 frames a second, nothing drawn
+while the chart is in full screen, one still frame for reduced motion, and a
+switch on «Тохиргоо» (`tradepilot.page.bgNet`, on by default). It never shows
+data. Everything below is drawn from the real API.
 
 Shell. The top bar keeps the brand, the status pill (feed state and price age),
 the clock and «Системээс гарах»; under it two global banners: the build banner

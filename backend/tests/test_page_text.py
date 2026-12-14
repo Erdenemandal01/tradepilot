@@ -2267,3 +2267,17 @@ def test_the_layer_toggles_sit_in_one_closed_fold_and_the_key_numbers_stand_abov
         assert fold not in TREE.by_id(ident)["parents"], ident
     assert "layersFold: 'tradepilot.chart.layersFold'," in APP and "readStore(STORE.layersFold) === '1'" in APP
     assert PAGE.index('<section class="tiles"') < PAGE.index('<div class="workspace">')
+
+
+def test_the_moving_background_sits_under_the_cards_and_can_be_switched_off():
+    # «Хөдөлгөөнт дэвсгэр» (2026-12-14, the owner's reference video): one canvas over the glass window and under the
+    # cards, hidden from screen readers, never part of a screen; off on «Тохиргоо»; one still frame for reduced motion.
+    canvas = TREE.by_id("bg-net")
+    assert canvas["tag"] == "canvas" and canvas["attrs"].get("aria-hidden") == "true"
+    assert TREE.screen_of("bg-net") is None and PAGE.index('id="bg-net"') > PAGE.index("<footer")
+    assert TREE.screen_of("bgnet-btn") == "settings"
+    rule = CSS[CSS.index(".bg-net {"):CSS.index("}", CSS.index(".bg-net {"))]
+    assert "position: fixed;" in rule and "z-index: -1;" in rule and "pointer-events: none;" in rule
+    sync = APP[APP.index("function syncBackgroundNet"):APP.index("function onBgNetClick")]
+    assert "reducedMotion()" in sync and "bgNet: 'tradepilot.page.bgNet'," in APP
+    assert "const BG_NET_RGB = '143, 176, 255';" in APP  # the accent blue: never the forecast's purple

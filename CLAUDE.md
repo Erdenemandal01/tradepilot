@@ -91,7 +91,8 @@ Signals only. Full plan: docs/PLAN.md.
   `body::before` (blue, never purple); cards are quiet tiles without a blur. Never put backdrop-filter, filter,
   transform or opacity on `.page` or on an ancestor of a card, and no fill on html; --bg, --panel, --page and
   --card stay solid (sticky cells, the full-screen chart); the chart canvas has no fill and shows `.chart-box`
-  (docs/WEB.md).
+  (docs/WEB.md). The moving point network «Хөдөлгөөнт дэвсгэр» (`#bg-net`, app.js BG_NET) lies over the window and
+  under the cards; it is decoration only, off on «Тохиргоо», still for reduced motion.
 - One build: the server reads frontend/ once at start-up (main.read_frontend) and serves it from memory with
   ?v=<build> links, <meta name="tp-build"> and /api/state "build"; another build's ?v gets 404 other_build;
   Cache-Control no-store everywhere. Restart after any page change in the order stop, check out, start. A /static

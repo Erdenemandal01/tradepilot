@@ -92,6 +92,7 @@
     // hidden; none kept: the layer's default (all off)
     layer: 'tradepilot.chart.layer.',
     reasons: 'tradepilot.side.reasons', // '1': «Үндэслэл» under the signal card is open (closed by default)
+    bgNet: 'tradepilot.page.bgNet', // '0': «Хөдөлгөөнт дэвсгэр» switched off (on by default)
     layersFold: 'tradepilot.chart.layersFold', // '1': «Давхарга» above the chart is open (closed by default)
     tab: 'tradepilot.side.tab', // 'swing' | 'signal': the right panel's open tab
     swingLines: 'tradepilot.swing.lines', // '1': the swing levels are drawn on the chart
@@ -13905,6 +13906,211 @@
     }
   }
 
+  /* «Хөдөлгөөнт дэвсгэр» (2026-12-14, the owner's request from a reference video): blue points drift over the glass
+     window and the ones close to each other are joined by thin lines; the mouse joins the points near it and draws
+     them in a little. A canvas of its own (#bg-net: fixed, under the cards, aria-hidden), never data. About 30 frames
+     a second; nothing drawn while the chart is in full screen; the browser stops it while the tab is hidden. One still
+     frame when the reader asked for reduced motion. Switched off on «Тохиргоо», in this browser only. */
+  const BG_NET = {
+    on: readStore(STORE.bgNet) !== '0',
+    canvas: null,
+    ctx: null,
+    points: [],
+    w: 0,
+    h: 0,
+    pointer: null,
+    frame: 0,
+    last: 0,
+    running: false,
+  };
+  const BG_NET_LINK = 130; // px: two points closer than this are joined
+  const BG_NET_REACH = 170; // px: the mouse joins and draws in the points this close
+  const BG_NET_STEP = 1000 / 30;
+  const BG_NET_RGB = '143, 176, 255'; // the accent blue (styles.css --blue)
+
+  function bgNetSize() {
+    const net = BG_NET;
+    const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    net.w = w;
+    net.h = h;
+    net.canvas.width = Math.round(w * ratio);
+    net.canvas.height = Math.round(h * ratio);
+    net.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const want = Math.max(28, Math.min(110, Math.round((w * h) / 12500)));
+    while (net.points.length < want) {
+      net.points.push({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        vx: (Math.random() - 0.5) * 0.4,
+        vy: (Math.random() - 0.5) * 0.4,
+        r: 1 + Math.random() * 1.3,
+      });
+    }
+    net.points.length = want;
+    net.points.forEach(function (p) {
+      p.x = Math.min(p.x, w);
+      p.y = Math.min(p.y, h);
+    });
+  }
+
+  function bgNetMove(p) {
+    const ptr = BG_NET.pointer;
+    if (ptr) {
+      const dx = ptr.x - p.x;
+      const dy = ptr.y - p.y;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d > 1 && d < BG_NET_REACH) {
+        p.vx += (dx / d) * 0.015;
+        p.vy += (dy / d) * 0.015;
+      }
+    }
+    const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+    if (speed > 0.9) {
+      p.vx *= 0.9 / speed;
+      p.vy *= 0.9 / speed;
+    } else if (speed < 0.08) {
+      p.vx += (Math.random() - 0.5) * 0.05;
+      p.vy += (Math.random() - 0.5) * 0.05;
+    }
+    p.x += p.vx;
+    p.y += p.vy;
+    if (p.x < 0 || p.x > BG_NET.w) {
+      p.vx = -p.vx;
+      p.x = Math.max(0, Math.min(BG_NET.w, p.x));
+    }
+    if (p.y < 0 || p.y > BG_NET.h) {
+      p.vy = -p.vy;
+      p.y = Math.max(0, Math.min(BG_NET.h, p.y));
+    }
+  }
+
+  function bgNetDraw(move) {
+    const net = BG_NET;
+    const ctx = net.ctx;
+    const pts = net.points;
+    ctx.clearRect(0, 0, net.w, net.h);
+    if (move) {
+      pts.forEach(bgNetMove);
+    }
+    ctx.lineWidth = 0.7;
+    for (let i = 0; i < pts.length; i += 1) {
+      for (let j = i + 1; j < pts.length; j += 1) {
+        const dx = pts[i].x - pts[j].x;
+        const dy = pts[i].y - pts[j].y;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d < BG_NET_LINK) {
+          ctx.strokeStyle = 'rgba(' + BG_NET_RGB + ', ' + ((1 - d / BG_NET_LINK) * 0.38).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.moveTo(pts[i].x, pts[i].y);
+          ctx.lineTo(pts[j].x, pts[j].y);
+          ctx.stroke();
+        }
+      }
+    }
+    const ptr = net.pointer;
+    if (ptr) {
+      pts.forEach(function (p) {
+        const d = Math.sqrt((ptr.x - p.x) * (ptr.x - p.x) + (ptr.y - p.y) * (ptr.y - p.y));
+        if (d < BG_NET_REACH) {
+          ctx.strokeStyle = 'rgba(' + BG_NET_RGB + ', ' + ((1 - d / BG_NET_REACH) * 0.55).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.moveTo(ptr.x, ptr.y);
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        }
+      });
+    }
+    ctx.fillStyle = 'rgba(' + BG_NET_RGB + ', 0.85)';
+    pts.forEach(function (p) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  function bgNetTick(now) {
+    if (!BG_NET.running) {
+      return;
+    }
+    BG_NET.frame = window.requestAnimationFrame(bgNetTick);
+    const full = document.documentElement.classList.contains('chart-max') ||
+      Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    if (full || now - BG_NET.last < BG_NET_STEP) {
+      return; // nothing of the background shows behind a full-screen chart
+    }
+    BG_NET.last = now;
+    bgNetDraw(true);
+  }
+
+  function renderBgNetButton() {
+    const button = $('bgnet-btn');
+    if (!button) {
+      return;
+    }
+    const words = BG_NET.on ? 'Хөдөлгөөнт дэвсгэр асаалттай' : 'Хөдөлгөөнт дэвсгэр унтраалттай';
+    button.setAttribute('aria-pressed', BG_NET.on ? 'true' : 'false');
+    setText($('bgnet-text'), words);
+  }
+
+  function syncBackgroundNet() {
+    const net = BG_NET;
+    if (net.canvas) {
+      show(net.canvas, net.on);
+      const animate = net.on && !reducedMotion();
+      if (animate && !net.running) {
+        net.running = true;
+        net.last = 0;
+        net.frame = window.requestAnimationFrame(bgNetTick);
+      } else if (!animate && net.running) {
+        net.running = false;
+        window.cancelAnimationFrame(net.frame);
+        net.frame = 0;
+      }
+      if (net.on && !animate) {
+        bgNetDraw(false); // reduced motion: one still frame
+      }
+    }
+    renderBgNetButton();
+  }
+
+  function onBgNetClick() {
+    BG_NET.on = !BG_NET.on;
+    writeStore(STORE.bgNet, BG_NET.on ? '1' : '0');
+    syncBackgroundNet();
+  }
+
+  function initBackgroundNet() {
+    const canvas = $('bg-net');
+    const ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+    if (ctx && typeof window.requestAnimationFrame === 'function') {
+      BG_NET.canvas = canvas;
+      BG_NET.ctx = ctx;
+      bgNetSize();
+      window.addEventListener('resize', function () {
+        bgNetSize();
+        if (BG_NET.on && !BG_NET.running) {
+          bgNetDraw(false);
+        }
+      }, { passive: true });
+      window.addEventListener('pointermove', function (event) {
+        BG_NET.pointer = event.pointerType === 'mouse' ? { x: event.clientX, y: event.clientY } : null;
+      }, { passive: true });
+      document.addEventListener('mouseout', function (event) {
+        if (!event.relatedTarget) {
+          BG_NET.pointer = null; // the mouse left the window
+        }
+      });
+      try {
+        window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', syncBackgroundNet);
+      } catch (error) {
+        /* an older browser: the choice made at load stays */
+      }
+    }
+    syncBackgroundNet();
+  }
+
   function renderSoundButton() {
     const button = $('sound-btn');
     const glyph = $('sound-icon');
@@ -14618,6 +14824,7 @@
     safe(function () {
       on('notify-btn', 'click', onNotifyClick);
       on('sound-btn', 'click', onSoundClick);
+      on('bgnet-btn', 'click', onBgNetClick);
       on('logout-btn', 'click', onLogout);
       on('email-test', 'click', onEmailTest); // sends a real e-mail: only the reader's own click
       on('chart-follow', 'click', onFollowClick);
@@ -14625,6 +14832,8 @@
         window.location.reload();
       });
     });
+
+    safe(initBackgroundNet);
 
     safe(function () {
       const touched = function () {
