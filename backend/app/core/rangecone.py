@@ -1,0 +1,115 @@
+"""Empirical forward price ranges after a confirmed close of the selected chart.
+
+Each percentile describes closes that many chart candles ahead. Target touches
+use the highs and lows from complete, non-overlapping historical paths.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from backend.app.core import candles
+
+
+HORIZON_STEPS = {
+    "M1": 30, "M2": 15, "M3": 10, "M5": 6, "M10": 6, "M15": 4, "M30": 2, "M45": 4,
+    "H1": 24, "H2": 12, "H3": 8, "H4": 6, "D1": 7, "W1": 4,
+    "MN1": 3, "MN3": 2, "MN6": 2, "MN12": 1,
+}
+MAX_SAMPLES = 60
+MIN_SAMPLES = 30
+QUANTILES = {"p025": .025, "p10": .10, "p25": .25, "p50": .50, "p75": .75, "p90": .90, "p975": .975}
+
+
+def _boundaries(origin: int, tf: str, offsets: np.ndarray) -> np.ndarray:
+    """Calendar-aligned candle boundaries, given a boundary and signed candle counts."""
+    if tf in candles.MONTH_TIMEFRAMES:
+        month = np.datetime64(origin, "s").astype("datetime64[M]")
+        shifted = month + offsets * candles.MONTH_TIMEFRAMES[tf]
+        return shifted.astype("datetime64[s]").astype("int64")
+    return origin + offsets * candles.timeframe_seconds(tf)
+
+
+def _horizon(tf: str, as_of: int | None) -> dict[str, Any]:
+    steps = HORIZON_STEPS[tf]
+    if tf in candles.MONTH_TIMEFRAMES:
+        seconds = None if as_of is None else int(_boundaries(as_of, tf, np.array([steps]))[0]) - as_of
+    else:
+        seconds = steps * candles.timeframe_seconds(tf)
+    horizon = {"timeframe": tf, "horizon_steps": steps, "horizon_seconds": seconds}
+    if tf == "H1":
+        horizon["horizon_hours"] = steps  # Original hourly API.
+    return horizon
+
+
+def unavailable(reason: str, *, tf: str = "H1", as_of: int | None = None, samples: int = 0) -> dict[str, Any]:
+    return {"available": False, "reason": reason, "as_of": as_of, "anchor": None, **_horizon(tf, as_of),
+            "samples": samples, "points": [], "targets": []}
+
+
+def forecast(bars: pd.DataFrame, *, now: int, tf: str = "H1") -> dict[str, Any]:
+    """Measure closing-price ranges and intraperiod touches using only confirmed past candles."""
+    steps = HORIZON_STEPS[tf]
+    as_of = int(candles.opens(pd.Series([int(now)]), tf).iat[0])
+    try:
+        # A replay may contain bars newer than its clock. Even one labelled
+        # closed by the source must wait for the full candle before it is usable.
+        times = pd.to_numeric(bars["time"])
+        frame = candles.validate(bars.loc[times.lt(as_of)], tf)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return unavailable("invalid_history", tf=tf)
+    frame = frame[frame["closed"]]
+    if frame.empty:
+        return unavailable("insufficient_history", tf=tf)
+    latest = int(candles.following(frame["time"].tail(1), tf).iat[0])
+    if latest != as_of:
+        return unavailable("stale", tf=tf, as_of=latest)
+    anchor = float(frame["close"].iat[-1])
+
+    # The base candle precedes the first measured path. Reindexing leaves
+    # missing observations as NaN without stitching across a chart gap.
+    grid = _boundaries(as_of, tf, np.arange(-MAX_SAMPLES * steps - 1, 0))
+    ohlc = frame.set_index("time")[["close", "high", "low"]].reindex(grid).to_numpy(dtype=float)
+    bases = ohlc[:-1:steps, 0]
+    paths = ohlc[1:].reshape(MAX_SAMPLES, steps, 3)
+    valid = np.isfinite(bases) & np.isfinite(paths).all(axis=(1, 2))
+    samples = int(valid.sum())
+    if samples < MIN_SAMPLES:
+        return unavailable("insufficient_history", tf=tf, as_of=as_of, samples=samples)
+
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        relative = paths[valid] / bases[valid, None, None]
+        if not np.isfinite(relative).all() or (relative <= 0).any():
+            return unavailable("invalid_history", tf=tf, as_of=as_of)
+        bands = np.quantile(relative[:, :, 0], list(QUANTILES.values()), axis=0)
+        levels = anchor * bands
+    if not np.isfinite(levels).all() or (levels <= 0).any():
+        return unavailable("invalid_history", tf=tf, as_of=as_of)
+
+    times_ahead = _boundaries(as_of, tf, np.arange(1, steps + 1))
+    points = [{"step": 0, "time": as_of, **dict.fromkeys(QUANTILES, anchor)}]
+    for i, (at, level) in enumerate(zip(times_ahead, levels.T), start=1):
+        points.append({"step": i, "time": int(at), **dict(zip(QUANTILES, map(float, level)))})
+    if tf == "H1":
+        for point in points:
+            point["hour"] = point["step"]
+
+    targets = []
+    terminal = dict(zip(QUANTILES, bands[:, -1]))
+    # Use the same historical relative level that generated the displayed price,
+    # so an exact touch stays inclusive even after scaling by the current anchor.
+    for side, key in (("upper", "p90"), ("lower", "p10")):
+        price = points[-1][key]
+        if side == "upper" and price > anchor:
+            touches = relative[:, :, 1].max(axis=1) >= terminal[key]
+        elif side == "lower" and price < anchor:
+            touches = relative[:, :, 2].min(axis=1) <= terminal[key]
+        else:
+            continue
+        hits = int(touches.sum())
+        targets.append({"side": side, "price": price, "hits": hits, "total": samples, "probability": hits / samples})
+    return {"available": True, "reason": None, "as_of": as_of, "anchor": anchor, **_horizon(tf, as_of),
+            "samples": samples, "points": points, "targets": targets}

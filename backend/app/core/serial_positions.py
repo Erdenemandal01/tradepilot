@@ -19,7 +19,7 @@ class PositionCandidate:
     entry_from: int | None = None
 
 
-def _uncertain_release(signal: sim.SimSignal, outcome: sim.SimResult, bars: pd.DataFrame) -> int | None:
+def uncertain_release(signal: sim.SimSignal, outcome: sim.SimResult, bars: pd.DataFrame) -> int | None:
     """First close proving no possible position is still open, without inventing its P&L."""
     if outcome.uncertain_time is None:
         return None
@@ -89,7 +89,7 @@ def select_positions(
         elif outcome.state == sim.NO_ENTRY:
             free_at = signal.expires_at
         elif outcome.state == sim.UNCERTAIN:
-            release = _uncertain_release(signal, outcome, closed)
+            release = uncertain_release(signal, outcome, closed)
             if release is None:
                 break
             free_at = release

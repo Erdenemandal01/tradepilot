@@ -1529,59 +1529,87 @@ button {
   flex: none;
 }
 
-.positions-legend {
+.positions-status {
   margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
-.position-rules {
-  flex-basis: 100%;
-}
-
-.position-rules summary {
-  cursor: pointer;
-  width: fit-content;
-}
-
-.position-rules table {
-  margin-top: 8px;
-  border-collapse: collapse;
-  text-align: left;
-}
-
-.position-rules caption {
-  text-align: left;
-  padding-bottom: 4px;
-}
-
-.position-rules th,
-.position-rules td {
-  padding: 3px 10px 3px 0;
-}
-
-.swatch-positions,
-.swatch-position-entry,
-.swatch-profit-box,
-.swatch-risk-box {
+.swatch-cone {
   width: 14px;
   height: 10px;
-  border-radius: 2px;
+  background: linear-gradient(to right, #27617c, #62d3ba);
+  clip-path: polygon(0 50%, 100% 0, 100% 100%);
+}
+.range-cone-summary {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-left: 2px solid #62a9ce;
+  background: var(--panel);
+  font-size: 12px;
+}
+.range-cone-summary p { margin: 0; }
+.range-cone-summary .range-cone-guide {
+  margin-top: 5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.range-cone-ranges:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 15px;
+  margin: 5px 0;
+  font-variant-numeric: tabular-nums;
+}
+.cone-band-inner { color: #87e2ce; }
+.cone-band-mid { color: #7dc4e2; }
+.cone-band-outer { color: #92adc6; }
+
+.chart-signal-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 6px;
+}
+
+.chart-signal-strip button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chart-signal-strip button[aria-pressed="true"] { border-color: var(--up); }
+.chart-signal-strip button[data-side="BUY"] strong { color: var(--up); }
+.chart-signal-strip button[data-side="SELL"] strong { color: var(--down); }
+.chart-signal-strip button:disabled { opacity: .65; cursor: default; }
+
+.chart-signal-status {
+  margin: 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chart-signal-status[data-side="BUY"] { color: var(--up); }
+.chart-signal-status[data-side="SELL"] { color: var(--down); }
+
+.signal-overlay-legend:not([hidden]) {
+  display: contents;
 }
 
 .swatch-positions {
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
   background: linear-gradient(to bottom, var(--up) 48%, var(--down) 52%);
-}
-
-.swatch-position-entry {
-  background: rgba(255, 194, 60, 0.42);
-  border-block: 2px solid #ffd16a;
-}
-
-.swatch-profit-box {
-  background: var(--up);
-}
-
-.swatch-risk-box {
-  background: var(--down);
 }
 
 .swatch-buy {

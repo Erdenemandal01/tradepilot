@@ -250,6 +250,7 @@ no server than a half-read build); a missing page answers 404.
 | `POST /api/notify/test` | sends a test email; 409 when SMTP is not configured |
 | `GET /api/outcomes?period=today\|7d\|30d\|all&side=BUY\|SELL\|all&origin=announced\|all&limit=1..200&before=<signal_time>:<id>` | the signal journal's simulated outcomes, see "Signal outcomes"; 422 for another period, side, origin or limit (`origin` defaults to `all`; no `limit`: every row, as before 2026-12-04); 400 `{"detail": {"code": "bad_cursor"}}` for a `before` that is not `<signal_time>:<id>` (see "Pages of rows") |
 | `GET /api/positions` | Long / Short paper positions for the current feed. Only BUY with score +5 or SELL with score −5 can reserve the single slot. The five checks are close vs EMA 200, EMA 20 vs EMA 50, MACD vs its signal line, MACD vs zero, and RSI (14) in the directional zone. An unfilled entry expires. A filled position reserves the slot until a TP or SL touch is confirmed from closed candles. Signals received while occupied are skipped. |
+| `GET /api/timeframe-positions?tf=<interval>` | Six-timeframe chart simulation. `overview` contains the six closed-candle studies. `analysis` contains the selected interval's five votes, direction and EMA points. `observed_at` is the processed M1 close. `current` identifies the shared occupied slot. `signals` contains the selected interval's most recent confirmations, newest first. `latest_signals` maps each of the six intervals to its latest event or null. M1/M5/M15/M30 can return paper position `rows`. H1/H4 return direction signals and empty position rows. |
 | `GET /api/quality?period=all\|30d\|7d\|today&side=all\|BUY\|SELL` | «Дохионы чанар» (2026-12-10): the shadow variant S1 beside the live rule C0, a simulation that is never announced, see "Signal quality"; both default to `all`, 422 for another value; 503 `{"detail": {"code": "journal_unavailable"}}` with `Retry-After: 10` when the journal file cannot be read |
 | `GET /api/swing` | the next-swing view, see "Next swing" |
 | `GET /api/backtest` | the Phase 4 backtest summary, see "Backtest" |
@@ -574,6 +575,12 @@ In the page the chosen timeframe and the starred ones (quick buttons, M15 and
 H1 by default) are kept in the browser's local storage. Choosing quickly is
 safe: every load carries a number and only the newest one may fill the chart,
 and only the newest choice's chart stream is drawn.
+
+## Chart price ranges (`GET /api/range-cone?tf=M1`)
+
+This authenticated endpoint uses the chart interval supplied in `tf` (default `H1`). Each response identifies the source, symbol and interval. On success, `as_of` and `anchor` give the UTC time and price of the latest confirmed close. `samples` counts complete historical paths, `horizon_steps` counts projected candles, and `horizon_seconds` measures the actual time to the endpoint. The points start at step zero and carry their UTC times and closing-price quantiles `p025, p10, p25, p50, p75, p90, p975`. The H1 response retains its original 24-hour fields. Weeks use Monday UTC and calendar projections follow actual month boundaries.
+
+The enabled overlay follows chart interval changes. Its terminal 80% interval supplies the upper and lower targets. Each target reports the number and fraction of paths whose highs or lows reached the corresponding relative level before the horizon elapsed. An unavailable response supplies a reason, including insufficient history or stale data. The forecast draws from historical candles on the active feed and is independent of paper entries. [Horizons and empirical evaluation](reports/2026-12-14-chart-ranges.md)
 
 ## The forecast (`prediction` in `GET /api/state`)
 
@@ -2534,9 +2541,9 @@ On the chart:
     a narrow window).
 
 - Chart layers (2026-12-08, the owner's request from a "9 Smart Money Concepts" roadmap): one row of on / off
-  buttons, `#chart-layers` in «Туршилтын давхарга»: «Бүс» (the analysis zones, on by default as before the row),
+  buttons, `#chart-layers` in «Туршилтын давхарга»: «Бүс» (the analysis zones),
   «Захиалгын блок (OB)», «Үнийн цоорхой (FVG)», «Бүтэц (BOS / CHoCH)», «Хөрвөх чадвар (Liquidity)» and «Идэвхтэй
-  цаг (Kill zone)» (off by default). Each button has `aria-pressed` and its choice is kept in this browser as
+  цаг (Kill zone)». Each layer starts off and remembers the user's selection. Each button has `aria-pressed` and its choice is kept in this browser as
   '1' / '0' under `tradepilot.chart.layer.<zones|ob|fvg|structure|liquidity|killzones>`; on a phone the buttons
   sit two to a row. A view only: nothing here touches the signal card, the rule, SL / TP, a notification, the
   journal or the tab title; SMC is popular but unproven (docs/reports/2026-12-08-smc-research.md: no SMC rule
@@ -2777,7 +2784,8 @@ again at once.
 - The two tabs follow the ARIA tabs pattern: Left / Right move to the previous /
   next tab (wrapping), Home to the first, End to the last; the chosen tab is
   selected and focused, the other is out of the Tab order.
-- Signal markers of one swing (the same `leg_id`) are one marker «BUY ×3 ▸»; a
+- The six timeframe buttons show the latest confirmed signal in each interval. An arrow marks its qualifying candle (`candle_time`, UTC open). The selected signal text uses the decision time (`signal_time`, UTC close). On entry intervals a new qualifying episode produces a signal even when another position occupies the shared slot. The Long/Short switch controls the position boxes. The client identifies imported signals from the previous M15 strategy by `origin: "legacy_m15"`. Hourly and four-hour direction signals carry `origin: "trend"` and use the five checks on their own closed candles.
+- When inspecting the announced journal, signal markers of one swing (the same `leg_id`) are one marker «BUY ×3 ▸»; a
   click on it opens it into «BUY 1/3 ▾», «2/3», «3/3», and a click on one of those
   closes it. A signal without a known leg is its own marker.
 - «Дэлгэц дүүргэх»: the Fullscreen API on the chart block; refused, absent

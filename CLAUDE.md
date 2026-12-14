@@ -73,9 +73,10 @@ Signals only. Full plan: docs/PLAN.md.
 - Python 3.11+, type hints, small pure functions.
 - Times are UTC Unix seconds everywhere.
 - Lightweight Charts v5 API: chart.addSeries(CandlestickSeries, ...), createSeriesMarkers(...).
-- The chart's timeframe (M1 to MN12, backend/app/chart.py, core/candles.resample) is a view
-  only: signals stay on M15 with the H1 filter. Longer candles are built from real shorter
-  ones, never over a hole. No forecast is drawn unless a real prediction output exists.
+- Chart selection (M1 to MN12, backend/app/chart.py) changes the view. Announced signals use M15
+  with the H1 filter. The chart paper account evaluates M1/M5/M15/M30 for entries with one slot per feed.
+  M30/H1/H4 confirm the faster entries, and H1/H4 confirm M30. Longer candles require real shorter
+  candles across the full bucket. A forecast is drawn only for a real prediction output.
 - The forecast (core/forecast.py, backend/app/forecast.py) is shown beside the signals and never
   creates, flips, blocks or grades one. It is shown only from a fitted model file and always with
   its measured walk-forward record; when that record is no better than the baseline, say so.
@@ -90,7 +91,8 @@ Signals only. Full plan: docs/PLAN.md.
   ?v=<build> links, <meta name="tp-build"> and /api/state "build"; another build's ?v gets 404 other_build;
   Cache-Control no-store everywhere. Restart after any page change in the order stop, check out, start. A /static
   link in a page must be a plain src or href="/static/<path>". The page shows a reload banner, never reloads itself.
-- TRADEPILOT_SIGNAL_TIMEFRAME is M15 only (Settings validator); the chart interval stays a view.
+- TRADEPILOT_SIGNAL_TIMEFRAME sets the M15 announced-signal feed. GET /api/timeframe-positions
+  exposes each of the six chart studies and the selected interval's simulated entries.
 - GET /api/outcomes: limit (1-200) and before ("<signal_time>:<id>", newest first) page only the rows; stats,
   stats_by_origin {live, late, replay}, rows_total and shadow cover every filtered row. The page shows each origin
   apart (never one blended win rate) and never draws a row of another feed. MT5 readings count per

@@ -23,6 +23,7 @@ import math
 from dataclasses import dataclass, replace
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from backend.app.core import indicators
@@ -178,6 +179,60 @@ def score_conditions(
         rsi_zone(rsi, params),
     )
     return tuple(Condition(id=cid, value=value) for cid, value in zip(CONDITION_IDS, values))
+
+
+def _compare(a: np.ndarray, b: np.ndarray | float) -> np.ndarray:
+    """``signal.compare`` for whole columns: +1, 0 or -1, NaN where a side is unknown."""
+    a = np.asarray(a, dtype=float)
+    b = np.broadcast_to(np.asarray(b, dtype=float), a.shape)
+    difference = a - b
+    tolerance = np.maximum(1e-9 * np.maximum(np.abs(a), np.abs(b)), 1e-9)
+    value = np.where(np.abs(difference) <= tolerance, 0.0, np.sign(difference))
+    return np.where(np.isfinite(difference), value, np.nan)
+
+
+def rule_series(frame: pd.DataFrame, params: SignalParams) -> dict[str, np.ndarray]:
+    """The rule of ``signal.evaluate`` on every row at once, with the indicators it uses.
+
+    ``score`` and the conditions are NaN where ``evaluate`` would give no
+    score: before ``min_bars`` candles, or while an indicator is warming up.
+    """
+    close = frame["close"].astype(float)
+    macd = indicators.macd(close, params.macd_fast, params.macd_slow, params.macd_signal)
+    out = {
+        "close": close.to_numpy(),
+        "ema_fast": indicators.ema(close, params.ema_fast).to_numpy(),
+        "ema_mid": indicators.ema(close, params.ema_mid).to_numpy(),
+        "ema_slow": indicators.ema(close, params.ema_slow).to_numpy(),
+        "macd": macd["macd"].to_numpy(),
+        "macd_signal": macd["signal"].to_numpy(),
+        "macd_hist": macd["hist"].to_numpy(),
+        "rsi": indicators.rsi(close, params.rsi_period).to_numpy(),
+        "atr": indicators.atr(
+            frame["high"].astype(float), frame["low"].astype(float), close, params.atr_period
+        ).to_numpy(),
+    }
+    rsi = out["rsi"]
+    zone = np.where(
+        (rsi > params.rsi_mid) & (rsi < params.rsi_upper),
+        1.0,
+        np.where((rsi > params.rsi_lower) & (rsi < params.rsi_mid), -1.0, 0.0),
+    )
+    conditions = np.column_stack(
+        [
+            _compare(out["close"], out["ema_slow"]),
+            _compare(out["ema_fast"], out["ema_mid"]),
+            _compare(out["macd"], out["macd_signal"]),
+            _compare(out["macd"], 0.0),
+            np.where(np.isfinite(rsi), zone, np.nan),
+        ]
+    )
+    known = (np.arange(len(frame)) >= params.min_bars - 1) & np.isfinite(conditions).all(axis=1)
+    known &= np.isfinite(out["atr"])
+    conditions[~known] = np.nan
+    out["conditions"] = conditions
+    out["score"] = conditions.sum(axis=1)
+    return out
 
 
 def classify(score: int, params: SignalParams | None = None) -> str:

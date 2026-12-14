@@ -1,6 +1,6 @@
 """The chart layers on «Шууд самбар» (2026-12-08, the owner's "9 Smart Money Concepts" roadmap): view-only drawings.
 
-One row of on / off buttons in «Туршилтын давхарга»: «Бүс» (the analysis zones, on by default as before), «Захиалгын
+One row of on / off buttons in «Туршилтын давхарга»: «Бүс» (the analysis zones), «Захиалгын
 блок (OB)», «Үнийн цоорхой (FVG)», «Бүтэц (BOS / CHoCH)», «Хөрвөх чадвар (Liquidity)» and «Идэвхтэй цаг (Kill zone)»
 (off by default; Mongolian words, the SMC term in brackets), each remembered in this browser, with a legend line per
 layer that is on and a note that says what is drawn. The new layers draw from the same GET
@@ -221,7 +221,7 @@ def test_the_toggle_row_sits_in_the_experimental_layer_group_with_a_note_and_a_l
     assert TREE.by_id("ema-toggle")["parents"][-2] is group and TREE.by_id("ema-toggle")["parents"][-1] is not row
     buttons = [n for n in TREE.nodes if n["tag"] == "button" and row in n["parents"]]
     assert [(b["attrs"]["id"], b["attrs"]["data-layer"], " ".join(b["text"].split()), b["attrs"]["aria-pressed"]) for b in buttons] == [
-        (f"layer-{i}", i, NAMES[i], "true" if i == "zones" else "false") for i in LAYER_IDS]
+        (f"layer-{i}", i, NAMES[i], "false") for i in LAYER_IDS]
     for b in buttons:
         assert b["attrs"]["type"] == "button" and "tool-btn" in b["attrs"]["class"].split() and "style" not in b["attrs"]
         assert b["attrs"]["aria-describedby"] == "layer-note"
@@ -238,13 +238,13 @@ def test_the_toggle_row_sits_in_the_experimental_layer_group_with_a_note_and_a_l
     layers = re.findall(r"\['(\w+)', '([^']+)', (true|false)\]", js_part("LAYERS"))
     assert [(f"layer-{i}", name, "true" if on == "true" else "false") for i, name, on in layers] == [
         (b["attrs"]["id"], " ".join(b["text"].split()), b["attrs"]["aria-pressed"]) for b in buttons]
-    # The note says what is drawn; a legend line per layer that is on («Бүс» on before the script runs, as by default).
+    # Legends start hidden and can be shown independently by choosing a layer.
     note = TREE.by_id("layer-note")
     assert note["tag"] == "p" and "tool-note" in note["attrs"]["class"] and "hidden" not in note["attrs"]
-    assert "hidden" not in TREE.by_id("layer-legend")["attrs"]
+    assert "hidden" in TREE.by_id("layer-legend")["attrs"]
     for ident in LAYER_IDS:
         line = TREE.by_id(f"layer-legend-{ident}")
-        assert ("hidden" in line["attrs"]) is (ident != "zones"), ident
+        assert "hidden" in line["attrs"], ident
         words = " ".join(line["text"].split())
         assert words.endswith(VIEW_ONLY), ident
         assert any("layer-legend-text" in n["attrs"].get("class", "") for n in TREE.nodes if line in n["parents"]), ident
@@ -297,7 +297,7 @@ def test_each_toggle_has_its_default_is_remembered_and_says_so_in_aria_pressed_i
         "function snap() { return { pressed: buttons(), legend: legend(), store: layerStore(), zonesOn: analysisChart.zonesOn,\n"
         "  pref: Object.assign({}, layerPref), note: note() }; }\n"
         "syncLayers(); out.boot = snap();\n"
-        "toggleLayer('ob'); out.ob = snap();\n"
+        "toggleLayer('zones'); toggleLayer('ob'); out.ob = snap();\n"
         "toggleLayer('zones'); out.zonesOff = snap();\n"
         "toggleLayer('ob'); out.allOff = snap();\n"
         "toggleLayer('toString'); toggleLayer('__proto__'); toggleLayer('nothing'); out.unknown = snap();\n"
@@ -306,14 +306,14 @@ def test_each_toggle_has_its_default_is_remembered_and_says_so_in_aria_pressed_i
     )
     got = run_node(tmp_path, "smc_toggles.js", script)
     off = {i: "false" for i in LAYER_IDS}
-    # Nothing kept: «Бүс» on (as before the row), every new layer off; nothing written to the browser's storage.
+    # A fresh chart shows just the position overlay until the reader selects extra layers.
     boot = got["boot"]
-    assert boot["pressed"] == {**off, "zones": "true"} and boot["store"] == {} and boot["zonesOn"] is True
-    assert boot["legend"] == {"all": True, "smc": False, **{i: i == "zones" for i in LAYER_IDS}}
-    assert boot["note"] == "Давхарга: шинжилгээ ачаалж байна"
+    assert boot["pressed"] == off and boot["store"] == {} and boot["zonesOn"] is False
+    assert boot["legend"] == {"all": False, "smc": False, **{i: False for i in LAYER_IDS}}
+    assert boot["note"] == "Шинжилгээний давхарга бүгд унтраалттай"
     # On: remembered as '1', pressed, its legend line and the SMC line shown.
     ob = got["ob"]
-    assert ob["pressed"] == {**off, "zones": "true", "ob": "true"} and ob["store"] == {"ob": "1"}
+    assert ob["pressed"] == {**off, "zones": "true", "ob": "true"} and ob["store"] == {"ob": "1", "zones": "1"}
     assert ob["legend"] == {"all": True, "smc": True, **{i: i in ("zones", "ob") for i in LAYER_IDS}}
     # «Бүс» off: remembered as '0', the zones primitive told so.
     zones_off = got["zonesOff"]
@@ -345,7 +345,7 @@ def test_the_choices_come_back_after_a_reload_in_node(tmp_path):
 
 
 def test_every_layer_draws_from_a_sample_answer_in_node(tmp_path):
-    script = smc_script() + (
+    script = smc_script({"zones": "1"}) + (
         "const out = {};\n"
         "syncLayers();\n"
         f"analysisJob.data = analysisAnswer({json.dumps(smc_answer())}, '1h');\n"
@@ -361,7 +361,7 @@ def test_every_layer_draws_from_a_sample_answer_in_node(tmp_path):
         "process.stdout.write(JSON.stringify(out));\n"
     )
     got = run_node(tmp_path, "smc_draw.js", script)
-    # Only «Бүс» on (the default): the answer's SMC parts are not drawn at all.
+    # Only «Бүс» was enabled: the answer's other SMC layers stay hidden.
     assert got["offBelow"] == [] and got["offAbove"] == [] and got["offNote"] == "Давхарга (M15): Бүс 3"
     assert got["zorder"] == ["bottom", "normal"]  # boxes and bands under the candles, lines and marks over them
     assert got["redraws"] >= 1 and got["noChange"] == 0
@@ -435,7 +435,7 @@ def test_every_layer_draws_from_a_sample_answer_in_node(tmp_path):
 
 
 def test_each_layer_draws_only_its_own_part_and_nothing_when_off_in_node(tmp_path):
-    script = smc_script() + (
+    script = smc_script({"zones": "1"}) + (
         "const out = {};\n"
         "syncLayers();\n"
         f"analysisJob.data = analysisAnswer({json.dumps(smc_answer())}, '1h');\n"
@@ -465,7 +465,7 @@ def test_each_layer_draws_only_its_own_part_and_nothing_when_off_in_node(tmp_pat
 
 
 def test_nothing_is_drawn_until_the_server_sends_the_layers_and_a_failure_is_never_none_in_node(tmp_path):
-    script = smc_script() + (
+    script = smc_script({"zones": "1"}) + (
         "const out = {};\n"
         "syncLayers(); turnOn(['ob', 'fvg', 'structure', 'liquidity', 'killzones']);\n"
         "out.loading = note();\n"
@@ -510,7 +510,7 @@ def test_a_wrong_shape_costs_only_that_part_and_a_canvas_failure_never_reaches_t
            "breaks": [None, 3, "a", {}, {"kind": "bos", "direction": "up", "level": 1, "time": t(5), "known_at": t(6)}],
            "liquidity": [{"side": "buy"}, {"side": "buy", "price": 4240.0, "kind": "round_number", "known_at": t(5)}],
            "sweeps": [{"side": "sell", "level": 4180.0, "extreme": 4180.0, "time": t(5), "known_at": t(6)}]}
-    script = smc_script() + (
+    script = smc_script({"zones": "1"}) + (
         "const out = {};\n"
         "syncLayers(); turnOn(['ob', 'fvg', 'structure', 'liquidity', 'killzones']);\n"
         f"analysisJob.data = analysisAnswer({json.dumps(smc_answer(smc=bad, kill_zones='soon'))}, '1h');\n"
@@ -543,7 +543,7 @@ def test_moments_in_a_closed_market_hole_are_placed_between_candles_as_the_libra
         kill_zones=[{"name": "london", "start": t(12), "end": t(18)}, {"name": "new_york", "start": t(5), "end": t(25)}])
     m15 = next(r for r in hole["timeframes"] if r["tf"] == "M15")
     m15["zones"] = [zone("bullish", 4195.0, 4199.0, 9), zone("bearish", 4225.0, 4228.0, 2, "broken", 15)]
-    script = smc_script() + (
+    script = smc_script({"zones": "1"}) + (
         "chart.api = { timeScale: function () { return { logicalToCoordinate: function (l) { return Number.isInteger(l) ? l * 7 : 0; } }; } };\n"
         "chart.bars = []; chart.index = new Map();\n"
         "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30].forEach(function (i, at) {\n"
@@ -582,7 +582,7 @@ def test_kill_zone_edges_inside_a_candle_are_placed_by_their_share_of_the_slot_o
     kill = [k.to_dict() for k in core_smc.kill_zones(day, day + 86400)]
     assert [((k["start"] - day) / 3600, (k["end"] - day) / 3600) for k in kill] == [(1, 5), (7, 10), (12, 15)]
     m45 = 2700
-    script = smc_script() + (
+    script = smc_script({"zones": "1"}) + (
         # The library's integer-only scale (a fraction gives 0), 20 px a slot; 32 M45 candles from 00:00 UTC.
         "chart.api = { timeScale: function () { return { logicalToCoordinate: function (l) { return Number.isInteger(l) ? l * 20 : 0; } }; } };\n"
         "chart.bars = []; chart.index = new Map();\n"
@@ -615,7 +615,7 @@ def test_the_page_keeps_the_whole_kill_zone_timetable_the_answer_sends_in_node(t
     day = T0 - 8 * 3600
     kill = [k.to_dict() for k in core_smc.kill_zones(day - 63 * 86400, day + 2 * 86400)]
     assert 120 < len(kill) <= 240
-    script = smc_script() + (
+    script = smc_script({"zones": "1"}) + (
         "chart.tf = 'H1'; chart.loadedTf = 'H1';\n"
         "syncLayers(); toggleLayer('zones'); toggleLayer('killzones');\n"
         f"analysisJob.data = analysisAnswer({json.dumps(smc_answer(kill_zones=kill))}, '1h');\n"
@@ -628,7 +628,7 @@ def test_the_page_keeps_the_whole_kill_zone_timetable_the_answer_sends_in_node(t
 
 
 def test_a_row_click_says_when_the_zones_layer_is_off_and_follows_the_toggle_in_node(tmp_path):
-    script = smc_script() + (
+    script = smc_script({"zones": "1"}) + (
         "const out = {};\n"
         "syncLayers();\n"
         f"analysisJob.data = analysisAnswer({json.dumps(answer())}, '1h');\n"
@@ -651,7 +651,7 @@ def test_a_row_click_says_when_the_zones_layer_is_off_and_follows_the_toggle_in_
 def test_a_failing_step_of_the_zones_sync_never_leaves_the_old_intervals_layers_in_node(tmp_path):
     # The layers follow syncAnalysisZones (afterSync). Before the fix a throw earlier in it (the row highlight, its
     # message, the levels) skipped them, and the old interval's items were drawn at the new interval's places.
-    script = smc_script() + (
+    script = smc_script({"zones": "1"}) + (
         "const out = {};\n"
         "const caught = [];\n"
         "syncLayers(); turnOn(['ob', 'structure']);\n"
@@ -699,7 +699,7 @@ def test_the_wiring_follows_the_panels_answer_and_never_asks_or_touches_the_sign
     assert sync.index("    try {\n") < sync.index("    } finally {\n") < sync.index(
         "      if (analysisChart.afterSync) {\n        safe(analysisChart.afterSync);")
     assert "analysisChart.afterSync = syncSmcLayers;" in js_part("syncLayers")
-    assert "zonesOn: true," in js_part("analysisChart") and "afterSync: null," in js_part("analysisChart")
+    assert "zonesOn: false," in js_part("analysisChart") and "afterSync: null," in js_part("analysisChart")
     assert "analysisChart.zonesOn ? hot : null" in js_part("updateAnalysisLevels")
     # The primitive draws on the canvas only and never throws into the chart; the canvas state is always restored.
     assert "chart.series.attachPrimitive(smcChart.primitive);" in js_part("initSmcLayers")
@@ -713,7 +713,7 @@ def test_the_wiring_follows_the_panels_answer_and_never_asks_or_touches_the_sign
                        "chart.tf =", "createPriceLine", "Forecast", "forecast", "syncEma", "emaPref", "journal"):
             assert banned not in body, (name, banned)
     assert not re.search(r"[сС]игнал", "".join(js_part(name) for name in SMC_PARTS))
-    # The analysis tests still run their parts without the layer code (zones on by default, no hook).
+    # The analysis tests can run their parts independently of the layer controls.
     assert "syncAnalysisZones" in ANALYSIS_PARTS and "analysisChart" in ANALYSIS_PARTS
 
 
