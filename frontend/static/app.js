@@ -159,9 +159,9 @@
   // measured record is no better than "the price stays where it is".
   const FORECAST_COLOR = {
     line: '#a68aff', // purple dashed: the experimental forecast and nothing else
-    band: 'rgba(166, 138, 255, 0.40)',
-    lineDim: 'rgba(166, 138, 255, 0.70)', // dimmer than the full line, still clearer than its band
-    bandDim: 'rgba(166, 138, 255, 0.22)',
+    band: 'rgba(166, 138, 255, 0.60)',
+    lineDim: 'rgba(166, 138, 255, 0.84)', // dimmer than the full line, still clearer than its band
+    bandDim: 'rgba(166, 138, 255, 0.38)',
   };
   const FORECAST_TF = 'M15'; // the forecast exists on this timeframe only and is never converted
   const FORECAST_LATE_S = 120; // a forecast whose next candle is this long overdue is not shown
@@ -248,6 +248,8 @@
 
   const chart = {
     api: null,
+    cleanView: false,
+    coneSteps: 0,
     series: null,
     markers: null,
     volume: null, // the volume bars under the candles (their own price scale at the bottom)
@@ -2708,6 +2710,7 @@
         rightPriceScale: { borderColor: COLOR.border, scaleMargins: { top: 0.1, bottom: 0.22 } },
         timeScale: {
           borderColor: COLOR.border,
+          lockVisibleTimeRangeOnResize: true,
           timeVisible: true,
           secondsVisible: false,
           rightOffset: 4,
@@ -2787,6 +2790,7 @@
         // while the chart had no size goes in when it has one.
         chart.api.timeScale().subscribeVisibleLogicalRangeChange(function () {
           safe(onViewRangeChange);
+          safe(renderHistoryWindow);
         });
         chart.api.timeScale().subscribeSizeChange(function () {
           safe(onChartSize);
@@ -3480,7 +3484,7 @@
   // ----- «Харах хүрээ»: how much of the loaded candles is in view, apart from the interval
 
   /*
-   * «Харах хүрээ» (6 цаг / 1 өдөр / 2 өдөр / 5 өдөр / Бүгд) only sets the visible range over the candles
+   * History presets only set the visible range over the candles
    * already loaded: it never asks the server for anything and never changes the interval (chart.tf).
    * The choice is kept in this browser and put back after an interval change and after a fresh load
    * (startView). An option the loaded candles cannot hold is off, with the reason in words. A zoom by
@@ -3488,6 +3492,8 @@
    * «Шууд ханш руу» keeps the width too.
    */
   const RANGES = [
+    ['30m', '30 мин', 1800],
+    ['1h', '1 цаг', 3600],
     ['6h', '6 цаг', 6 * 3600],
     ['1d', '1 өдөр', 86400],
     ['2d', '2 өдөр', 2 * 86400],
@@ -3541,6 +3547,7 @@
 
   /* '25 цаг', '5.2 өдөр': a span in words, rounded down (never more than the candles hold). */
   function spanWords(seconds) {
+    if (seconds < 3600) return Math.max(1, Math.floor(seconds / 60)) + ' мин';
     if (seconds < 2 * 86400) {
       return Math.max(1, Math.floor(seconds / 3600)) + ' цаг';
     }
@@ -3591,7 +3598,10 @@
     if (!isNum(from) || !isNum(to)) {
       return null;
     }
-    return { from: from - 0.5, to: to + RANGE_RIGHT_GAP };
+    // Projected closes have their own slots. Preserve the requested number of real candles.
+    const steps = Math.max(chart.coneSteps || 0, chart.slotsKey ? FORECAST_POINTS : 0);
+    const extra = steps ? steps + (bars[last].closed === false ? 0 : 1) + 2 : RANGE_RIGHT_GAP;
+    return { from: from - 0.5, to: to + extra };
   }
 
   /*
@@ -3655,6 +3665,7 @@
       announce(button.title); // off on this interval: the reason, and nothing changes
       return;
     }
+    fs.held = null;
     viewRange.choice = id;
     writeStore(STORE.range, id);
     if (!applyViewRange()) {
@@ -3713,7 +3724,29 @@
     }
   }
 
-  /* The buttons (pressed: the choice, unless zoomed by hand; off: with the reason), «Гараар» and the note. */
+  // Show candle times only. Future slots and empty space added by panning are excluded.
+  function renderHistoryWindow() {
+    const node = $('range-window');
+    const bars = chart.bars;
+    const visible = chart.api && chart.loadedTf === chart.tf && bars.length && chart.api.timeScale().getVisibleRange();
+    if (!visible || !isNum(visible.from) || !isNum(visible.to)) {
+      setText(node, '');
+      return;
+    }
+    const last = bars[bars.length - 1];
+    const from = Math.max(visible.from - chart.shift, bars[0].time);
+    const to = Math.min(visible.to - chart.shift, last.time);
+    if (from > to) {
+      setText(node, '');
+      return;
+    }
+    const end = Math.min(nextOpen(to, chart.tf), nowSeconds());
+    const sameDay = dayIndex(from) === dayIndex(end);
+    const format = sameDay ? fmtClock : tfSeconds(chart.tf) >= 86400 ? fmtDate : fmtDateTime;
+    setText(node, format(from) + '–' + format(end) + ' ' + tzText());
+    node.title = 'Харагдаж буй лаанууд · ' + fmtDateTime(from) + ' – ' + fmtDateTime(end) + ' ' + tzText();
+  }
+
   function renderViewRange() {
     const group = $('range-pick');
     if (!group) {
@@ -3729,7 +3762,7 @@
         continue;
       }
       const limit = rangeLimit(id, reach);
-      let title = row[1] + ' харах: ачаалсан лаан дээр, дахин ачаалахгүй';
+      let title = id === 'all' ? 'Ачаалсан бүх лааг харах' : 'Өмнөх лаанууд · ' + row[1];
       if (limit === 'long') {
         long.push(row[1]);
         title = 'Ачаалсан ' + chart.tf + ' түүх ' + spanWords(reach.span) + ': ' + row[1] + ' багтахгүй';
@@ -3737,9 +3770,22 @@
         short.push(row[1]);
         title = row[1] + ' нь ' + chart.tf + ' интервалд ' + RANGE_MIN_CANDLES + ' лаа ч хүрэхгүй';
       }
-      button.setAttribute('aria-pressed', !viewRange.manual && id === viewRange.choice ? 'true' : 'false');
+      button.setAttribute('aria-pressed', String(!viewRange.manual && id === rangeShown(viewRange.choice, reach)));
       button.setAttribute('aria-disabled', limit ? 'true' : 'false');
+      button.hidden = Boolean(limit);
       button.title = title;
+    }
+    const compact = $('range-compact');
+    if (compact) {
+      for (const [id, label] of RANGES) {
+        let option = compact.querySelector('[value="' + id + '"]');
+        if (!option) {
+          option = new Option(label, id);
+          compact.add(option);
+        }
+        option.disabled = option.hidden = Boolean(rangeLimit(id, reach));
+      }
+      compact.value = viewRange.manual ? '' : rangeShown(viewRange.choice, reach) || '';
     }
     show($('range-state'), viewRange.manual);
     const parts = [];
@@ -3759,6 +3805,7 @@
     const note = $('range-note');
     setText(note, parts.join(' '));
     show(note, parts.length > 0);
+    renderHistoryWindow();
   }
 
   /* Signals belong to their confirming candle. In the announced journal view, group
@@ -3772,9 +3819,19 @@
     chart.groupSpots = new Map();
     const signalTf = SIGNAL_INTERVALS.includes(tf);
     const data = signalTf ? chartPositionData() : null;
+    // Five matching indicators describe the market. The selective chart marks only
+    // plans that also passed the filter and actually obtained the shared paper slot.
+    const strict = data?.selectiveOnly || state.tick?.selective_only || state.snap?.selective_only;
+    const admitted = new Set();
+    if (strict && data) {
+      for (const entry of data.entries) {
+        if (entry.qualified) admitted.add(entry.picked.side + '|' + entry.picked.time);
+      }
+    }
     const confirmed = [];
     const marked = new Set();
     for (const signal of data ? data.signals : []) {
+      if (strict && !admitted.has(signal.side + '|' + signal.signal_time)) continue;
       const bar = chart.bars[chart.index.get(signal.candle_time)];
       if (!bar || bar.closed === false) continue;
       const label = signal.side + (signal.origin === 'trend' ? ' чиглэл' : signal.origin === 'legacy_m15' ? ' · M15/H1' : '');
@@ -3783,7 +3840,7 @@
       confirmed.push({side: signal.side, time: signal.signal_time});
     }
     let log = [];
-    const journal = !positionsOn && tf === state.timeframe && chart.bars.length &&
+    const journal = !strict && !positionsOn && tf === state.timeframe && chart.bars.length &&
       (!signalTf || (data && focus.original && !focus.serialMissing));
     if (journal) {
       log = state.snap && Array.isArray(state.snap.log) ? state.snap.log : [];
@@ -3861,10 +3918,11 @@
         out.push(markerOf(item.at, item.side, item.text, item.id, 1));
       }
     }
-    if (!positionsOn && (journal || data) && focus.original) {
+    if (!positionsOn && (journal || data) && focus.original && !chart.cleanView) {
       log = log.concat(confirmed);
       for (const marker of focusMarkers(log)) {
-        if (marker.id !== 'focus:signal' || !marked.has(focus.row.side + '|' + (marker.time - chart.shift))) out.push(marker);
+        if (marker.id === 'focus:signal' && (strict || marked.has(focus.row.side + '|' + (marker.time - chart.shift)))) continue;
+        out.push(marker);
       }
     }
     out.sort(function (a, b) { return a.time - b.time; });
@@ -3963,7 +4021,7 @@
     chart.series.attachPrimitive({
       attached: function (params) { positionUpdate = params.requestUpdate; },
       autoscaleInfo: function (from, to) {
-        if (!positionsOn || !chart.bars.length) return null;
+        if (chart.cleanView || !positionsOn || !chart.bars.length) return null;
         const row = positionOverlayRows().find(item => item.detail);
         if (!row || row.end < chart.bars[0].time) return null;
         const scale = chart.api.timeScale();
@@ -4122,6 +4180,7 @@
 
   function drawPositionOverlay(target, labels) {
     labels.length = 0;
+    if (chart.cleanView) return;
     if (!positionsOn || !ENTRY_INTERVALS.includes(chart.tf) || !chart.series || !chart.api || !chart.bars.length || chart.loadedTf !== chart.tf) {
       return;
     }
@@ -4151,7 +4210,7 @@
     }
     const card = state.tick && state.tick.card;
     const on =
-      !positionsOn && chart.tf === state.timeframe && card && card.kind === 'signal' && isNum(card.tp) && isNum(card.sl) && isNum(card.zone_low) && isNum(card.zone_high);
+      !chart.cleanView && !positionsOn && chart.tf === state.timeframe && card && card.kind === 'signal' && isNum(card.tp) && isNum(card.sl) && isNum(card.zone_low) && isNum(card.zone_high);
     const key = on ? [card.time, card.side, card.tp, card.sl, card.zone_low, card.zone_high].join('|') : '';
     if (key === chart.linesKey) {
       return;
@@ -4677,6 +4736,7 @@
   }
 
   function plotRangeCone(data) {
+    chart.coneSteps = data ? data.horizon_steps : 0;
     if (!rangeCone.slots) {
       if (!data || !chart.api || !chart.series) return;
       initRangeCone();
@@ -4707,10 +4767,13 @@
       const end = scale.timeToIndex(toChartTime(data.points[steps].time), false);
       if (isNum(end)) {
         // A two-candle projection needs a closer view than a thirty-candle one.
-        const width = Math.max(steps + 6, Math.min(Math.max(9, steps * 4), previous.to - previous.from));
+        const minWidth = scale.width() < 460 ? 9 : 18;
+        const width = Math.max(steps + 6, Math.min(Math.max(minWidth, steps * 4), previous.to - previous.from));
         const right = end + (steps < 4 ? 1 : 2);
+        const choice = viewRange.choice && !viewRange.manual && rangeShown(viewRange.choice, rangeReach());
+        const preset = choice && rangeLogical(choice, scale);
         rangeCone.priorRange = previous;
-        rangeCone.coneRange = {from: right - width, to: right};
+        rangeCone.coneRange = preset || {from: right - width, to: right};
         scale.setVisibleLogicalRange(rangeCone.coneRange);
         rangeCone.focusNext = false;
       }
@@ -4756,11 +4819,18 @@
         status = 'Хамгийн сүүлд хаагдсан лааны хүрээг хүлээж байна.';
       } else {
         drawn = data;
-        status = 'Төгсөх цаг ' + fmtDateTime(data.points[data.horizon_steps].time) + ' ' + tzText() +
-          ' · ' + data.samples + ' түүхэн цонхоор тооцов';
+        status = fmtDateTime(data.as_of) + ' → ' + fmtDateTime(data.points[data.horizon_steps].time) + ' ' + tzText() +
+          ' · ' + data.samples + ' үеийн хөдөлгөөнөөр тооцов';
       }
     }
     plotRangeCone(drawn);
+    const until = $('cone-until');
+    show(until, Boolean(drawn));
+    if (drawn) {
+      const endTime = drawn.points[drawn.horizon_steps].time;
+      const word = drawn.horizon_seconds >= 86400 ? fmtDateTime(endTime).slice(5) : fmtDateTime(endTime).slice(-5);
+      setText(until, '→ ' + word);
+    }
     setText($('range-cone-status'), on ? tf + ' · ' + label + ' · ' + status : '');
     show($('range-cone-ranges'), Boolean(drawn));
     show($('range-cone-targets'), Boolean(drawn && drawn.targets.length));
@@ -4818,6 +4888,12 @@
   const forecastPref = { on: readStore(STORE.forecast) === '1' };
 
   function toggleForecast() {
+    if (chart.cleanView && chart.tf !== FORECAST_TF && tfSupported(FORECAST_TF)) {
+      forecastPref.on = true;
+      writeStore(STORE.forecast, '1');
+      pickTimeframe(FORECAST_TF);
+      return;
+    }
     forecastPref.on = !forecastPref.on;
     writeStore(STORE.forecast, forecastPref.on ? '1' : '0');
     safe(syncForecast);
@@ -4845,10 +4921,10 @@
     // line is only four candles long, and dashes alone are easy to miss.
     const line = Object.assign({}, base, {
       color: FORECAST_COLOR.line,
-      lineWidth: 2,
+      lineWidth: 3,
       lineStyle: LWC.LineStyle.Dashed,
       pointMarkersVisible: true,
-      pointMarkersRadius: 2.5,
+      pointMarkersRadius: 3.5,
     });
     chart.forecast = {
       // Never drawn. It only keeps the time axis four candles ahead (syncForecastSlots).
@@ -4869,7 +4945,7 @@
     });
   }
 
-  /* Open times of the candles a forecast made now is about: the forming candle and the three after it. */
+  /* Match the cone's wall-clock axis: the last confirmed close, then the next four close times. */
   function forecastSlots() {
     if (chart.tf !== FORECAST_TF || chart.loadedTf !== FORECAST_TF || chart.bars.length === 0) {
       return null;
@@ -4877,7 +4953,7 @@
     const last = chart.bars[chart.bars.length - 1];
     const first = last.closed === false ? last.time : last.time + STEP[FORECAST_TF];
     const out = [];
-    for (let i = 0; i < FORECAST_POINTS; i += 1) {
+    for (let i = 0; i <= FORECAST_POINTS; i += 1) {
       out.push(first + i * STEP[FORECAST_TF]);
     }
     return out;
@@ -5054,14 +5130,14 @@
     const bars = chart.bars;
     const last = bars[bars.length - 1];
     const closed = last.closed === false ? bars[bars.length - 2] : last;
-    if (!closed || closed.closed === false || closed.time + STEP[FORECAST_TF] !== p.made_at) {
+    if (!closed || closed.closed === false || closed.time + STEP[FORECAST_TF] !== p.made_at || closed.close !== p.base_price) {
       return off('waiting');
     }
     if (last.closed === false && last.time !== p.made_at) {
       return off('waiting');
     }
     const now = estimatedNow();
-    if (now !== null && now > p.made_at + STEP[FORECAST_TF] + FORECAST_LATE_S) {
+    if (now !== null && (now < p.made_at || now > p.made_at + STEP[FORECAST_TF] + FORECAST_LATE_S)) {
       return off('waiting'); // the next candle is long overdue: this forecast belongs to the past
     }
     return { kind: 'drawn', p: p, skill: skill };
@@ -5135,24 +5211,19 @@
   /*
    * The first place where the word is clear of every TP / SL box: the last point, then the ones
    * before it, each first on the side the line does not come from, then the line's start (the
-   * close it was made from), first on the side away from the signal's arrows. Without a signal
-   * (no TP / SL on the chart): the last point. When no place is clear, or the
-   * chart cannot say where things are, the last point on the side with more room before the next
-   * TP or SL line (in price).
+   * close it was made from), first on the side away from the signal's arrows. If zooming or
+   * panning leaves no space for a complete word, the four closes remain in the preview.
    */
   function forecastWordPlace(p) {
     const points = p.points;
     const end = points[points.length - 1];
     const down = end.close < p.base_price;
-    const last = { time: end.time, side: down ? 'belowBar' : 'aboveBar', price: end.close };
-    if (!chart.levels) {
-      return last;
-    }
+    const pane = chart.api.paneSize(0);
     const boxes = levelBoxes();
     if (boxes) {
       const places = points
         .map(function (point) {
-          return { time: point.time, price: point.close, first: last.side };
+          return { time: point.time + STEP[FORECAST_TF], price: point.close, first: down ? 'belowBar' : 'aboveBar' };
         })
         .reverse();
       // At the start the word shares its candle with that candle's signal arrow, if it has one:
@@ -5160,17 +5231,20 @@
       const card = state.tick && state.tick.card;
       const arrows = card && card.kind === 'signal' ? card.side : null;
       const start = arrows === 'SELL' ? 'belowBar' : arrows === 'BUY' ? 'aboveBar' : down ? 'aboveBar' : 'belowBar';
-      places.push({ time: p.made_at - STEP[FORECAST_TF], price: p.base_price, first: start });
+      places.push({ time: p.made_at, price: p.base_price, first: start });
       const k = chart.fontScale || 1;
       for (const place of places) {
         const x = chart.api.timeScale().timeToCoordinate(toChartTime(place.time));
         const y = chart.series.priceToCoordinate(place.price);
-        if (!isNum(x) || !isNum(y)) {
+        if (!isNum(x) || !isNum(y) || x < WORD_HALF_WIDTH * k || x + WORD_HALF_WIDTH * k > pane.width) {
           continue;
         }
         for (const side of place.first === 'aboveBar' ? ['aboveBar', 'belowBar'] : ['belowBar', 'aboveBar']) {
           const top = side === 'aboveBar' ? y - WORD_FAR * k : y + WORD_NEAR * k;
           const bottom = side === 'aboveBar' ? y - WORD_NEAR * k : y + WORD_FAR * k;
+          if (top < 0 || bottom > pane.height) {
+            continue;
+          }
           const covered = boxes.some(function (box) {
             return x + WORD_HALF_WIDTH * k > box.left && bottom > box.top && top < box.bottom;
           });
@@ -5180,16 +5254,7 @@
         }
       }
     }
-    let above = Infinity;
-    let below = Infinity;
-    for (const level of [chart.levels.min, chart.levels.max]) {
-      if (level > end.close) {
-        above = Math.min(above, level - end.close);
-      } else if (level < end.close) {
-        below = Math.min(below, end.close - level);
-      }
-    }
-    return { time: end.time, side: above === below ? last.side : above > below ? 'aboveBar' : 'belowBar' };
+    return null;
   }
 
   /* Put the word where forecastWordPlace says; again after a zoom, a scroll or a new tick. */
@@ -5199,6 +5264,13 @@
       return;
     }
     const place = forecastWordPlace(shown.p);
+    if (!place) {
+      if (chart.wordKey) {
+        chart.wordKey = '';
+        chart.forecast.label.setMarkers([]);
+      }
+      return;
+    }
     const key = [chart.forecastKey, place.time, place.side].join('|');
     if (key === chart.wordKey) {
       return;
@@ -5227,13 +5299,13 @@
       placeForecastWord(); // the price scale or the TP / SL lines may have moved
       return;
     }
-    // All three start on the last closed candle's close, the price the forecast was made from.
-    const start = toChartTime(p.made_at - STEP[FORECAST_TF]);
+    // The model identifies future candles by their opening time. Plot each value at its close.
+    const start = toChartTime(p.made_at);
     const line = [{ time: start, value: p.base_price }];
     const low = [{ time: start, value: p.base_price }];
     const high = [{ time: start, value: p.base_price }];
     for (const point of p.points) {
-      const time = toChartTime(point.time);
+      const time = toChartTime(point.time + STEP[FORECAST_TF]);
       line.push({ time: time, value: point.close });
       low.push({ time: time, value: point.low });
       high.push({ time: time, value: point.high });
@@ -5383,6 +5455,39 @@
     return 'Таамаг бэлэн биш: ' + FORECAST_WHY[shown.why];
   }
 
+  function renderForecastPreview(shown, legend) {
+    const note = $('forecast-note');
+    if (!note) {
+      return;
+    }
+    if (shown.kind !== 'drawn') {
+      note.replaceChildren(legend);
+      if (shown.kind === 'other_tf' && tfSupported(FORECAST_TF)) {
+        const switcher = el('button', 'btn btn-small forecast-switch', 'M15 дээр харах');
+        switcher.type = 'button';
+        switcher.addEventListener('click', () => pickTimeframe(FORECAST_TF));
+        note.append(' ', switcher);
+      }
+      return;
+    }
+    const p = shown.p;
+    const summary = el('span', 'forecast-summary',
+      'M15 · 60 минутын таамаг · Өсөх магадлал ' + fmtPercent(p.up_probability) +
+      (shown.skill.better_than_baseline ? ' · Туршилтын тооцоо' : ' · Давуу тал батлагдаагүй'));
+    const preview = el('span', 'forecast-preview');
+    preview.setAttribute('role', 'group');
+    preview.setAttribute('aria-label', 'Хаагдах цаг (' + tzText() + ') ба хаалтын таамаг');
+    for (const point of p.points) {
+      // The API identifies each candle by its opening time. Display its closing time.
+      const at = point.time + STEP[FORECAST_TF];
+      const step = el('span', 'forecast-step');
+      step.title = fmtDateTime(at) + ' ' + tzText() + ' · 80%-ийн зурвас ' + fmtPrice(point.low) + '–' + fmtPrice(point.high);
+      step.append(el('span', '', fmtClock(at)), el('strong', '', fmtPrice(point.close)));
+      preview.appendChild(step);
+    }
+    note.replaceChildren(summary, preview);
+  }
+
   /* The line of a part drawn from /api/state while it fails: «Хуучирсан · сүүлд амжилттай HH:MM» over an earlier
      snapshot, else what failed; «Дахин оролдох» asks /api/state again now. */
   function snapStatusNode() {
@@ -5524,24 +5629,23 @@
     if (toggle) {
       toggle.setAttribute('aria-pressed', forecastPref.on ? 'true' : 'false');
     }
-    setText($('forecast-note'), legend); // beside the toggle: what it shows now, and how far to trust it
-
     const body = $('forecast-body');
-    if (!body) {
-      return;
-    }
     const now = estimatedNow();
     const key = JSON.stringify([
       shown.kind,
       shown.why || '',
       drawn ? shown.p : null,
       shown.skill || null,
+      shown.kind === 'other_tf' && tfSupported(FORECAST_TF),
       state.offset,
       now === null ? '' : dayIndex(now),
     ]);
     if (key !== view.forecastKey) {
       view.forecastKey = key;
-      body.replaceChildren.apply(body, forecastNodes(shown));
+      renderForecastPreview(shown, legend);
+      if (body) {
+        body.replaceChildren.apply(body, forecastNodes(shown));
+      }
     }
   }
 
@@ -5768,7 +5872,10 @@
     if (!tfSupported(tf) || (tf === chart.tf && (chart.loadedTf === tf || chart.loading))) {
       return;
     }
-    if (tf !== chart.tf) resetRangeConeRequest();
+    if (tf !== chart.tf) {
+      fs.held = null;
+      resetRangeConeRequest();
+    }
     chart.tf = tf;
     safe(syncRangeCone);
     rangeCone.focusNext = rangeCone.on;
@@ -8663,6 +8770,7 @@
 
   /* {min, max} of every level that must stay in view: the current signal, an old one, the swing levels. */
   function allLevels() {
+    if (chart.cleanView) return null;
     let min = Infinity;
     let max = -Infinity;
     for (const levels of [chart.levels, focus.levels, swingLines.levels, analysisChart.levels]) {
@@ -8710,7 +8818,7 @@
     }
     const data = panels.swing.data;
     const prices = [];
-    if (swingLines.on && data && data.available === true) {
+    if (!chart.cleanView && swingLines.on && data && data.available === true) {
       for (const p of Array.isArray(data.confirm_levels) ? data.confirm_levels : []) {
         if (pivotOk(p)) {
           prices.push(['confirm', p.price]);
@@ -8908,9 +9016,10 @@
       frames[tf] = {
         latest: latest === null ? null : readChartSignals([latest], tf, through, feed)[0],
         status: chartSignalFeedStatus(body, tf, study),
+        asOf: study.as_of, score: study.score,
       };
     }
-    return {feed: body.feed, frames};
+    return {feed: body.feed, frames, selectiveOnly: body.selective_only === true};
   }
 
   function takePositions(body, tf) {
@@ -8928,7 +9037,7 @@
       if (!row || row.timeframe !== tf || rowFeedProblem(row, feed, tf)) continue;
       const picked = focusRowOf(row);
       const box = positionOverlayRow(picked, false, body.observed_at);
-      if (box) entries.push({ id: row.id, picked, box });
+      if (box) entries.push({ id: row.id, picked, box, qualified: row.selective_qualified === true });
     }
     if (body.rows.length && !entries.length) throw new Error('positions: no drawable rows in answer');
     const through = ENTRY_INTERVALS.includes(tf) ? body.observed_at : body.analysis.as_of;
@@ -8955,7 +9064,9 @@
 
   function chartPositionEntries() {
     const data = chartPositionData();
-    return data && ENTRY_INTERVALS.includes(chart.tf) ? data.entries : [];
+    if (!data || !ENTRY_INTERVALS.includes(chart.tf)) return [];
+    if (!data.selectiveOnly) return data.entries;
+    return data.entries.filter(item => item.qualified || item.box.active || item.picked === focus.row);
   }
 
   function positionOverlayRows() {
@@ -9029,7 +9140,10 @@
         const event = check.selected_signal, latest = data.signals[0], now = nowSeconds();
         const bars = chart.bars, last = bars[bars.length - 1];
         const closed = last && last.closed === false ? bars[bars.length - 2] : last;
-        if (counted && scored > 0 && correct / scored >= check.cutoff &&
+        const admitted = !data.selectiveOnly || !ENTRY_INTERVALS.includes(tf) ||
+          (event && data.entries.some(item => item.qualified && item.picked.side === event.side &&
+            item.picked.time === event.signal_time));
+        if (admitted && counted && scored > 0 && correct / scored >= check.cutoff &&
             chartPositionData() === data && !chart.stale && state.tick.market_closed === false &&
             event && latest && event.timeframe === tf && ['BUY', 'SELL'].includes(event.side) &&
             event.side === latest.side && event.signal_time === latest.signal_time &&
@@ -9055,6 +9169,8 @@
       parts.push(detail);
     }
     setText(node, parts.join(' · '));
+    node.dataset.compact = (ENTRY_INTERVALS.includes(tf) ? 'Шүүсэн · ' : 'Чиглэл · ') + (node.dataset.side || 'Хүлээх');
+    node.title = parts.join(' · ');
   }
 
   function renderChartSignalStatus() {
@@ -9070,11 +9186,15 @@
       const picked = chart.tf === tf;
       const data = picked && selected;
       const latest = data ? data.signals[0] : info && info.latest;
-      const view = signalDescription(tf, latest, data ? data.signalStatus : info ? info.status : 'loading', job);
+      const status = data ? data.signalStatus : info ? info.status : 'loading';
+      const view = history?.selectiveOnly || selected?.selectiveOnly || state.tick?.selective_only
+        ? currentStudyDescription(tf, info, status, job)
+        : signalDescription(tf, latest, status, job);
       const button = strip && strip.querySelector('[data-signal-tf="' + tf + '"]');
       if (button) {
         setText(button.querySelector('strong'), view.badge);
         button.dataset.side = view.side;
+        button.dataset.bias = view.bias || '';
         button.setAttribute('aria-pressed', String(picked));
         button.setAttribute('aria-label', view.words);
         button.title = view.words;
@@ -9085,6 +9205,20 @@
     if (node) node.dataset.side = detail ? detail.side : '';
     setText(node, detail ? detail.words : '');
     show(node, Boolean(detail));
+  }
+
+  function currentStudyDescription(tf, info, status, job) {
+    // The last historical episode may be hours old, even if price has already reversed.
+    const now = nowSeconds();
+    if (!info || job.error || status !== 'ready' || state.lost || state.tick?.feed !== 'ok' ||
+        state.tick.market_closed || !Number.isSafeInteger(info.asOf) ||
+        now < info.asOf || now >= info.asOf + STEP[tf]) {
+      return {badge: '—', words: tf + ' · Шинэ лааны мэдээлэл хүлээж байна', side: ''};
+    }
+    const badge = info.score === 5 ? 'Өсөх' : info.score === -5 ? 'Буурах' : '—';
+    const words = badge === '—' ? '5 шалгуур нэг чиглэлд нийцээгүй' : '5/5 · ' + badge + ' хандлага';
+    const bias = info.score === 5 ? 'up' : info.score === -5 ? 'down' : '';
+    return {badge, bias, words: tf + ' · ' + words + ' · ' + fmtDateTime(info.asOf) + ' ' + tzText(), side: ''};
   }
 
   function handleSignalPick(event) {
@@ -9099,7 +9233,7 @@
     let words = '';
     if (positionsOn && data && !panels.positions.error && data.status === 'ready' && ENTRY_INTERVALS.includes(tf)) {
       if (data.current && ENTRY_INTERVALS.includes(data.current.timeframe) && data.current.timeframe !== tf) words = data.current.timeframe + ' дээр оролт идэвхтэй байна.';
-      else if (data.signals.length && data.signalStatus === 'ready' && !data.entries.some(item => item.box.active)) {
+      else if (!data.selectiveOnly && data.signals.length && data.signalStatus === 'ready' && !data.entries.some(item => item.box.active)) {
         words = 'Дараагийн оролтыг хүлээж байна.';
       }
     }
@@ -10523,7 +10657,7 @@
     const set = shown && data.targets && typeof data.targets === 'object' ? data.targets : null;
     const wanted = [];
     for (const side of ANALYSIS_SIDES) {
-      if (analysisChart.sides.indexOf(side) !== -1 && set && targetOk(set[side])) {
+      if (!chart.cleanView && analysisChart.sides.indexOf(side) !== -1 && set && targetOk(set[side])) {
         wanted.push([side, set[side].price]);
       }
     }
@@ -10779,6 +10913,7 @@
 
   /* The primitive's drawing: every zone of the interval on screen; a failure costs this frame's zones only. */
   function drawAnalysisZones(target) {
+    if (chart.cleanView) return;
     try {
       const list = analysisChart.zones;
       const series = analysisChart.series;
@@ -11505,6 +11640,7 @@
 
   /* The primitive's drawing (below: kill zones, gaps, order blocks; above: lines and marks); a failure costs this frame. */
   function drawSmcLayers(target, below) {
+    if (chart.cleanView) return;
     try {
       const items = smcChart.items;
       const series = smcChart.series;
@@ -13067,6 +13203,7 @@
       holdView();
     }
     fs.mode = mode;
+    chart.cleanView = Boolean(mode);
     card.classList.toggle('is-full', mode !== null);
     card.classList.toggle('is-window', mode === 'window');
     safe(function () {
@@ -13085,6 +13222,15 @@
     show($('fs-icon-off'), Boolean(mode));
     if (chart.api) {
       chart.fontScale = mode ? FS_FONT / 11 : 1;
+      if (chart.ema) {
+        chart.ema.fast.applyOptions({ visible: !mode });
+        chart.ema.slow.applyOptions({ visible: !mode });
+      }
+      safe(syncPriceLines);
+      safe(syncAnalysisLines);
+      safe(syncSwingLines);
+      safe(requestPositionRedraw);
+      safe(updateMarkers);
       chart.api.applyOptions({ layout: { fontSize: mode ? FS_FONT : 11 } });
     }
     if (chart.menuOpen) {
@@ -13663,6 +13809,7 @@
           pickViewRange(button.getAttribute('data-range'), button);
         }
       });
+      on('range-compact', 'change', event => pickViewRange(event.target.value));
       on('forecast-toggle', 'click', toggleForecast);
       on('range-cone-toggle', 'click', toggleRangeCone);
       safe(syncRangeCone);

@@ -688,12 +688,13 @@ def test_the_live_screen_has_its_chart_tools_card_order_and_lower_cards():
     # The interval («Интервал (лааны хэмжээ)») and the viewing range («Харах хүрээ») are two named controls.
     assert TREE.by_id("tf-label")["text"].strip() == "Интервал (лааны хэмжээ)"
     assert TREE.by_id("tf-quick")["attrs"]["aria-labelledby"] == "tf-label"
-    assert TREE.by_id("range-label")["text"].strip() == "Харах хүрээ"
+    assert TREE.by_id("range-label")["text"].strip() == "Өмнөх лаанууд"
     group = TREE.by_id("range-pick")
     assert group["attrs"]["aria-labelledby"] == "range-label" and group["attrs"]["role"] == "group"
     options = [n for n in TREE.nodes if group in n["parents"] and "data-range" in n["attrs"]]
     assert [(n["attrs"]["data-range"], n["text"].strip()) for n in options] == [
-        ("6h", "6 цаг"), ("1d", "1 өдөр"), ("2d", "2 өдөр"), ("5d", "5 өдөр"), ("all", "Бүгд")]
+        ("30m", "30 мин"), ("1h", "1 цаг"), ("6h", "6 цаг"), ("1d", "1 өдөр"),
+        ("2d", "2 өдөр"), ("5d", "5 өдөр"), ("all", "Бүгд")]
     assert all(n["tag"] == "button" and n["attrs"]["aria-pressed"] == "false" for n in options)
     manual = TREE.by_id("range-state")
     assert manual["text"].strip() == "Гараар" and "hidden" in manual["attrs"]
@@ -778,17 +779,20 @@ def test_the_viewing_range_only_sets_the_visible_range_and_can_say_why_an_option
         "out.words = [spanWords(25 * 3600), spanWords(5.26 * 86400), spanWords(1800)];\n"
         "chart.tf = 'M15'; chart.loadedTf = 'M15'; chart.bars = barsOf('M15', 1300);\n"
         "out.six = rangeLogical('6h', scale); out.all = rangeLogical('all', scale);\n"
+        "chart.tf = chart.loadedTf = 'M1'; chart.bars = barsOf('M1',1500); chart.bars[1499].closed=false;\n"
+        "chart.coneSteps=30; out.cone = rangeLogical('30m',scale);\n"
         "process.stdout.write(JSON.stringify(out));\n"
     )
     got = run_node(tmp_path, "range_limits.js", script)
-    # 1300 M15 candles (13.5 days) hold every option.
-    assert got["m15"] == [[r, "", r] for r in ("6h", "1d", "2d", "5d", "all")]
+    assert got["m15"] == [["30m", "short", None]] + [[r, "", r] for r in ("1h", "6h", "1d", "2d", "5d", "all")]
     # 1500 M1 candles are 25 hours: 2 and 5 days do not fit (shown as all there is), with that reason.
-    assert got["m1"] == [["6h", "", "6h"], ["1d", "", "1d"], ["2d", "long", "all"], ["5d", "long", "all"], ["all", "", "all"]]
+    assert got["m1"] == [[r, "", r] for r in ("30m", "1h", "6h", "1d")] + [
+        ["2d", "long", "all"], ["5d", "long", "all"], ["all", "", "all"]]
+    assert got["cone"] == {"from": 1469.5, "to": 1531}
     # On H4 six hours are under three candles; on 13 D1 candles so are 6 h, 1 and 2 days.
-    assert got["h4"][0] == ["6h", "short", None] and got["h4"][1] == ["1d", "", "1d"]
-    assert [row[1] for row in got["d1"]] == ["short", "short", "short", "", ""]
-    assert got["words"] == ["25 цаг", "5.2 өдөр", "1 цаг"]
+    assert got["h4"][2] == ["6h", "short", None] and got["h4"][3] == ["1d", "", "1d"]
+    assert [row[1] for row in got["d1"]] == ["short"] * 5 + ["", ""]
+    assert got["words"] == ["25 цаг", "5.2 өдөр", "30 мин"]
     # 6 hours of M15 = the newest 24 candles, plus the chart's right gap; «Бүгд» starts at the first loaded candle.
     assert got["six"] == {"from": 1299 - 23 - 0.5, "to": 1299 + 4} and got["all"] == {"from": -0.5, "to": 1299 + 4}
 

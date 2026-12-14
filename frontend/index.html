@@ -129,7 +129,7 @@
 </div>
 
 <div class="chart-tools" role="group" aria-label="Графикийн удирдлага">
-<div class="tool-group">
+<div class="tool-group interval-group">
 <span id="tf-label" class="tool-label">Интервал (лааны хэмжээ)</span>
 <div class="tf-controls">
 <div id="tf-quick" class="segmented" role="group" aria-labelledby="tf-label"></div>
@@ -142,10 +142,17 @@
 </div>
 </div>
 </div>
-<div class="tool-group">
-<span id="range-label" class="tool-label">Харах хүрээ</span>
+<div class="view-toolbar">
+<div class="tool-group history-group">
+<div class="history-label">
+<span id="range-label" class="tool-label">Өмнөх лаанууд</span>
+<span id="range-window" class="range-window"></span>
+</div>
 <div class="range-row">
+<select id="range-compact" aria-label="Өмнөх лааны хугацаа"><option value="" disabled>Түүх</option></select>
 <div id="range-pick" class="segmented seg-small" role="group" aria-labelledby="range-label">
+<button type="button" data-range="30m" aria-pressed="false">30 мин</button>
+<button type="button" data-range="1h" aria-pressed="false">1 цаг</button>
 <button type="button" data-range="6h" aria-pressed="false">6 цаг</button>
 <button type="button" data-range="1d" aria-pressed="false">1 өдөр</button>
 <button type="button" data-range="2d" aria-pressed="false">2 өдөр</button>
@@ -155,21 +162,25 @@
 <span id="range-state" class="range-state" title="Графикийг гараар томруулсан эсвэл жижигрүүлсэн. Хүрээний аль нэгийг дарж буцаана." hidden>Гараар</span>
 </div>
 </div>
-<div class="tool-group">
-<span id="forecast-label" class="tool-label">Туршилтын давхарга</span>
+<div class="tool-group projection-group">
+<span id="forecast-label" class="tool-label">Таамаг ба индикатор</span>
 <div class="layer-row">
 <button type="button" id="forecast-toggle" class="tool-btn forecast-toggle" aria-pressed="false" aria-describedby="forecast-note" title="M15 дээр дараагийн 4 лааны хаалтын туршилтын таамгийг нил ягаан тасархай шугамаар зурна. Дохио биш, зөвлөгөө биш.">
 <span class="swatch swatch-forecast" aria-hidden="true"></span>
-<span>Туршилтын таамаг</span>
+<span class="forecast-name">Туршилтын таамаг</span><span class="forecast-tf">M15</span>
 </button>
 <button type="button" id="range-cone-toggle" class="tool-btn" aria-pressed="false" aria-controls="range-cone-summary" title="Сонгосон график дээр ирээдүйн хаалтын боломжит хүрээг харуулах">
-<span class="swatch swatch-cone" aria-hidden="true"></span><span id="range-cone-label">Таамгийн хүрээ</span>
+<span class="swatch swatch-cone" aria-hidden="true"></span><span><span class="cone-prefix">Дараагийн </span><span id="range-cone-label">үнийн хүрээ</span></span><span id="cone-until" hidden></span>
 </button>
 <button type="button" id="ema-toggle" class="tool-btn ema-toggle" aria-pressed="false" aria-describedby="ema-note" title="Харагдаж буй интервалын лааны хаалтаас EMA 50 (улаан), EMA 100 (цэнхэр) шугамыг тооцож зурна. Сүүлийн цэг нь бүрэлдэж буй лаатай хамт хөдөлж, лаа хаагдахад тогтоно. Шугам нь хаалтын ханшийн дундаж: худалдан авагч, худалдагчийг тусад нь хэмждэггүй. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
 <span class="swatch swatch-ema" aria-hidden="true"></span>
 <span>EMA 50 / 100</span>
 </button>
 </div>
+</div>
+</div>
+<details class="study-tools">
+<summary>Шинжилгээний давхарга</summary>
 <div id="chart-layers" class="layer-row layer-toggles" role="group" aria-label="Шинжилгээний давхарга: график дээр асаах, унтраах (зөвхөн харах)">
 <button type="button" id="layer-zones" class="tool-btn layer-toggle" data-layer="zones" aria-pressed="false" aria-describedby="layer-note" title="«Зах зээлийн шинжилгээ»-ний өсөх, буурах бүсийг график дээр зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
 <span class="swatch swatch-layer-zones" aria-hidden="true"></span>
@@ -196,9 +207,6 @@
 <span>Идэвхтэй цаг (Kill&nbsp;zone)</span>
 </button>
 </div>
-</div>
-<p id="range-note" class="tool-note" hidden></p>
-<p id="forecast-note" class="tool-note">Туршилтын таамаг нуугдсан</p>
 <p id="ema-note" class="tool-note">EMA 50 / 100 нуугдсан</p>
 <p id="ema-legend" class="ema-legend" hidden><span class="key"><span class="swatch swatch-ema-fast" aria-hidden="true"></span><span>EMA 50</span></span><span class="key"><span class="swatch swatch-ema-slow" aria-hidden="true"></span><span>EMA 100</span></span><span class="ema-legend-text">Улаан EMA 50 цэнхэр EMA 100-гаас дээгүүр байвал өсөх хандлага, доогуур байвал буурах хандлага. Хоёр шугам хоёулаа хаалтын ханшийн экспоненциал дундаж (EMA): худалдан авагч, худалдагчийг тусад нь хэмждэггүй. Огтлолцол ханшаас хоцорч гардаг: ханш эргэсний дараа л харагдана. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.</span></p>
 <p id="layer-note" class="tool-note">Давхарга: шинжилгээ ачаалж байна</p>
@@ -211,34 +219,20 @@
 <p id="layer-legend-killzones" class="layer-legend-line" hidden><span class="swatch swatch-layer-killzones" aria-hidden="true"></span><span class="layer-legend-key">Идэвхтэй цаг (Kill zone)</span><span class="layer-legend-text">: Нью-Йоркийн цагаар Ази 20:00–00:00, Лондон 02:00–05:00, Нью-Йорк 07:00–10:00; ихэвчлэн хөдөлгөөн идэвхждэг цаг. H1 ба түүнээс богино интервал дээр. Зөвхөн харах, дохио биш.</span></p>
 <p id="layer-legend-smc" class="layer-legend-line layer-legend-text" hidden>Захиалгын блок, үнийн цоорхой, бүтэц, хөрвөх чадвар, идэвхтэй цаг нь Smart Money Concepts (SMC)-ийн ойлголт: түгээмэл боловч ашиг өгдөг нь нотлогдоогүй. Дохиог үүсгэхгүй, өөрчлөхгүй.</p>
 </div>
+</details>
 </div>
 
 <div id="chart-notes" class="chart-notes" hidden></div>
-<p id="chart-selected-direction" class="chart-signal-status" role="status" hidden></p>
 <div id="chart-signal-strip" class="chart-signal-strip" role="group" aria-label="Хугацаа бүрийн сүүлийн 5/5 үндсэн шинжилгээ">
 <span class="tool-label">5/5 үндсэн шинжилгээ</span>
 <button type="button" data-signal-tf="M1"><span>M1</span> <strong>…</strong></button>
 <button type="button" data-signal-tf="M5"><span>M5</span> <strong>…</strong></button>
 <button type="button" data-signal-tf="M15"><span>M15</span> <strong>…</strong></button>
 <button type="button" data-signal-tf="M30"><span>M30</span> <strong>…</strong></button>
-<button type="button" data-signal-tf="H1"><span>H1 чиглэл</span> <strong>…</strong></button>
-<button type="button" data-signal-tf="H4"><span>H4 чиглэл</span> <strong>…</strong></button>
+<button type="button" data-signal-tf="H1"><span>H1<span class="trend-label"> чиглэл</span></span> <strong>…</strong></button>
+<button type="button" data-signal-tf="H4"><span>H4<span class="trend-label"> чиглэл</span></span> <strong>…</strong></button>
 </div>
-<p id="chart-signal-status" class="chart-signal-status" role="status" hidden></p>
-<p id="positions-status" class="positions-status" role="status" hidden></p>
-<section id="range-cone-summary" class="range-cone-summary" aria-label="Сонгосон графикийн таамгийн хүрээ" hidden>
-<p id="range-cone-status" role="status"></p>
-<div id="range-cone-ranges" class="range-cone-ranges" hidden>
-<span class="cone-band-inner">50% <b id="cone-range-50"></b></span>
-<span class="cone-band-mid">80% <b id="cone-range-80"></b></span>
-<span class="cone-band-outer">95% <b id="cone-range-95"></b></span>
-<span>Медиан <b id="cone-median"></b></span>
-</div>
-<p id="range-cone-targets" hidden></p>
-<p class="range-cone-guide">Конус сүүлийн хаалтаас эхэлнэ. Баруун үзүүрийн өнгөт бүсүүд нь хугацааны эцэст хаагдаж болох үнийн хүрээг харуулна. Дотроосоо гадагш түүхэн хаалтуудын голын 50%, 80%, 95%-ийг хамарна. Тасархай шугам нь тэдгээрийн медиан. Бодит үнэ гадна бүсээс ч гарч болно.</p>
-<p id="range-cone-touch-guide" class="range-cone-guide" hidden>Хүрэлтийн хувьд дээд, доод түвшний аль нэгийг хугацааны дотор шүргээд буцсан хөдөлгөөн ч тоологдоно.</p>
-<p id="range-cone-check" hidden></p>
-</section>
+<p id="chart-selected-direction" class="chart-signal-status" role="status" hidden></p>
 <div id="focus-bar" class="focus-bar" role="status" hidden>
 <span id="focus-text" class="focus-text"></span>
 <button type="button" id="focus-switch" class="btn btn-small" hidden>M15 руу шилжих</button>
@@ -253,6 +247,26 @@
 </button>
 </div>
 <p class="chart-attr"><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" title="TradingView Lightweight Charts™ · Copyright (c) TradingView, Inc. · Apache License 2.0">График: TradingView Lightweight Charts™</a></p>
+<p id="forecast-note" class="tool-note">Туршилтын таамаг нуугдсан</p>
+<section id="range-cone-summary" class="range-cone-summary" aria-label="Сонгосон графикийн таамгийн хүрээ" hidden>
+<p id="range-cone-status" role="status"></p>
+<div id="range-cone-ranges" class="range-cone-ranges" hidden>
+<span class="cone-band-inner">50% <b id="cone-range-50"></b></span>
+<span class="cone-band-mid">80% <b id="cone-range-80"></b></span>
+<span class="cone-band-outer">95% <b id="cone-range-95"></b></span>
+<span>Медиан <b id="cone-median"></b></span>
+</div>
+<details class="cone-details">
+<summary>Хүрээг хэрхэн унших вэ?</summary>
+<p id="range-cone-targets" hidden></p>
+<p class="range-cone-guide">Өнгөт бүс сүүлийн хаалтаас эхэлнэ. Баруун зах нь сонгосон хугацааны эцэст үнэ хаагдаж болох хүрээг харуулна. Доторх ногоон бүс түүхэн хаалтуудын голын 50%-ийг, цэнхэр нь 80%-ийг, гаднах нь 95%-ийг хамарна. Тасархай шугам нь дундах үнэ буюу медиан. Бодит хаалт хүрээнээс гарч болно.</p>
+<p id="range-cone-touch-guide" class="range-cone-guide" hidden>Хүрэлтийн хувьд дээд, доод түвшний аль нэгийг хугацааны дотор шүргээд буцсан хөдөлгөөн ч тоологдоно.</p>
+<p id="range-cone-check" hidden></p>
+</details>
+</section>
+<p id="chart-signal-status" class="chart-signal-status" role="status" hidden></p>
+<p id="positions-status" class="positions-status" role="status" hidden></p>
+<p id="range-note" class="tool-note" hidden></p>
 <div class="chart-extra">
 <div class="forecast-box" role="group" aria-labelledby="forecast-title">
 <div class="forecast-head">

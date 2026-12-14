@@ -331,8 +331,19 @@ function exercise(tf) {
   chart.loadedTf='D1'; const switching = capture();
   chart.loadedTf=tf; chart.info={...feed,symbol:'OTHER'}; const foreign = capture();
   chart.info=feed;
+  const positionData = panels.positions.data;
+  positionData.selectiveOnly = true;
+  const strictWaiting = capture();
+  if (!trend) {
+    positionData.entries = [
+      {picked:{side:'SELL',time:sell.signal_time},qualified:false},
+      {picked:{side:'BUY',time:buy.signal_time},qualified:true},
+    ];
+  }
+  const admitted = capture();
+  positionData.selectiveOnly = false;
   chart.bars[2].closed=false; const forming = capture();
-  return {on,off,switching,foreign,forming};
+  return {on,off,switching,foreign,forming,strictWaiting,admitted};
 }
 const results = ['M1','M5','M15','M30','H1','H4'].map(exercise);
 process.stdout.write(JSON.stringify(results));
@@ -346,6 +357,21 @@ process.stdout.write(JSON.stringify(results));
         assert result["on"] == result["off"] == [buy, sell]
         assert result["switching"] == result["foreign"] == []
         assert result["forming"] == [buy]
+        assert result["strictWaiting"] == []
+        assert result["admitted"] == ([buy] if step < 3600 else [])
+
+
+def test_strict_study_uses_latest_closed_score_and_expires_without_suggesting_an_entry(tmp_path):
+    script = js_parts("STEP", "currentStudyDescription") + """
+const at=1800000000, nowSeconds=()=>at, fmtDateTime=String, tzText=()=>'UTC';
+const state={tick:{feed:'ok',market_closed:false}};
+const rows=[[-5,0],[5,0],[-3,0],[-5,60],[5,-1]].map(([score,age]) =>
+  currentStudyDescription('M1',{asOf:at-age,score},'ready',{}));
+process.stdout.write(JSON.stringify(rows));
+"""
+    rows = run_node(tmp_path, "strict_study.js", script)
+    assert [row["badge"] for row in rows] == ["Буурах", "Өсөх", "—", "—", "—"]
+    assert all(row["side"] == "" and "SELL" not in row["words"] and "BUY" not in row["words"] for row in rows)
 
 
 def test_signal_availability_uses_the_processed_minute_clock_and_required_higher_closes(tmp_path):
@@ -534,7 +560,7 @@ const at=1800000000, base={timeframe:tf,signal_time:at,side:'BUY'};
 const feed={source:'binance',symbol:'XAUUSDT',timeframe:tf};
 const state={source:{name:'binance',symbol:'XAUUSDT'},tick:{feed:'ok',market_closed:false}};
 const chart={tf,loadedTf:tf,info:feed,bars:[{time:at-STEP[tf],closed:true},{time:at,closed:false}]};
-const data={feed,signals:[base],signalStatus:'ready',asOf:at,selectiveOnly:true};
+const data={feed,signals:[base],entries:[],signalStatus:'ready',asOf:at,selectiveOnly:true};
 const panels={positions:{data}}, node={dataset:{}}, $=()=>node;
 const show=(n,v)=>{n.hidden=!v;}, setText=(n,v)=>{n.text=v;};
 let now=at; const nowSeconds=()=>now, fmtDateTime=String, tzText=()=>'UTC';
@@ -542,8 +568,10 @@ function read(){renderDirectionSelection(); return [node.text,node.dataset.side,
 const check=data.selection={status:'unverified',cutoff:.70,selected_signal:null,assessed:1314,selected:0,scored:0,correct:0};
 const unverified=read();
 Object.assign(check,{status:'selected',selected_signal:base,selected:280,scored:135,correct:115});
+const noSlot=read();
+data.entries.push({qualified:true,picked:{time:at,side:'BUY'}});
 const active=read();
-const rejected=[];
+const rejected=[noSlot];
 for (const [obj,key,value] of [
   [chart,'loadedTf','H1'],[chart,'stale',true],[chart,'bars',[]],[data,'asOf',at-60],[data,'signalStatus','stale'],
   [check,'cutoff',.69],[check,'selected_signal',{...base,timeframe:'M5'}],[check,'selected_signal',{...base,side:'SELL'}],

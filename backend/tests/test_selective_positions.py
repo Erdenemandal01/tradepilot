@@ -12,10 +12,18 @@ from backend.tests.test_selective_model import model_artifact
 from backend.tests.test_timeframe_positions import Chart
 
 
-def strict_service(tmp_path, clock, notify, passing=True, source="binance"):
+def strict_service(tmp_path, clock, notify, passing=True, source="binance", *, reversal=False):
     path = tmp_path / "model.json"
     path.write_text(json.dumps(model_artifact(passing)), encoding="utf-8")
-    return TimeframePositions(Chart(), lambda: clock[0], tmp_path / "signals.db", (source, "XAUUSDT"),
+    chart = Chart()
+    if not reversal:
+        # The shared fixture ends with a doji after a retreat, despite a 5/5 BUY study.
+        # Here a bullish bar closes past the prior and four-bars-ago closes within 1 ATR of EMA20.
+        bars = chart.frames["M1"]
+        bars["high"] += .5
+        bars["low"] -= .5
+        bars.loc[bars.index[-1], ["open", "high", "low", "close"]] = [107.73, 109., 107.4, 108.7]
+    return TimeframePositions(chart, lambda: clock[0], tmp_path / "signals.db", (source, "XAUUSDT"),
                               cost_usd=.30, news=SimpleNamespace(enforced=False), feed_status=lambda: "ok",
                               model_path=path, selective_only=True, on_selected=notify)
 
@@ -60,6 +68,19 @@ def test_strict_restart_never_admits_pre_start_raw_episodes(tmp_path):
     job.refresh()
     assert job.block("M1")["signals"] and job.block("M1")["current"] is None
     assert not job.block("M1")["selection"]["selected_signal"] and not sent
+
+
+def test_reversal_preserves_raw_study_but_suppresses_entry_and_delivery(tmp_path):
+    sent = []
+    job = strict_service(tmp_path, [T], sent.append, reversal=True)
+    with job._transaction() as db:
+        job._save_checkpoint(db, {"at": T-60, "active": None, "episodes": {}})
+    job.refresh()
+    view = job.block("M1")
+    assert view["signals"][0]["side"] == "BUY"
+    assert view["selection"]["status"] == "waiting"
+    assert view["selection"]["selected_signal"] is None
+    assert view["current"] is None and not view["rows"] and not sent
 
 
 @pytest.mark.parametrize("fill_before_cutover", [True, False])

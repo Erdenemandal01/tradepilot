@@ -7,7 +7,8 @@ from backend.scripts import evaluate_signal_direction as audit
 
 def event(at, outcome="correct", *, horizon=1800, **features):
     return {"signal_time": at, "target_time": at + horizon, "outcome": outcome,
-            "timeframe": "M1", "side": "BUY", **dict.fromkeys(audit.FEATURE_COLUMNS, 0.), **features}
+            "timeframe": "M1", "side": "BUY", **dict.fromkeys(audit.FEATURE_COLUMNS, 0.),
+            "return_1_atr": .3, "return_4_atr": .6, "body_atr": .2, "ema20_distance_atr": .8, **features}
 
 
 def test_strict_splits_and_selected_call_denominators(monkeypatch):
@@ -50,6 +51,27 @@ def test_model_uses_past_only_and_declines_inadequate_fits():
     assert np.isclose(prior_chance[0], other_chances[0])
     assert audit._fit(train, calibration.iloc[:1]) is None
     assert audit._fit(train.assign(outcome="flat"), calibration) is None
+
+
+def test_timing_filter_runs_before_counting_high_confidence_calls(monkeypatch):
+    start = audit.TEST_START
+    events = pd.DataFrame([
+        event(start, side="SELL", body_atr=-.2),  # bullish candle during a SELL
+        event(start + 60, "wrong", side="SELL", return_1_atr=-.1),
+        event(start + 120, return_4_atr=-.1),
+        event(start + 180, ema20_distance_atr=1.01),
+        event(start + 240, "wrong", ema20_distance_atr=1.),
+        event(start + 300, side="SELL"),
+    ])
+    monkeypatch.setattr(audit, "_fit", lambda *_: {})
+    monkeypatch.setattr(audit.selective, "predict", lambda *_: np.array([.99] * 5 + [.69]))
+    result = audit.evaluate(events)["holdout"]
+    for tf in ("M1", "all"):
+        assert result[tf]["all"]["issued"] == 6
+        assert result[tf]["timing_only"]["issued"] == 2
+        assert result[tf]["timing_only"]["correct"] == 1
+        assert result[tf]["selected"]["issued"] == 1
+        assert result[tf]["selected"]["correct"] == 0
 
 
 def test_evidence_gate_applies_independent_lower_bound_and_days():

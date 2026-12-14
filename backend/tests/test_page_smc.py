@@ -211,14 +211,14 @@ def smc_script(stored: dict | None = None) -> str:
     )
 
 
-def test_the_toggle_row_sits_in_the_experimental_layer_group_with_a_note_and_a_legend():
+def test_the_toggle_row_sits_in_the_collapsible_studies_with_a_note_and_a_legend():
     row = TREE.by_id("chart-layers")
     assert row["tag"] == "div" and "layer-row" in row["attrs"]["class"].split() and row["attrs"]["role"] == "group"
     assert "зөвхөн харах" in row["attrs"]["aria-label"]
-    # In «Туршилтын давхарга», under «Туршилтын таамаг» and «EMA 50 / 100» (the same group, its own row).
+    # More detailed tools can be folded away while the forecast and EMA toggles stay accessible.
     group = row["parents"][-1]
-    assert "tool-group" in group["attrs"]["class"] and TREE.by_id("forecast-label")["parents"][-1] is group
-    assert TREE.by_id("ema-toggle")["parents"][-2] is group and TREE.by_id("ema-toggle")["parents"][-1] is not row
+    assert group["tag"] == "details" and "study-tools" in group["attrs"]["class"]
+    assert group not in TREE.by_id("ema-toggle")["parents"]
     buttons = [n for n in TREE.nodes if n["tag"] == "button" and row in n["parents"]]
     assert [(b["attrs"]["id"], b["attrs"]["data-layer"], " ".join(b["text"].split()), b["attrs"]["aria-pressed"]) for b in buttons] == [
         (f"layer-{i}", i, NAMES[i], "false") for i in LAYER_IDS]
@@ -272,7 +272,7 @@ def test_the_toggle_row_sits_in_the_experimental_layer_group_with_a_note_and_a_l
     assert smc_words.startswith("Захиалгын блок, үнийн цоорхой, бүтэц, хөрвөх чадвар, идэвхтэй цаг нь")
     assert "Smart Money Concepts (SMC)" in smc_words and "ашиг өгдөг нь нотлогдоогүй" in smc_words
     assert "Дохиог үүсгэхгүй, өөрчлөхгүй." in smc_words
-    # On «Шууд самбар», in the chart card but not in .chart-extra (hidden in full screen): the row works in full screen.
+    # On «Шууд самбар», grouped in an optional study panel outside the full-screen plot.
     chart_card = TREE.by_id("chart")
     for ident in ("chart-layers", "layer-note", "layer-legend", *(f"layer-{i}" for i in LAYER_IDS)):
         node = TREE.by_id(ident)
@@ -285,8 +285,8 @@ def test_the_toggle_row_sits_in_the_experimental_layer_group_with_a_note_and_a_l
     assert "height: auto;" in toggle and "min-height: 40px;" in toggle and "max-width: 100%;" in toggle
     assert "<span>Бүтэц (BOS&nbsp;/&nbsp;CHoCH)</span>" in PAGE and "<span>Идэвхтэй цаг (Kill&nbsp;zone)</span>" in PAGE
     # Full screen keeps the keys side by side and hides the sentences; no inline style anywhere in the new parts.
-    assert ".chart-card.is-full .layer-legend-text {\n  display: none;\n}" in CSS
-    assert ".chart-card.is-full .layer-legend {\n  display: flex;" in CSS
+    assert any("study-tools" in p["attrs"].get("class", "") for p in TREE.by_id("layer-legend")["parents"])
+    assert ".study-tools, #ema-toggle" in CSS
     block = PAGE[PAGE.index('<div id="chart-layers"'):PAGE.index("</div>", PAGE.index('<div id="layer-legend"'))]
     assert " style=" not in block and "сигнал" not in block.lower()
 

@@ -6,6 +6,8 @@ from backend.tests.test_page_text import js_parts, run_node
 TIME_HELPERS = js_parts("STEP", "MONTHS", "WEEK_OFFSET", "pick", "candleOpen", "nextOpen", "CONE_STEPS", "coneDuration")
 FIXTURE = """
 const assert = require('node:assert/strict');
+const viewRange = {choice:null, manual:false};
+const fs = {held:null};
 const isNum = Number.isFinite;
 const anchorTime = 360000, state = {source: {name:'binance', symbol:'XAUUSDT'}};
 const data = {

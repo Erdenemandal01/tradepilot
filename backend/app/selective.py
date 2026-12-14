@@ -14,8 +14,10 @@ from backend.app.core import candles, multiframe, rangecone
 from backend.app.core.signal_direction_features import FEATURE_COLUMNS
 
 
-VERSION = 1
+# Version 1 measured selection before the closed-candle timing check.
+VERSION = 2
 CUTOFF = .70
+MAX_EMA_DISTANCE_ATR = 1.
 MIN_SCORED_CALLS = 100
 MIN_SCORED_DAYS = 20
 DAY = 86400
@@ -48,6 +50,13 @@ def predict(params, raw, sides, timeframes) -> np.ndarray:
         logits = intercept + slope * (matrix @ params["weights"])
         probability = 1. / (1. + np.exp(-np.clip(logits, -30., 30.)))
     return np.where(np.isfinite(logits), probability, np.nan)
+
+
+def aligned_close(features):
+    """Check a single episode or an archive. All distances are signed toward the proposed side."""
+    distance = features["ema20_distance_atr"]
+    return ((features["body_atr"] > 0) & (features["return_1_atr"] > 0) &
+            (features["return_4_atr"] > 0) & (distance > 0) & (distance <= MAX_EMA_DISTANCE_ATR))
 
 
 def _resampled_rates(totals: np.ndarray, wins: np.ndarray) -> np.ndarray:
@@ -146,8 +155,7 @@ def check_model(body: dict, source: str, symbol: str) -> SelectiveModel:
         totals, wins = daily
         opens_per_day = DAY // candles.timeframe_seconds(tf)
         scored = int(totals.sum())
-        # Older artifacts did not distinguish censored horizons. Treat all
-        # unscored calls there as missing outcomes when checking qualification.
+        # Unscored calls without explicit horizon censoring count as missing outcomes.
         censored = _count(entry.get("end_censored", 0))
         unresolved = selected - scored - censored
         if (not scored <= selected <= issued <= test_days * opens_per_day
@@ -201,4 +209,5 @@ def assess(model, *, source, symbol, timeframe, side, signal_time, features) -> 
         return unavailable
     if not math.isfinite(prob):
         return unavailable
-    return {"status": "selected" if prob >= CUTOFF else "hold", "probability": prob}
+    selected = prob >= CUTOFF and aligned_close(features)
+    return {"status": "selected" if selected else "hold", "probability": prob}

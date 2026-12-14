@@ -266,9 +266,9 @@ def test_the_toggle_sits_beside_the_forecast_with_its_note_and_a_beginners_legen
     assert "өгсөх" not in text and "уруудах" not in text
     sentence = next(n for n in TREE.nodes if "ema-legend-text" in n["attrs"].get("class", ""))
     assert legend in sentence["parents"] and "дээгүүр байвал өсөх" in sentence["text"]
-    # Full screen keeps the note and the two colour keys and hides only the long sentence (room for the chart).
-    assert ".chart-card.is-full .ema-legend-text {\n  display: none;\n}" in CSS
-    assert ".chart-card.is-full .ema-legend {" not in CSS and ".chart-card.is-full #ema-note" not in CSS
+    # The notes and keys belong to the optional study controls, hidden in full screen.
+    assert any("study-tools" in p["attrs"].get("class", "") for p in legend["parents"])
+    assert ".study-tools, #ema-toggle" in CSS
     # On «Шууд самбар», inside the chart card but not in .chart-extra (hidden in full screen).
     chart_card = TREE.by_id("chart")
     for ident in ("ema-toggle", "ema-note", "ema-legend"):

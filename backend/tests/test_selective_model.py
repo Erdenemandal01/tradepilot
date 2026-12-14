@@ -29,7 +29,7 @@ def model_artifact(passing=True):
 
 def input_values():
     return {"source": "binance", "symbol": "XAUUSDT", "timeframe": "M1", "side": "BUY",
-            "signal_time": selective.SPLITS[-1] + 60, "features": dict.fromkeys(selective.FEATURE_COLUMNS, 0.)}
+            "signal_time": selective.SPLITS[-1] + 60, "features": event(0)}
 
 
 def test_threshold_can_never_bypass_held_out_time_feed_and_evidence(tmp_path):
@@ -51,7 +51,19 @@ def test_threshold_can_never_bypass_held_out_time_feed_and_evidence(tmp_path):
     assert selective.assess(model, **inputs)["status"] == "unverified"
 
 
-@pytest.mark.parametrize("corruption", ["finite", "dimension", "chronology", "counts", "order", "cutoff", "version"])
+@pytest.mark.parametrize("side", ["BUY", "SELL"])
+def test_direction_must_be_confirmed_by_the_recent_closes_and_not_overextended(side):
+    model = selective.check_model(model_artifact(), "binance", "XAUUSDT")
+    values = {**input_values(), "side": side}
+    assert selective.assess(model, **values)["status"] == "selected"
+    for field, change in (("body_atr", 0.), ("body_atr", -.1), ("return_1_atr", -.5),
+                          ("return_4_atr", 0.), ("ema20_distance_atr", -.2), ("ema20_distance_atr", 1.01)):
+        held = selective.assess(model, **{**values, "features": {**values["features"], field: change}})
+        assert held["status"] == "hold" and held["probability"] > .70
+
+
+@pytest.mark.parametrize("corruption", ["finite", "dimension", "chronology", "counts", "order", "cutoff", "version",
+                                       "before_timing_filter"])
 def test_rejects_unusable_artifact(tmp_path, corruption):
     value = model_artifact()
     if corruption == "finite":
@@ -66,6 +78,8 @@ def test_rejects_unusable_artifact(tmp_path, corruption):
         value["features"].reverse()
     elif corruption == "cutoff":
         value["cutoff"] = .65
+    elif corruption == "before_timing_filter":
+        value["version"] = 1
     else:
         value["version"] = True
     path = tmp_path / "model.json"
@@ -85,7 +99,7 @@ def test_atomic_export_matches_offline_scores(tmp_path):
                             splits=splits, closed_minutes=np.arange(splits[0], splits[-1], 60))
     model = selective.load_model(path, "binance", "XAUUSDT")
     assert result["splits_utc"] == list(splits) and model.test_end == splits[-1]
-    features = {**dict.fromkeys(selective.FEATURE_COLUMNS, 0.), "body_atr": 1.}
+    features = event(0, body_atr=1.)
     inputs = {**input_values(), "features": features, "signal_time": splits[-1] + 60}
     assert selective.assess(model, **{**inputs, "signal_time": splits[-1]})["status"] == "unverified"
     outcome = selective.assess(model, **inputs)

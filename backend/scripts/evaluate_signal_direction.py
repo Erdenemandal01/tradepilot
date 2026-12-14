@@ -30,23 +30,23 @@ def _window(events: pd.DataFrame, start: int, stop: int) -> pd.DataFrame:
     return rows
 
 
-def _inputs(rows):
-    return rows.loc[:, list(FEATURE_COLUMNS)].to_numpy(dtype=float), rows.side.to_numpy(), rows.timeframe.to_numpy()
+def _inputs(rows, columns=FEATURE_COLUMNS):
+    return rows.loc[:, list(columns)].to_numpy(dtype=float), rows.side.to_numpy(), rows.timeframe.to_numpy()
 
 
-def _fit(train: pd.DataFrame, calibration: pd.DataFrame) -> dict | None:
+def _fit(train: pd.DataFrame, calibration: pd.DataFrame, columns=FEATURE_COLUMNS) -> dict | None:
     """Fit one success classifier on the train split and its probability mapping on the next split."""
     for split in (train, calibration):
         if len(split) < MIN_FIT_ROWS or split.outcome.eq("correct").nunique() != 2:
             return None
-    raw = train.loc[:, list(FEATURE_COLUMNS)].replace([np.inf, -np.inf], np.nan)
+    raw = train.loc[:, list(columns)].replace([np.inf, -np.inf], np.nan)
     median = raw.median().fillna(0.)
     imputed = raw.fillna(median)
     mean, scale = imputed.mean(), imputed.std(ddof=0)
     scale = scale.where(scale > 1e-12, 1.)
 
     def design(rows):
-        return selective.design(*_inputs(rows), median.to_numpy(), mean.to_numpy(), scale.to_numpy())
+        return selective.design(*_inputs(rows, columns), median.to_numpy(), mean.to_numpy(), scale.to_numpy())
 
     weights = forecast._logistic(design(train), train.outcome.eq("correct").to_numpy(), strength=0.01)
     calibration_logits = design(calibration) @ weights
@@ -104,12 +104,15 @@ def evaluate(events: pd.DataFrame, *, model_out: Path | None = None, source: str
     params = _fit(train[train.scored], calibration[calibration.scored])
     raw, sides, tfs = _inputs(test)
     chances = None if params is None else selective.predict(params, raw, sides, tfs)
-    test["selected"] = False if chances is None else np.isfinite(raw).all(axis=1) & (chances >= CUTOFF)
+    test["timely"] = np.isfinite(raw).all(axis=1) & selective.aligned_close(test)
+    test["selected"] = False if chances is None else test.timely & (chances >= CUTOFF)
     metrics, held = {}, {}
     for tf in ("all", *multiframe.TIMEFRAMES):
         rows = test if tf == "all" else test[test.timeframe.eq(tf)]
         kept = rows[rows.selected]
-        metrics[tf] = {"all": _accuracy(rows, test_start, test_days), "selected": _accuracy(kept, test_start, test_days),
+        metrics[tf] = {"all": _accuracy(rows, test_start, test_days),
+                       "timing_only": _accuracy(rows[rows.timely], test_start, test_days),
+                       "selected": _accuracy(kept, test_start, test_days),
                        "selection_fraction": len(kept) / len(rows) if len(rows) else None}
         if tf != "all":
             totals, wins = _daily_counts(kept, test_start, test_days)
