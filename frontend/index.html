@@ -167,14 +167,17 @@
 <div class="layer-row">
 <button type="button" id="forecast-toggle" class="tool-btn forecast-toggle" aria-pressed="false" aria-describedby="forecast-note" title="M15 дээр дараагийн 4 лааны хаалтын туршилтын таамгийг нил ягаан тасархай шугамаар зурна. Дохио биш, зөвлөгөө биш.">
 <span class="swatch swatch-forecast" aria-hidden="true"></span>
-<span class="forecast-name">Туршилтын таамаг</span><span class="forecast-tf">M15</span>
+<span class="forecast-name"><span class="forecast-prefix">Туршилтын </span>таамаг</span><span id="forecast-tf" class="forecast-tf">M15</span>
 </button>
 <button type="button" id="range-cone-toggle" class="tool-btn" aria-pressed="false" aria-controls="range-cone-summary" title="Сонгосон график дээр ирээдүйн хаалтын боломжит хүрээг харуулах">
 <span class="swatch swatch-cone" aria-hidden="true"></span><span><span class="cone-prefix">Дараагийн </span><span id="range-cone-label">үнийн хүрээ</span></span><span id="cone-until" hidden></span>
 </button>
+<button type="button" id="week-toggle" class="tool-btn" aria-expanded="false" aria-controls="week-panel" title="Өдрийн хаалтаас дараагийн 7 өдрийн туршилтын таамаг, үнийн хүрээг харах">
+<span class="swatch swatch-week" aria-hidden="true"></span><span>7 хоног</span>
+</button>
 <button type="button" id="ema-toggle" class="tool-btn ema-toggle" aria-pressed="false" aria-describedby="ema-note" title="Харагдаж буй интервалын лааны хаалтаас EMA 50 (улаан), EMA 100 (цэнхэр) шугамыг тооцож зурна. Сүүлийн цэг нь бүрэлдэж буй лаатай хамт хөдөлж, лаа хаагдахад тогтоно. Шугам нь хаалтын ханшийн дундаж: худалдан авагч, худалдагчийг тусад нь хэмждэггүй. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
 <span class="swatch swatch-ema" aria-hidden="true"></span>
-<span>EMA 50 / 100</span>
+<span>EMA<span class="ema-periods"> 50 / 100</span></span>
 </button>
 </div>
 </div>
@@ -188,23 +191,23 @@
 </button>
 <button type="button" id="layer-ob" class="tool-btn layer-toggle" data-layer="ob" aria-pressed="false" aria-describedby="layer-note" title="Захиалгын блок (Order block, OB): бүтэц эвдэхээс өмнөх сүүлийн эсрэг лааны мужийг зураасласан хайрцгаар зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
 <span class="swatch swatch-layer-ob" aria-hidden="true"></span>
-<span>Захиалгын блок (OB)</span>
+<span>Захиалгын блок<span class="layer-detail"> (OB)</span></span>
 </button>
 <button type="button" id="layer-fvg" class="tool-btn layer-toggle" data-layer="fvg" aria-pressed="false" aria-describedby="layer-note" title="Үнийн цоорхой (Fair value gap, FVG): гурван лааны дунд үлдсэн цоорхойг нимгэн хайрцгаар зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
 <span class="swatch swatch-layer-fvg" aria-hidden="true"></span>
-<span>Үнийн цоорхой (FVG)</span>
+<span>Үнийн цоорхой<span class="layer-detail"> (FVG)</span></span>
 </button>
 <button type="button" id="layer-structure" class="tool-btn layer-toggle" data-layer="structure" aria-pressed="false" aria-describedby="layer-note" title="Бүтэц (BOS / CHoCH): лаа өмнөх оргил, ёроолоос цааш хаагдсан түвшинг богино шугамаар зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
 <span class="swatch swatch-layer-structure" aria-hidden="true"></span>
-<span>Бүтэц (BOS&nbsp;/&nbsp;CHoCH)</span>
+<span>Бүтэц<span class="layer-detail"> (BOS&nbsp;/&nbsp;CHoCH)</span></span>
 </button>
 <button type="button" id="layer-liquidity" class="tool-btn layer-toggle" data-layer="liquidity" aria-pressed="false" aria-describedby="layer-note" title="Хөрвөх чадвар (Liquidity): тэнцүү оргил, ёроол, өмнөх өдрийн болон Азийн сессийн оргил, ёроолыг цэгэн шугамаар, давж буцсан лааг жижиг тэмдгээр зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
 <span class="swatch swatch-layer-liquidity" aria-hidden="true"></span>
-<span>Хөрвөх чадвар (Liquidity)</span>
+<span>Хөрвөх чадвар<span class="layer-detail"> (Liquidity)</span></span>
 </button>
 <button type="button" id="layer-killzones" class="tool-btn layer-toggle" data-layer="killzones" aria-pressed="false" aria-describedby="layer-note" title="Идэвхтэй цаг (Kill zone): Азийн, Лондонгийн, Нью-Йоркийн идэвхтэй цагийг бүдэг босоо зурвасаар зурна. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.">
 <span class="swatch swatch-layer-killzones" aria-hidden="true"></span>
-<span>Идэвхтэй цаг (Kill&nbsp;zone)</span>
+<span>Идэвхтэй цаг<span class="layer-detail"> (Kill&nbsp;zone)</span></span>
 </button>
 </div>
 <p id="ema-note" class="tool-note">EMA 50 / 100 нуугдсан</p>
@@ -238,6 +241,21 @@
 <button type="button" id="focus-switch" class="btn btn-small" hidden>M15 руу шилжих</button>
 <button type="button" id="focus-clear" class="btn btn-small">Түүхийн шугамыг арилгах</button>
 </div>
+<div class="chart-stage">
+<section id="week-panel" class="week-panel" aria-labelledby="week-title" hidden>
+<div class="week-info">
+<h3 id="week-title">Дараагийн 7 өдөр <span>· D1</span></h3>
+<p id="week-status" role="status"></p>
+<div id="week-keys" hidden>
+<button type="button" id="week-line" aria-pressed="true" title="Нил ягаан шугам нь өдөр бүрийн таамагласан хаалтын медиан">
+<span class="swatch swatch-forecast" aria-hidden="true"></span>Медиан <strong id="week-median"></strong></button>
+<button type="button" id="week-bands" aria-pressed="true" title="Дотроос гадагш 50%, 80%, 95%-ийн хүрээ. Тоонууд нь 7 дахь өдрийн 80%-ийн доод, дээд хязгаар.">
+<span class="swatch swatch-cone" aria-hidden="true"></span>80% <strong id="week-range"></strong></button>
+</div>
+<p class="week-help">Өнгөт бүсүүд түүхэн хаалтын голын 50%, 80%, 95%-ийг харуулна. Туршилтын тооцоо, арилжааны дохио биш.</p>
+</div>
+<div id="week-plot" hidden></div>
+</section>
 <div class="chart-box">
 <div id="chart-el" class="chart-el" role="img" aria-label="XAUUSD лааны график"></div>
 <div id="chart-msg" class="chart-msg">График ачаалж байна</div>
@@ -246,8 +264,10 @@
 <span>Шууд ханш руу</span>
 </button>
 </div>
+</div>
 <p class="chart-attr"><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" title="TradingView Lightweight Charts™ · Copyright (c) TradingView, Inc. · Apache License 2.0">График: TradingView Lightweight Charts™</a></p>
 <p id="forecast-note" class="tool-note">Туршилтын таамаг нуугдсан</p>
+<p id="median-status" class="tool-note" hidden></p>
 <section id="range-cone-summary" class="range-cone-summary" aria-label="Сонгосон графикийн таамгийн хүрээ" hidden>
 <p id="range-cone-status" role="status"></p>
 <div id="range-cone-ranges" class="range-cone-ranges" hidden>

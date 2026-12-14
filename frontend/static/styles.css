@@ -1697,6 +1697,52 @@ button {
   border-color: #69c5d7;
   background: rgba(76, 181, 206, .12);
 }
+#week-toggle[aria-expanded="true"] {
+  border-color: #8ed7c4;
+  background: rgba(43, 185, 153, .14);
+}
+.swatch-week {
+  width: 14px;
+  height: 13px;
+  border: 1px solid #8ed7c4;
+  border-top-width: 4px;
+  border-radius: 3px;
+}
+.chart-stage { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.week-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px 18px;
+  padding: 8px 12px;
+  background: var(--glass-well);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.week-info { flex: 1 1 340px; max-width: 590px; }
+.week-info h3, .week-info p { margin: 0; }
+.week-info h3 { font-size: 14px; }
+.week-info h3 span, .week-info p { color: var(--muted); }
+#week-plot { flex: 1 1 330px; min-width: 0; max-width: 580px; }
+#week-plot svg { display: block; }
+#week-keys { display: flex; gap: 5px; margin: 5px 0; flex-wrap: wrap; }
+#week-keys button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--glass-well);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 6px;
+  font-size: 12px;
+}
+#week-line[aria-pressed="true"] { border-color: #af96ec; color: #d9cbff; }
+#week-bands[aria-pressed="true"] { border-color: #58a8c6; color: #99e4f5; }
 #cone-until { color: #9fdce8; }
 .chart-card:has(#forecast-toggle[aria-pressed="false"]) #forecast-note { display: none; }
 #forecast-note {
@@ -3234,10 +3280,11 @@ button {
   display: grid;
   grid-template-areas:
     "interval signals selection exit"
-    "plot plot plot plot"
-    "tools tools tools tools";
+    "tools tools tools tools"
+    "studies studies studies studies"
+    "plot plot plot plot";
   grid-template-columns: auto minmax(0, 1fr) auto auto;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
   gap: 6px 12px;
   padding: 8px 10px;
   overflow: hidden;
@@ -3273,17 +3320,45 @@ html.chart-max body {
   overflow: hidden;
 }
 
-.chart-card.is-full :is(.chart-head, .chart-actions, .chart-tools, .interval-group, .tf-controls) {
+.chart-card.is-full :is(.chart-head, .chart-actions, .chart-tools, .interval-group) {
   display: contents;
 }
 
-.chart-card.is-full :is(.chart-heading, #mt5-btn, #positions-toggle, #tf-quick,
-  #tf-label, .study-tools, #ema-toggle, #forecast-label, #chart-notes, #focus-bar,
+.chart-card.is-full :is(.chart-heading, #mt5-btn, #positions-toggle, #ema-legend, #layer-legend,
+  #tf-label, #forecast-label, #chart-notes, #focus-bar,
   #chart-signal-status, #positions-status, .chart-extra, .tool-note, .range-cone-summary, .trend-label) {
   display: none;
 }
 
-.chart-card.is-full .tf-pick { grid-area: interval; align-self: center; }
+.chart-card.is-full .tf-controls {
+  grid-area: interval;
+  flex-wrap: nowrap;
+  gap: 5px;
+  min-width: 0;
+}
+.chart-card.is-full #tf-quick {
+  max-width: 28vw;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: 1px;
+}
+.chart-card.is-full #tf-quick button { flex: none; height: 28px; font-size: 12px; padding: 0 7px; }
+.chart-card.is-full .chart-tools .tf-button { padding-inline: 7px; }
+.chart-card.is-full .study-tools { grid-area: studies; min-width: 0; padding: 0; }
+.chart-card.is-full .study-tools summary {
+  float: left;
+  line-height: 34px;
+  font-size: 12px;
+  margin: 0 12px 0 0;
+}
+.chart-card.is-full .layer-toggles { gap: 5px; }
+.chart-card.is-full .layer-toggle {
+  border-radius: 8px;
+  padding: 3px 8px;
+  min-height: 34px;
+  gap: 5px;
+  font-size: 12px;
+}
 .chart-card.is-full .chart-actions .fs-btn {
   grid-area: exit;
   align-self: center;
@@ -3348,9 +3423,8 @@ html.chart-max body {
   align-items: center;
   gap: 12px;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  padding-right: 135px;
+  flex-wrap: wrap;
+  row-gap: 5px;
 }
 .chart-card.is-full .view-toolbar :is(.history-group, .history-label, .range-row, .layer-row, .segmented) {
   display: flex;
@@ -3363,52 +3437,63 @@ html.chart-max body {
   flex: none;
   white-space: nowrap;
 }
-.chart-card.is-full .view-toolbar :is([aria-disabled="true"], #range-state) { display: none; }
+.chart-card.is-full .view-toolbar [aria-disabled="true"] { display: none; }
+.chart-card.is-full #range-state { padding-inline: 5px; }
 .chart-card.is-full .chart-tools .tf-button,
 .chart-card.is-full .chart-tools .view-toolbar .tool-btn {
   height: 36px;
   border-radius: 8px;
   font-size: 12px;
 }
-.chart-card.is-full .view-toolbar .segmented button { height: 28px; padding: 0 8px; font-size: 12px; }
+.chart-card.is-full .view-toolbar .segmented button { height: 28px; padding: 0 6px; font-size: 12px; }
 .chart-card.is-full .chart-attr {
-  grid-area: tools;
-  justify-self: end;
-  align-self: center;
+  grid-area: plot;
+  align-self: end;
+  justify-self: start;
   z-index: 1;
-  margin: 0;
-  padding: 5px;
+  margin: 0 0 32px 5px;
+  padding: 1px 3px;
+  font-size: 10px;
+  border-radius: 4px;
   background: var(--card);
 }
 
-.chart-card.is-full .chart-box {
+.chart-card.is-full .chart-stage {
   grid-area: plot;
+  min-height: 0;
+}
+.chart-card.is-full .week-panel {
+  max-height: 48%;
+  overflow: auto;
+  flex: none;
+}
+.chart-card.is-full .chart-box {
+  flex: 1;
   height: auto;
   min-height: 0;
   border-radius: 6px;
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1480px) {
   .chart-card.is-full .chart-signal-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .chart-card.is-full .chart-signal-strip .tool-label { display: none; }
-  .chart-card.is-full .view-toolbar { padding-right: 0; }
-  .chart-card.is-full .chart-attr {
-    grid-area: plot;
-    align-self: end;
-    justify-self: start;
-    margin: 0 0 32px 5px;
-    padding: 1px 3px;
-    font-size: 10px;
-    border-radius: 4px;
-  }
+  .chart-card.is-full .view-toolbar .history-label { display: none; }
 }
 
-@media (max-width: 1260px) {
+@media (max-width: 1180px) {
+  .chart-card.is-full .layer-detail { display: none; }
+}
+@media (max-width: 1190px) {
+  .chart-card.is-full .view-toolbar .segmented { gap: 2px; }
+  .chart-card.is-full .view-toolbar .segmented button { padding-inline: 4px; font-size: 11px; }
+  .chart-card.is-full .cone-prefix { display: none; }
+}
+@media (max-width: 839px) {
   .chart-card.is-full #range-compact { display: block; }
   .chart-card.is-full #range-pick { display: none; }
 }
 
-@media (max-width: 850px) {
+@media (max-width: 990px) {
   .chart-card.is-full { gap: 5px; padding: 5px; }
   .chart-card.is-full .chart-signal-strip button {
     flex-direction: column;
@@ -3417,31 +3502,83 @@ html.chart-max body {
     padding: 0;
     font-size: 11px;
   }
-  .chart-card.is-full :is(.history-label .tool-label, .forecast-name, .cone-prefix) { display: none; }
+  .chart-card.is-full #tf-quick button { padding-inline: 4px; }
+  .chart-card.is-full .layer-toggle { padding-inline: 5px; }
 }
 
-@media (max-width: 610px) {
+@media (max-width: 1040px) {
+  .chart-card.is-full .view-toolbar :is(.forecast-prefix, .forecast-tf) { display: none; }
+  .chart-card.is-full .view-toolbar .forecast-name { text-transform: capitalize; }
+  .chart-card.is-full .chart-tools .view-toolbar .tool-btn { padding-inline: 6px; gap: 4px; }
+}
+@media (max-width: 830px) {
+  .chart-card.is-full .study-tools summary { float: none; line-height: 24px; }
+  .chart-card.is-full .layer-toggles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .chart-card.is-full .layer-toggle { justify-content: center; height: 38px; }
+  .chart-card.is-full .layer-toggle span { font-size: 11px; }
+}
+@media (max-width: 730px) {
   .chart-card.is-full {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-rows: auto auto auto auto minmax(0, 1fr);
     grid-template-areas:
       "interval selection exit"
       "signals signals signals"
-      "plot plot plot"
-      "tools tools tools";
+      "tools tools tools"
+      "studies studies studies"
+      "plot plot plot";
   }
-  .chart-card.is-full #chart-selected-direction { justify-self: center; }
+  .chart-card.is-full #tf-quick { max-width: none; }
   .chart-card.is-full .chart-signal-strip { gap: 3px; }
-  .chart-card.is-full .view-toolbar { gap: 5px; justify-content: space-between; }
-  .chart-card.is-full .view-toolbar .history-label { display: none; }
-  .chart-card.is-full .chart-tools .view-toolbar .tool-btn { padding-inline: 6px; gap: 4px; }
+  .chart-card.is-full .view-toolbar { gap: 5px; }
   .chart-card.is-full .view-toolbar .layer-row { gap: 5px; }
-  .chart-card.is-full .view-toolbar .swatch-cone { display: none; }
   .chart-card.is-full .view-toolbar .swatch-forecast { width: 12px; }
+  .chart-card.is-full .layer-toggles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .chart-card.is-full .layer-toggle { height: 34px; }
   .forecast-preview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 365px) {
+@media (max-width: 670px) {
+  .chart-card.is-full .view-toolbar .history-label { display: flex; }
+  .chart-card.is-full .history-label .tool-label { display: none; }
+  .chart-card.is-full .view-toolbar .history-group { flex: 1 0 100%; justify-content: space-between; }
+  .chart-card.is-full .view-toolbar .projection-group { flex: 1 1 100%; }
+  .chart-card.is-full .view-toolbar .layer-row { justify-content: space-between; }
+  .chart-card.is-full .view-toolbar .tool-btn span { font-size: 11px; }
+  .chart-card.is-full .view-toolbar .swatch-cone { display: none; }
+  .chart-card.is-full .view-toolbar :is(.swatch-week, .ema-periods) { display: none; }
+  .chart-card.is-full .week-panel { padding: 4px 6px; gap: 0; }
+  .chart-card.is-full .week-help { display: none; }
+  .chart-card.is-full #week-keys button { font-size: 11px; padding: 5px; }
+}
+@media (max-width: 465px) {
   .chart-card.is-full #cone-until { display: none; }
+  .chart-card.is-full #chart-selected-direction::before { font-size: 10px; }
+  .chart-card.is-full #tf-quick button { padding-inline: 3px; font-size: 11px; }
+}
+@media (max-width: 380px) {
+  .chart-card.is-full .view-toolbar .history-label { display: none; }
+  .chart-card.is-full .view-toolbar :is(.swatch-ema, .swatch-forecast) { display: none; }
+  .chart-card.is-full #chart-selected-direction { max-width: 60px; line-height: 11px; }
+  .chart-card.is-full .chart-tools .view-toolbar .tool-btn { padding-inline: 4px; }
+}
+@media (max-height: 470px) and (min-width: 490px) {
+  .chart-card.is-full { gap: 3px; padding: 3px; }
+  .chart-card.is-full .study-tools[open] summary { display: none; }
+  .chart-card.is-full .layer-toggles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
+  .chart-card.is-full .layer-toggle { height: 32px; min-height: 0; padding: 0 3px; }
+  .chart-card.is-full .view-toolbar .history-label,
+  .chart-card.is-full .view-toolbar .ema-periods, .chart-card.is-full #cone-until { display: none; }
+  .chart-card.is-full .view-toolbar :is(.history-group, .projection-group) { flex: none; }
+  .chart-card.is-full .view-toolbar .tool-btn span { font-size: 11px; }
+  .chart-card.is-full .chart-stage { flex-direction: row-reverse; }
+  .chart-card.is-full .week-panel { width: 48%; max-height: 100%; padding: 4px; }
+  .chart-card.is-full .week-help, .chart-card.is-full #week-title { display: none; }
+  .chart-card.is-full #week-keys button { padding: 3px; font-size: 10px; }
+}
+@media (max-height: 470px) and (min-width: 490px) and (max-width: 740px) {
+  .chart-card.is-full .layer-toggle .swatch, .chart-card.is-full .view-toolbar .swatch { display: none; }
+  .chart-card.is-full .chart-tools .view-toolbar .tool-btn { padding-inline: 4px; }
+  .chart-card.is-full .layer-toggle span { font-size: 10px; }
 }
 
 .chart-extra {

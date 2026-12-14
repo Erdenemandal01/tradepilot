@@ -3,7 +3,7 @@
 from backend.tests.test_page_text import js_parts, run_node
 
 
-TIME_HELPERS = js_parts("STEP", "MONTHS", "WEEK_OFFSET", "pick", "candleOpen", "nextOpen", "CONE_STEPS", "coneDuration")
+TIME_HELPERS = js_parts("STEP", "MONTHS", "WEEK_OFFSET", "pick", "candleOpen", "nextOpen", "CONE_STEPS", "coneDuration", "weekOnly")
 FIXTURE = """
 const assert = require('node:assert/strict');
 const viewRange = {choice:null, manual:false};
@@ -60,6 +60,14 @@ def test_draws_nested_price_bands_and_median_and_restores_view(tmp_path):
       ]);
       assert.deepEqual(strokes[3][24],[124,100]);
       assert.deepEqual(dashes,[[4,3]]);
+      // The experimental median can be displayed alone without switching to M15.
+      const FORECAST_COLOR={line:'#a68aff'};
+      rangeCone.on=false; rangeCone.median=true;
+      drawRangeCone({useMediaCoordinateSpace:fn=>fn({context:ctx})});
+      assert.equal(fills.length,3);
+      assert.equal(strokes.length,5);
+      assert.equal(ctx.strokeStyle,FORECAST_COLOR.line);
+      rangeCone.on=true; rangeCone.median=false;
       plotRangeCone(null);
       assert.deepEqual(slots,[]);
       assert.deepEqual(view,{from:100,to:148});
@@ -181,6 +189,7 @@ def test_switch_during_fetch_discards_old_interval_and_keeps_cone_on(tmp_path):
                       js_parts("rangeCone", "pollRangeCone", "resetRangeConeRequest", "pickTimeframe",
                                "runPanelJob", "panelDue", "readRangeCone") + """
       const chart={tf:'M1',loadedTf:'M1'};
+      const forecastPref={on:false}, FORECAST_TF='M15';
       const requests=[];
       const getJSON=url=>new Promise(resolve=>requests.push({url,resolve}));
       const noop=()=>{}, tfSupported=()=>true, nowSeconds=()=>anchorTime, syncRangeCone=noop, live={}, STORE={};

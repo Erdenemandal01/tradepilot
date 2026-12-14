@@ -843,7 +843,7 @@ On the page (`frontend/static/app.js`, `syncForecast`):
   tested. When `better_than_baseline` is false the line is drawn dimmer and
   a warning note says that in testing the forecast was no better than
   assuming the price stays where it is. When nothing is drawn the reason is
-  said in words; on another timeframe: "Таамаг зөвхөн M15 дээр харагдана";
+  said in words. Other intervals identify the historical median separately,
   while the feed is down: the forecast comes back when the feed does (the
   server brings the same forecast back if the candle has not closed).
   Always: that it is an experimental estimate, not a signal and not advice.
@@ -2479,7 +2479,14 @@ On the chart:
   to the newest candle at the same zoom, and from there the chart follows new
   candles again.
 - Signal markers sit on the candle that holds the signal's time, on every
-  timeframe. The forecast exists on M15 only; another timeframe clears it.
+  timeframe. The fitted forecast is specific to M15. Other intraday intervals
+  and D1 use the selected chart's historical median from the range cone.
+  The purple median and filled bands can be enabled independently.
+- «7 хоног» uses the daily range-cone response and a separate seven-day axis
+  on all 18 intervals. It starts at the last confirmed D1 close and expires
+  at the next daily close. W1 and monthly charts route both projection
+  controls to this panel so the horizon stays within one week. The panel
+  shares neither the M15 model's evaluation nor the signal admission rules.
 - «Зах зээлийн шинжилгээ» (2026-12-07): the zones of the interval on screen as
   translucent ranges under the candles (a series primitive), filled from the
   moment each became knowable, with its state in words, and the dashed line of a
@@ -2535,7 +2542,7 @@ On the chart:
     нөлөөлөхгүй.» The words «Өсөх» / «Буурах» are the swing panel's. The
     buyers / sellers clause is visible (not only in the toggle's tooltip, which
     a phone never shows), because the owner reads red as buyers and blue as
-    sellers. Full screen hides the EMA lines and their explanations until exit.
+    sellers. Full screen keeps the toggle and the enabled lines visible.
 
 - Chart layers (2026-12-08, the owner's request from a "9 Smart Money Concepts" roadmap): one row of on / off
   buttons, `#chart-layers` in «Туршилтын давхарга»: «Бүс» (the analysis zones),
@@ -2563,7 +2570,8 @@ On the chart:
     2 …»), or why not: «серверээс ирээгүй» (the answer has no such list or it is null), «шинжилгээг авч чадсангүй»
     (no answer yet and the request failed), «хуучирсан хариу» (an older answer, drawn dimmer); 0 only after a
     successful answer. The legend `#layer-legend` has one plain line per layer that is on and, while any SMC
-    layer is on, the line that SMC is unproven and makes no signal. Full screen hides these layers and their keys.
+    layer is on, the line that SMC is unproven and makes no signal. Full screen expands the controls, keeps the
+    selected layers drawn and hides long explanations. Exiting restores the previous fold state.
 
 The timeframe menu keeps its 18 timeframes, groups, stars and quick buttons.
 A timeframe this source cannot show stays in the menu, disabled, and says why
@@ -2637,7 +2645,7 @@ and the projection end time. A narrow full-screen chart uses a compact history
 selector. The note «График H1 · дохио M15 дүрмээр» appears while the
 interval is not the signal's, «Шууд ханш руу», full screen (Esc, the window
 fallback) and «Туршилтын таамаг» (off by default, remembered: a purple dashed
-overlay, M15 only, «давуу тал батлагдаагүй» when `better_than_baseline` is
+overlay, with the M15 model labelled «давуу тал батлагдаагүй» when `better_than_baseline` is
 false, else «баталгаа биш» after the name «Туршилтын таамаг»), with «EMA 50 / 100»
 beside it (off by default, remembered: two lines over the candles of any
 interval, a view only; "The page and the chart" below). The right column: «Одоогийн дохио»

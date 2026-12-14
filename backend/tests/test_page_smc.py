@@ -211,6 +211,36 @@ def smc_script(stored: dict | None = None) -> str:
     )
 
 
+def test_full_screen_expands_controls_and_restores_the_previous_fold_on_exit(tmp_path):
+    script = js_parts("fs", "setFullMode") + """
+    const assert=require('node:assert/strict');
+    const chart={}, studies={open:false}, classes=new Set();
+    const card={querySelector:()=>studies, classList:{
+      contains:key=>classes.has(key), toggle:(key,on)=>on?classes.add(key):classes.delete(key)
+    }};
+    const $=id=>id==='chart'?card:{setAttribute(){}};
+    const safe=fn=>fn(), holdView=()=>{}, setPageInert=()=>{}, setText=()=>{}, show=()=>{};
+    const document={}, window={requestAnimationFrame(){}};
+    for (const initial of [false,true]) {
+      studies.open=initial;
+      setFullMode('window');
+      assert.equal(studies.open,true);
+      studies.open=false;
+      fs.mode=null; // The delayed native request succeeded while in window mode.
+      setFullMode('api');
+      assert.equal(studies.open,false);
+      setFullMode(null);
+      assert.equal(studies.open,initial);
+      setFullMode('api');
+      assert.equal(studies.open,true);
+      setFullMode(null);
+      assert.equal(studies.open,initial);
+    }
+    console.log(true);
+    """
+    assert run_node(tmp_path, "full-studies.cjs", script) is True
+
+
 def test_the_toggle_row_sits_in_the_collapsible_studies_with_a_note_and_a_legend():
     row = TREE.by_id("chart-layers")
     assert row["tag"] == "div" and "layer-row" in row["attrs"]["class"].split() and row["attrs"]["role"] == "group"
@@ -283,10 +313,13 @@ def test_the_toggle_row_sits_in_the_collapsible_studies_with_a_note_and_a_legend
     assert "@media (max-width: 560px) {\n  .layer-toggles {\n    display: grid;\n    grid-template-columns: repeat(2, minmax(0, 1fr));" in CSS
     toggle = CSS[CSS.index("\n.tool-btn.layer-toggle {"):CSS.index("\n}\n", CSS.index("\n.tool-btn.layer-toggle {"))]
     assert "height: auto;" in toggle and "min-height: 40px;" in toggle and "max-width: 100%;" in toggle
-    assert "<span>Бүтэц (BOS&nbsp;/&nbsp;CHoCH)</span>" in PAGE and "<span>Идэвхтэй цаг (Kill&nbsp;zone)</span>" in PAGE
+    assert 'Бүтэц<span class="layer-detail"> (BOS&nbsp;/&nbsp;CHoCH)</span>' in PAGE
+    assert 'Идэвхтэй цаг<span class="layer-detail"> (Kill&nbsp;zone)</span>' in PAGE
     # Full screen keeps the keys side by side and hides the sentences; no inline style anywhere in the new parts.
     assert any("study-tools" in p["attrs"].get("class", "") for p in TREE.by_id("layer-legend")["parents"])
-    assert ".study-tools, #ema-toggle" in CSS
+    hidden = CSS.split(".chart-card.is-full :is(.chart-heading,", 1)[1].split("}", 1)[0]
+    assert "#layer-legend" in hidden and ".study-tools" not in hidden
+    assert "cleanView" not in js_parts("drawAnalysisZones", "drawSmcLayers")
     block = PAGE[PAGE.index('<div id="chart-layers"'):PAGE.index("</div>", PAGE.index('<div id="layer-legend"'))]
     assert " style=" not in block and "сигнал" not in block.lower()
 
