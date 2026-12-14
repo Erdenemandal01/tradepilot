@@ -19,6 +19,11 @@ HORIZON_STEPS = {
     "H1": 24, "H2": 12, "H3": 8, "H4": 6, "D1": 7, "W1": 4,
     "MN1": 3, "MN3": 2, "MN6": 2, "MN12": 1,
 }
+# The trading policy and archived evaluations keep their original horizons.
+# Only the chart requests this longer window. Round up to a full candle on M45.
+FOUR_HOUR_STEPS = {
+    f"M{minutes}": (240 + minutes - 1) // minutes for minutes in (1, 2, 3, 5, 10, 15, 30, 45)
+}
 MAX_SAMPLES = 60
 MIN_SAMPLES = 30
 QUANTILES = {"p025": .025, "p10": .10, "p25": .25, "p50": .50, "p75": .75, "p90": .90, "p975": .975}
@@ -33,8 +38,8 @@ def _boundaries(origin: int, tf: str, offsets: np.ndarray) -> np.ndarray:
     return origin + offsets * candles.timeframe_seconds(tf)
 
 
-def _horizon(tf: str, as_of: int | None) -> dict[str, Any]:
-    steps = HORIZON_STEPS[tf]
+def _horizon(tf: str, as_of: int | None, four_hour: bool) -> dict[str, Any]:
+    steps = FOUR_HOUR_STEPS[tf] if four_hour else HORIZON_STEPS[tf]
     if tf in candles.MONTH_TIMEFRAMES:
         seconds = None if as_of is None else int(_boundaries(as_of, tf, np.array([steps]))[0]) - as_of
     else:
@@ -45,14 +50,15 @@ def _horizon(tf: str, as_of: int | None) -> dict[str, Any]:
     return horizon
 
 
-def unavailable(reason: str, *, tf: str = "H1", as_of: int | None = None, samples: int = 0) -> dict[str, Any]:
-    return {"available": False, "reason": reason, "as_of": as_of, "anchor": None, **_horizon(tf, as_of),
+def unavailable(reason: str, *, tf: str = "H1", as_of: int | None = None, samples: int = 0,
+                four_hour: bool = False) -> dict[str, Any]:
+    return {"available": False, "reason": reason, "as_of": as_of, "anchor": None, **_horizon(tf, as_of, four_hour),
             "samples": samples, "points": [], "targets": []}
 
 
-def forecast(bars: pd.DataFrame, *, now: int, tf: str = "H1") -> dict[str, Any]:
+def forecast(bars: pd.DataFrame, *, now: int, tf: str = "H1", four_hour: bool = False) -> dict[str, Any]:
     """Measure closing-price ranges and intraperiod touches using only confirmed past candles."""
-    steps = HORIZON_STEPS[tf]
+    steps = FOUR_HOUR_STEPS[tf] if four_hour else HORIZON_STEPS[tf]
     as_of = int(candles.opens(pd.Series([int(now)]), tf).iat[0])
     try:
         # A replay may contain bars newer than its clock. Even one labelled
@@ -60,13 +66,13 @@ def forecast(bars: pd.DataFrame, *, now: int, tf: str = "H1") -> dict[str, Any]:
         times = pd.to_numeric(bars["time"])
         frame = candles.validate(bars.loc[times.lt(as_of)], tf)
     except (KeyError, TypeError, ValueError, OverflowError):
-        return unavailable("invalid_history", tf=tf)
+        return unavailable("invalid_history", tf=tf, four_hour=four_hour)
     frame = frame[frame["closed"]]
     if frame.empty:
-        return unavailable("insufficient_history", tf=tf)
+        return unavailable("insufficient_history", tf=tf, four_hour=four_hour)
     latest = int(candles.following(frame["time"].tail(1), tf).iat[0])
     if latest != as_of:
-        return unavailable("stale", tf=tf, as_of=latest)
+        return unavailable("stale", tf=tf, as_of=latest, four_hour=four_hour)
     anchor = float(frame["close"].iat[-1])
 
     # The base candle precedes the first measured path. Reindexing leaves
@@ -78,16 +84,16 @@ def forecast(bars: pd.DataFrame, *, now: int, tf: str = "H1") -> dict[str, Any]:
     valid = np.isfinite(bases) & np.isfinite(paths).all(axis=(1, 2))
     samples = int(valid.sum())
     if samples < MIN_SAMPLES:
-        return unavailable("insufficient_history", tf=tf, as_of=as_of, samples=samples)
+        return unavailable("insufficient_history", tf=tf, as_of=as_of, samples=samples, four_hour=four_hour)
 
     with np.errstate(over="ignore", under="ignore", invalid="ignore"):
         relative = paths[valid] / bases[valid, None, None]
         if not np.isfinite(relative).all() or (relative <= 0).any():
-            return unavailable("invalid_history", tf=tf, as_of=as_of)
+            return unavailable("invalid_history", tf=tf, as_of=as_of, four_hour=four_hour)
         bands = np.quantile(relative[:, :, 0], list(QUANTILES.values()), axis=0)
         levels = anchor * bands
     if not np.isfinite(levels).all() or (levels <= 0).any():
-        return unavailable("invalid_history", tf=tf, as_of=as_of)
+        return unavailable("invalid_history", tf=tf, as_of=as_of, four_hour=four_hour)
 
     times_ahead = _boundaries(as_of, tf, np.arange(1, steps + 1))
     points = [{"step": 0, "time": as_of, **dict.fromkeys(QUANTILES, anchor)}]
@@ -111,5 +117,5 @@ def forecast(bars: pd.DataFrame, *, now: int, tf: str = "H1") -> dict[str, Any]:
             continue
         hits = int(touches.sum())
         targets.append({"side": side, "price": price, "hits": hits, "total": samples, "probability": hits / samples})
-    return {"available": True, "reason": None, "as_of": as_of, "anchor": anchor, **_horizon(tf, as_of),
+    return {"available": True, "reason": None, "as_of": as_of, "anchor": anchor, **_horizon(tf, as_of, four_hour),
             "samples": samples, "points": points, "targets": targets}

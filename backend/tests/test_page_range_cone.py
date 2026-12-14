@@ -7,6 +7,7 @@ TIME_HELPERS = js_parts("STEP", "MONTHS", "WEEK_OFFSET", "pick", "candleOpen", "
 FIXTURE = """
 const assert = require('node:assert/strict');
 const viewRange = {choice:null, manual:false};
+const RANGE_RIGHT_GAP=4, RANGE_SETTLE_MS=600;
 const fs = {held:null};
 const isNum = Number.isFinite;
 const anchorTime = 360000, state = {source: {name:'binance', symbol:'XAUUSDT'}};
@@ -39,7 +40,7 @@ def test_cone_rejects_mismatched_evidence(tmp_path):
 
 def test_draws_nested_price_bands_and_median_and_restores_view(tmp_path):
     result = run_node(tmp_path, "cone-plot.cjs", FIXTURE +
-                      js_parts("rangeCone", "CONE_BANDS", "drawRangeCone", "plotRangeCone", "toChartTime") + """
+                      js_parts("rangeCone", "CONE_BANDS", "drawRangeCone", "plotRangeCone", "toChartTime", "noteViewWidth") + """
       let view = {from:100, to:148}, slots = [];
       const scale = {getVisibleLogicalRange:() => view, setVisibleLogicalRange:r => {view=r;},
         timeToIndex:t => (t-chart.shift)/3600+48, width:() => 640, timeToCoordinate:t => (t-chart.shift)/3600};
@@ -113,13 +114,13 @@ def test_only_presents_fresh_forecasts_for_the_displayed_close(tmp_path):
       syncRangeCone();
       assert.equal(plotted,null);
       assert.match($('range-cone-status').text,/2\/30/);
-      const short = {...data, timeframe:'M30', feed:{...data.feed,timeframe:'M30'}, horizon_steps:2,
-        horizon_seconds:3600, points:data.points.slice(0,3).map((p,i)=>({...p,time:anchorTime+i*1800})),targets:[]};
+      const short = {...data, timeframe:'M30', feed:{...data.feed,timeframe:'M30'}, horizon_steps:8,
+        horizon_seconds:14400, points:data.points.slice(0,9).map((p,i)=>({...p,time:anchorTime+i*1800})),targets:[]};
       chart.tf=chart.loadedTf='M30'; chart.info=short.feed; closed.time=anchorTime-1800;
       rangeCone.job.data=short; syncRangeCone();
       assert.equal(plotted,short);
-      assert.equal($('range-cone-label').text,'1 цагийн хүрээ');
-      assert.match($('range-cone-status').text,/M30 · 1 цагийн хүрээ/);
+      assert.equal($('range-cone-label').text,'4 цагийн хүрээ');
+      assert.match($('range-cone-status').text,/M30 · 4 цагийн хүрээ/);
       assert.equal($('range-cone-check').shown,true);
       assert.match($('range-cone-check').text,/M30 .*68 .*66.0%/);
       state.source.name=short.feed.source='other'; syncRangeCone();
@@ -132,7 +133,7 @@ def test_only_presents_fresh_forecasts_for_the_displayed_close(tmp_path):
 
 
 def test_all_chart_horizons_and_calendar_points(tmp_path):
-    from backend.app.core.rangecone import HORIZON_STEPS
+    from backend.app.core.rangecone import FOUR_HOUR_STEPS, HORIZON_STEPS
 
     result = run_node(tmp_path, "cone-intervals.cjs", FIXTURE + TIME_HELPERS + js_parts("readRangeCone", "CONE_COVERED") + """
       const start = Date.UTC(2024,0,1)/1000; // Monday and first of the year
@@ -152,20 +153,21 @@ def test_all_chart_horizons_and_calendar_points(tmp_path):
         }
         if (tf==='W1') assert.equal(end,Date.UTC(2024,0,29)/1000);
       }
-      assert.equal(coneDuration('M1'),'30 минутын');
-      assert.equal(coneDuration('M30'),'1 цагийн');
+      assert.equal(coneDuration('M1'),'4 цагийн');
+      assert.equal(coneDuration('M30'),'4 цагийн');
+      assert.equal(coneDuration('M45'),'4 цаг 30 минутын');
       assert.equal(coneDuration('MN1'),'3 сарын');
       assert.equal(CONE_COVERED.D1,undefined);
       assert.equal(CONE_COVERED.W1,undefined);
       assert.equal(CONE_COVERED.MN12,undefined);
       console.log(JSON.stringify(CONE_STEPS));
     """)
-    assert result == HORIZON_STEPS
+    assert result == {**HORIZON_STEPS, **FOUR_HOUR_STEPS}
 
 
 def test_short_horizon_focus_reserves_history_on_a_narrow_chart(tmp_path):
     result = run_node(tmp_path, "cone-mobile.cjs", FIXTURE +
-                      js_parts("rangeCone", "plotRangeCone", "toChartTime") + """
+                      js_parts("rangeCone", "plotRangeCone", "toChartTime", "noteViewWidth") + """
       let view={from:0,to:100};
       const scale={getVisibleLogicalRange:()=>view,setVisibleLogicalRange:r=>{view=r;},width:()=>280,
         timeToIndex:t=>(t-anchorTime)/1800+100};
@@ -182,6 +184,39 @@ def test_short_horizon_focus_reserves_history_on_a_narrow_chart(tmp_path):
       console.log(true);
     """)
     assert result is True
+
+
+def test_four_hours_fit_beside_history_and_remove_all_future_slots_on_close(tmp_path):
+    script = FIXTURE + js_parts("rangeCone", "plotRangeCone", "keepConeAnchor", "toChartTime", "noteViewWidth") + """
+      let view = {from:930,to:1000}, slots = [];
+      const scale={getVisibleLogicalRange:()=>view, setVisibleLogicalRange:r=>{view=r;}, width:()=>280,
+        timeToIndex:t=>1000+(t-anchorTime)/60};
+      const chart={tf:'M1',loadedTf:'M1',shift:0,api:{timeScale:()=>scale}};
+      const cone={timeframe:'M1',as_of:anchorTime,horizon_steps:240,
+        points:Array.from({length:241},(_,i)=>({time:anchorTime+i*60,p50:100}))};
+      rangeCone.slots={setData:rows=>{slots=rows;}};
+      rangeCone.on=rangeCone.focusNext=true;
+      plotRangeCone(cone);
+      assert.equal(slots.length,241);
+      assert.equal(slots[240].time,anchorTime+14400);
+      assert.ok(view.from<=880 && view.to>=1240);
+      assert.equal(viewRange.width,view.to-view.from);
+      view={from:997.5,to:1026};
+      keepConeAnchor(scale,view,1000);
+      assert.equal(view.from,997.5); // A valid three-candle history preset.
+      view={from:1080,to:1180};
+      keepConeAnchor(scale,view,1000);
+      assert.ok(view.from<1000 && view.to-view.from===100);
+      view={from:970.5,to:1242};
+      viewRange.choice='30m';
+      const rangeShown=id=>id, rangeReach=()=>({}), rangeLogical=()=>({from:970.5,to:1004});
+      rangeCone.on=false;
+      plotRangeCone(null);
+      assert.deepEqual(slots,[]);
+      assert.deepEqual(view,{from:970.5,to:1004});
+      console.log(true);
+    """
+    assert run_node(tmp_path, "four-hour-fit.cjs", script) is True
 
 
 def test_switch_during_fetch_discards_old_interval_and_keeps_cone_on(tmp_path):
@@ -204,8 +239,8 @@ def test_switch_during_fetch_discards_old_interval_and_keeps_cone_on(tmp_path):
         const first=pollRangeCone();
         pickTimeframe('M30');
         assert.equal(rangeCone.on,true);
-        assert.deepEqual(requests.map(r=>r.url),['/api/range-cone?tf=M1','/api/range-cone?tf=M30']);
-        const current={...data,timeframe:'M30',feed:{...data.feed,timeframe:'M30'},horizon_steps:2,
+        assert.deepEqual(requests.map(r=>r.url),['/api/range-cone?tf=M1&horizon=4h','/api/range-cone?tf=M30&horizon=4h']);
+        const current={...data,timeframe:'M30',feed:{...data.feed,timeframe:'M30'},horizon_steps:8,
           available:false,reason:'insufficient_history',samples:10,points:[],targets:[]};
         requests[1].resolve(current);
         await pending;

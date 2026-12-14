@@ -86,6 +86,7 @@
     favorites: 'tradepilot.chart.favorites',
     range: 'tradepilot.chart.range', // «Харах хүрээ»: '6h' | '1d' | '2d' | '5d' | 'all'; none: the default zoom
     forecast: 'tradepilot.chart.forecast', // '1': «Туршилтын таамаг» is drawn (off by default)
+    rangeCone: 'tradepilot.chart.rangeCone',
     week: 'tradepilot.chart.week',
     ema: 'tradepilot.chart.ema', // '1': «EMA 50 / 100» is drawn over the candles (off by default)
     positions: 'tradepilot.chart.positions',
@@ -2715,6 +2716,7 @@
           timeVisible: true,
           secondsVisible: false,
           rightOffset: 4,
+          minBarSpacing: 0.25, // fit 240 future minutes and real history even on a phone
           tickMarkFormatter: tickMark,
         },
         crosshair: {
@@ -3427,6 +3429,22 @@
     }
   }
 
+  // Hidden series reserve future timestamps. Never zoom or drag into a pane of only those slots.
+  function keepConeAnchor(scale, range, last) {
+    if (!rangeCone.drawn || !range || !isNum(last) || rangeCone.adjusting) return;
+    // Short history presets intentionally show as few as three actual candles.
+    if (range.from <= last - 2) return;
+    const width = range.to - range.from;
+    const left = last - Math.min(20, width / 4);
+    if (!(width > 0) || range.from <= left + 0.01) return;
+    rangeCone.adjusting = true;
+    try {
+      scale.setVisibleLogicalRange({from: left, to: left + width});
+    } finally {
+      rangeCone.adjusting = false;
+    }
+  }
+
   /* «Шууд ханш руу» is shown while the newest candle is out of view. */
   function updateFollowButton() {
     const button = $('chart-follow');
@@ -3438,6 +3456,7 @@
       const scale = chart.api.timeScale();
       const range = scale.getVisibleLogicalRange();
       const index = scale.timeToIndex(toChartTime(chart.bars[chart.bars.length - 1].time), false);
+      keepConeAnchor(scale, range, index);
       away = Boolean(range) && isNum(index) && (index > range.to || index < range.from);
       const axis = chart.api.priceScale('right').width();
       if (away && isNum(axis) && axis > 0) {
@@ -3477,7 +3496,12 @@
   /* Back to the newest candle at the same zoom; from there the chart follows new candles again. */
   function onFollowClick() {
     if (chart.api) {
-      toRealTime(chart.api.timeScale());
+      if (rangeCone.drawn) {
+        rangeCone.focusNext = true;
+        plotRangeCone(rangeCone.drawn);
+      } else {
+        toRealTime(chart.api.timeScale());
+      }
     }
     safe(updateFollowButton);
   }
@@ -4608,7 +4632,7 @@
   // belong to a hidden line series, so they cannot enter OHLC, volume or signal data.
   const rangeCone = {
     on: false, slots: null, drawn: null, slotKey: '', update: null, focusNext: false,
-    median: false,
+    median: false, adjusting: false,
     priorRange: null, coneRange: null,
     job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0 },
   };
@@ -4618,12 +4642,13 @@
     ['p25', 'p75', 'rgba(43,185,153,0.35)', '#79d9c1'],
   ];
   const CONE_STEPS = {
-    M1: 30, M2: 15, M3: 10, M5: 6, M10: 6, M15: 4, M30: 2, M45: 4,
+    M1: 240, M2: 120, M3: 80, M5: 48, M10: 24, M15: 16, M30: 8, M45: 6,
     H1: 24, H2: 12, H3: 8, H4: 6, D1: 7, W1: 4, MN1: 3, MN3: 2, MN6: 2, MN12: 1,
   };
   // Closes inside the nominal 80% band at 103 held-out UTC midnights on Binance XAUUSDT.
   const CONE_COVERED = {
-    M1: 67, M2: 67, M3: 67, M5: 67, M10: 68, M15: 68, M30: 68, M45: 71, H1: 75, H2: 75, H3: 75, H4: 75,
+    M1: 68, M2: 68, M3: 68, M5: 68, M10: 68, M15: 68, M30: 68, M45: 72,
+    H1: 75, H2: 75, H3: 75, H4: 75,
   };
 
   function coneDuration(tf) {
@@ -4632,7 +4657,8 @@
     if (tf === 'W1') return steps + ' долоо хоногийн';
     if (tf === 'D1') return steps + ' өдрийн';
     const minutes = STEP[tf] * steps / 60;
-    return minutes % 60 === 0 ? (minutes / 60) + ' цагийн' : minutes + ' минутын';
+    if (minutes % 60 === 0) return (minutes / 60) + ' цагийн';
+    return Math.floor(minutes / 60) + ' цаг ' + (minutes % 60) + ' минутын';
   }
 
   function readRangeCone(body, tf) {
@@ -4909,18 +4935,31 @@
     const changed = rangeCone.drawn !== data || rangeCone.slotKey !== key;
     if (!changed && !rangeCone.focusNext) return;
     const previous = scale.getVisibleLogicalRange();
+    const prior = rangeCone.drawn;
+    const oldEnd = prior && !data ? scale.timeToIndex(toChartTime(prior.points[prior.horizon_steps].time), false) : null;
     if (changed) {
       rangeCone.drawn = data;
       if (key !== rangeCone.slotKey) {
         rangeCone.slotKey = key;
         rangeCone.slots.setData(data ? data.points.map(p => ({time: toChartTime(p.time), value: p.p50})) : []);
         if (!data && previous && rangeCone.coneRange) {
-          // A user who has panned/zoomed since opening the cone keeps that view.
+          // A preset chosen while the cone was open included its future slots.
+          // Refit that preset over real candles, but respect a manual pan into history.
           const unchanged = Math.abs(previous.from - rangeCone.coneRange.from) < 1 &&
             Math.abs(previous.to - rangeCone.coneRange.to) < 1;
-          scale.setVisibleLogicalRange(unchanged ? rangeCone.priorRange : previous);
+          const atEdge = isNum(oldEnd) && Math.abs(previous.to - oldEnd) <= 3;
+          const choice = atEdge && chart.tf === chart.loadedTf && viewRange.choice && !viewRange.manual &&
+            rangeShown(viewRange.choice, rangeReach());
+          const preset = choice && rangeLogical(choice, scale);
+          let restored = preset || (unchanged ? rangeCone.priorRange : previous);
+          if (!preset && !unchanged && isNum(oldEnd)) {
+            const right = oldEnd - prior.horizon_steps + RANGE_RIGHT_GAP;
+            if (restored.to > right) restored = {from: right - (previous.to - previous.from), to: right};
+          }
+          noteViewWidth(scale, restored.to - restored.from);
+          scale.setVisibleLogicalRange(restored);
           rangeCone.priorRange = rangeCone.coneRange = null;
-          rangeCone.focusNext = (rangeCone.on || rangeCone.median) && unchanged;
+          rangeCone.focusNext = (rangeCone.on || rangeCone.median) && (unchanged || Boolean(preset));
         }
       }
       if (rangeCone.update) rangeCone.update();
@@ -4929,14 +4968,16 @@
       const steps = data.horizon_steps;
       const end = scale.timeToIndex(toChartTime(data.points[steps].time), false);
       if (isNum(end)) {
-        // A two-candle projection needs a closer view than a thirty-candle one.
+        // A long projection must leave real candles visible to the left of its anchor.
         const minWidth = scale.width() < 460 ? 9 : 18;
-        const width = Math.max(steps + 6, Math.min(Math.max(minWidth, steps * 4), previous.to - previous.from));
+        const history = Math.max(6, Math.ceil(steps * 0.8));
+        const width = Math.max(steps + history, Math.min(Math.max(minWidth, steps * 4), previous.to - previous.from));
         const right = end + (steps < 4 ? 1 : 2);
         const choice = viewRange.choice && !viewRange.manual && rangeShown(viewRange.choice, rangeReach());
         const preset = choice && rangeLogical(choice, scale);
         rangeCone.priorRange = previous;
         rangeCone.coneRange = preset || {from: right - width, to: right};
+        noteViewWidth(scale, rangeCone.coneRange.to - rangeCone.coneRange.from);
         scale.setVisibleLogicalRange(rangeCone.coneRange);
         rangeCone.focusNext = false;
       }
@@ -5033,8 +5074,11 @@
     syncRangeCone();
     const job = rangeCone.job;
     const tf = chart.tf;
-    if (!state.source.name || !tfSupported(tf) || !panelDue(job, 15000)) return;
-    return runPanelJob(job, '/api/range-cone?tf=' + encodeURIComponent(tf), body => {
+    const waiting = job.data && (job.data.reason === 'warming_up' ||
+      (job.data.available && job.data.as_of !== candleOpen(nowSeconds(), tf)));
+    if (!state.source.name || !tfSupported(tf) || !panelDue(job, waiting ? 3000 : 15000)) return;
+    const horizon = /^M\d+$/.test(tf) ? '&horizon=4h' : '';
+    return runPanelJob(job, '/api/range-cone?tf=' + encodeURIComponent(tf) + horizon, body => {
       job.data = readRangeCone(body, tf);
     }).then(syncRangeCone);
   }
@@ -5043,6 +5087,7 @@
     if (weekOnly()) return toggleWeekLayer('bands');
     if (!rangeCone.on && !tfSupported(chart.tf)) return;
     rangeCone.on = !rangeCone.on;
+    writeStore(STORE.rangeCone, rangeCone.on ? '1' : '0');
     refreshProjection();
   }
 
@@ -13993,6 +14038,8 @@
       });
       on('range-compact', 'change', event => pickViewRange(event.target.value));
       on('forecast-toggle', 'click', toggleForecast);
+      rangeCone.on = readStore(STORE.rangeCone) !== '0';
+      rangeCone.focusNext = rangeCone.on || forecastPref.on;
       on('range-cone-toggle', 'click', toggleRangeCone);
       on('week-toggle', 'click', () => { toggleWeek(); if (weekOnly()) syncForecast(); });
       on('week-line', 'click', () => toggleWeekLayer('line'));

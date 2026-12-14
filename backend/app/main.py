@@ -42,6 +42,7 @@ from backend.app.analysis import WINDOW_SECONDS, AnalysisService, level_window
 from backend.app.chart import ChartCandles, ChartUnavailable
 from backend.app.config import Settings, get_settings
 from backend.app.core import quality as qual
+from backend.app.core import rangecone
 from backend.app.datasource import DataSource, DataSourceError, make_source
 from backend.app.forecast import Forecaster
 from backend.app.live import HIGHER, LiveFeed
@@ -473,6 +474,7 @@ def create_app(
         chart, feed.now, settings.journal_path, (price_source.name, price_source.symbol),
         cost_usd=settings.outcome_cost_usd, news=news_filter, feed_status=lambda: feed.health()["feed"],
         model_path=settings.selective_model_path, selective_only=settings.selective_only, on_selected=feed.announce_selected,
+        fetch_history=getattr(price_source, "fetch_history", None),
     )
     # The «Зах зээлийн шинжилгээ» panel: worked out on its own thread from the chart's candle stores, never
     # inside the feed's loop; predictions are written and settled only while the live feed runs.
@@ -552,6 +554,7 @@ def create_app(
         finally:
             undo()
             stop.set()
+            timeframe_positions.projection_history.close()
             chart.close(timeout=0.5)  # a stream thread stuck in a connect does not hold Ctrl-C up
             feed.close()
             if thread is not None:
@@ -900,11 +903,13 @@ def create_app(
             raise HTTPException(status_code=400, detail="unsupported analysis timeframe") from error
 
     @api.get("/range-cone")
-    def range_cone(tf: str = "H1") -> dict[str, Any]:
+    def range_cone(tf: str = "H1", horizon: str | None = None) -> dict[str, Any]:
         """Closing-price bands and historical target touches for the selected chart interval."""
         if tf not in chart.timeframes():
             raise HTTPException(status_code=422, detail="a timeframe this source can show")
-        return timeframe_positions.range_cone(tf)
+        if horizon is not None and (horizon != "4h" or tf not in rangecone.FOUR_HOUR_STEPS):
+            raise HTTPException(status_code=422, detail="4h is supported on minute charts only")
+        return timeframe_positions.range_cone(tf, four_hour=horizon == "4h")
 
     @api.get("/outcomes")
     def outcomes(

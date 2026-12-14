@@ -589,6 +589,15 @@ Set `TRADEPILOT_SELECTIVE_ONLY=true` and point `TRADEPILOT_SELECTIVE_MODEL_PATH`
 
 ## Chart price ranges (`GET /api/range-cone?tf=M1`)
 
+The chart sends `horizon=4h` on M1 through M45. This option projects four hours
+from the latest confirmed chart close, rounded up to six bars on M45. Omitting
+the parameter preserves the original API horizons and the signal evaluation.
+The chart reserves actual future time slots for the full projection. No
+projected candle enters the OHLC history. A separate M1 history cache
+(`*.projection.sqlite3`) can supply older, complete windows of the same feed.
+The active chart supplies the anchor. Cold requests can return `warming_up`
+while a background reader loads up to ten days plus alignment history.
+
 This authenticated endpoint uses the chart interval supplied in `tf` (default `H1`). Each response identifies the source, symbol and interval. On success, `as_of` and `anchor` give the UTC time and price of the latest confirmed close. `samples` counts complete historical paths, `horizon_steps` counts projected candles, and `horizon_seconds` measures the actual time to the endpoint. The points start at step zero and carry their UTC times and closing-price quantiles `p025, p10, p25, p50, p75, p90, p975`. The H1 response retains its original 24-hour fields. Weeks use Monday UTC and calendar projections follow actual month boundaries.
 
 The enabled overlay follows chart interval changes. Its terminal 80% interval supplies the upper and lower targets. Each target reports the number and fraction of paths whose highs or lows reached the corresponding relative level before the horizon elapsed. An unavailable response supplies a reason, including insufficient history or stale data. The forecast draws from historical candles on the active feed and is independent of paper entries. [Horizons and empirical evaluation](reports/2026-12-14-chart-ranges.md)
