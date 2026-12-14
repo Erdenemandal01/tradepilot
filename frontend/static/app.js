@@ -87,6 +87,7 @@
     range: 'tradepilot.chart.range', // «Харах хүрээ»: '6h' | '1d' | '2d' | '5d' | 'all'; none: the default zoom
     forecast: 'tradepilot.chart.forecast', // '1': «Туршилтын таамаг» is drawn (off by default)
     rangeCone: 'tradepilot.chart.rangeCone',
+    zigzag: 'tradepilot.chart.zigzag',
     week: 'tradepilot.chart.week',
     ema: 'tradepilot.chart.ema', // '1': «EMA 50 / 100» is drawn over the candles (off by default)
     turns: 'tradepilot.chart.turns',
@@ -3477,8 +3478,9 @@
       keepConeAnchor(scale, range, index);
       away = Boolean(range) && isNum(index) && (index > range.to || index < range.from);
       const axis = chart.api.priceScale('right').width();
-      if (away && isNum(axis) && axis > 0) {
-        button.style.setProperty('--axis-width', Math.round(axis) + 'px'); // just left of the price axis
+      if (isNum(axis) && axis > 0) {
+        // Both the follow button and the historical example share this plot.
+        button.parentElement.style.setProperty('--axis-width', Math.round(axis) + 'px');
       }
       // While the newest candle is in view, a zoom (wheel, pinch) keeps the right edge where it is,
       // as on TradingView: zooming in never pushes the newest candle out and stops the following.
@@ -4775,7 +4777,7 @@
   // belong to a hidden line series, so they cannot enter OHLC, volume or signal data.
   const rangeCone = {
     on: false, slots: null, drawn: null, slotKey: '', update: null, focusNext: false,
-    forecastOn: false, adjusting: false,
+    forecastOn: false, zigzag: false, guideKey: '', adjusting: false,
     priorRange: null, coneRange: null,
     job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0 },
   };
@@ -4836,6 +4838,19 @@
     if (body.horizon_seconds !== end.time - body.as_of) {
       throw new Error('range cone: invalid horizon');
     }
+    if (body.zigzag != null) {
+      const {source_start, source_end, points} = body.zigzag;
+      if (!Number.isSafeInteger(source_start) || !Number.isSafeInteger(source_end) ||
+          source_start >= source_end || source_end > body.as_of ||
+          !Array.isArray(points) || points.length < 2 || points.length > 7 ||
+          points[0]?.step !== 0 || points[0].price !== body.anchor ||
+          points[points.length - 1]?.step !== body.horizon_steps ||
+          points.some((p, i) => !p || !Number.isInteger(p.step) || p.step < 0 || p.step > body.horizon_steps ||
+            (i && points[i - 1].step >= p.step) || p.time !== body.points[p.step].time ||
+            !isNum(p.price) || p.price <= 0)) {
+        throw new Error('range cone: invalid historical zigzag');
+      }
+    }
     for (const t of body.targets) {
       if (!t || sides.has(t.side) || !['lower', 'upper'].includes(t.side) ||
           t.price !== (t.side === 'upper' ? end.p90 : end.p10) ||
@@ -4852,7 +4867,7 @@
   // The weekly view follows the feed's D1 clock independently of the main chart.
   // Its seven daily points never become chart time slots or intraday candles.
   const week = {
-    open: readStore(STORE.week) === '1', line: true, bands: true, key: '',
+    open: readStore(STORE.week) === '1', line: true, bands: true, zigzag: true, key: '',
     job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0 },
   };
 
@@ -4867,6 +4882,7 @@
     if (weekOnly()) {
       $('forecast-toggle').setAttribute('aria-pressed', String(week.open && week.line));
       $('range-cone-toggle').setAttribute('aria-pressed', String(week.open && week.bands));
+      $('zigzag-toggle').setAttribute('aria-pressed', String(week.open && week.zigzag));
     }
     if (!week.open) return;
     const {data, error} = week.job;
@@ -4891,13 +4907,14 @@
       status = fmtDay(data.as_of) + ' → ' + fmtDateTime(data.points[7].time).slice(5) + ' ' +
         tzText() + ' · ' + data.samples + ' долоо хоногийн түүх';
     }
-    const key = JSON.stringify([status, week.line, week.bands, state.offset, ready && data.points]);
+    const key = JSON.stringify([status, week.line, week.bands, week.zigzag, state.offset,
+      ready && data.points, ready && data.zigzag]);
     if (key === week.key) return;
     week.key = key;
     setText($('week-status'), status);
     show($('week-keys'), ready);
     const plot = $('week-plot');
-    show(plot, ready && (week.line || week.bands));
+    show(plot, ready && (week.line || week.bands || Boolean(week.zigzag && data.zigzag)));
     if (!ready) {
       plot.replaceChildren();
       return;
@@ -4907,7 +4924,9 @@
     setText($('week-range'), fmtPrice(end.p10) + '–' + fmtPrice(end.p90));
     $('week-line').setAttribute('aria-pressed', String(week.line));
     $('week-bands').setAttribute('aria-pressed', String(week.bands));
-    renderWeekPlot(plot, data, week.line, week.bands);
+    show($('week-zigzag'), Boolean(data.zigzag));
+    $('week-zigzag').setAttribute('aria-pressed', String(week.zigzag));
+    renderWeekPlot(plot, data, week.line, week.bands, week.zigzag);
   }
 
   function pollWeek() {
@@ -4927,6 +4946,7 @@
     if (!week.open) {
       week.line = key === 'line';
       week.bands = key === 'bands';
+      week.zigzag = key === 'zigzag';
       toggleWeek();
       if (weekOnly()) syncForecast();
       return;
@@ -4940,7 +4960,7 @@
     week.open = !week.open;
     writeStore(STORE.week, week.open ? '1' : '0');
     if (week.open) {
-      if (!week.line && !week.bands) week.line = week.bands = true;
+      if (!week.line && !week.bands && !week.zigzag) week.line = week.bands = true;
       pollWeek();
     } else {
       week.job.seq++;
@@ -4951,8 +4971,10 @@
   }
 
   // Seven daily closes have their own axis even on a minute or monthly chart.
-  function renderWeekPlot(host, data, showLine, showBands) {
-    if (!showLine && !showBands) {
+  function renderWeekPlot(host, data, showLine, showBands, showZigzag = false) {
+    const pivots = data.zigzag?.points || [];
+    const example = showZigzag && pivots.length > 1;
+    if (!showLine && !showBands && !example) {
       host.replaceChildren();
       return;
     }
@@ -4966,6 +4988,7 @@
     const description = ['Өдрийн хаалт ' + fmtDateTime(rows[0].time) + ' → ' + fmtDateTime(end.time) + ' ' + tzText()];
     if (showLine) description.push('7 дахь өдрийн медиан ' + fmtPrice(end.p50));
     if (showBands) description.push('80%-ийн хүрээ ' + fmtPrice(end.p10) + '–' + fmtPrice(end.p90));
+    if (example) description.push('Зигзаг · түүхэн жишээ ' + fmtDay(data.zigzag.source_start) + ' → ' + fmtDay(data.zigzag.source_end));
     svg.setAttribute('aria-label', description.join(' · '));
     function add(tag, attrs, text) {
       const node = document.createElementNS(SVG_NS, tag);
@@ -4975,7 +4998,8 @@
     }
 
     // Keep the price scale fixed across toggles, even for a perfectly flat sample.
-    const low = Math.min(...rows.map(p => p.p025)), high = Math.max(...rows.map(p => p.p975));
+    const prices = pivots.map(p => p.price);
+    const low = Math.min(...rows.map(p => p.p025), ...prices), high = Math.max(...rows.map(p => p.p975), ...prices);
     const span = Math.max(0.02, high - low);
     const base = Math.max(0, low - (span - (high - low)) / 2);
     const x = i => 80 + i * 54;
@@ -5005,6 +5029,15 @@
         'stroke-width': 2.8, 'stroke-dasharray': '6 5', 'stroke-linecap': 'round'});
       add('circle', {cx: x(7), cy: y(end.p50), r: 4, fill: FORECAST_COLOR.line});
       add('text', {x: x(7) + 9, y: y(end.p50) + 5, fill: '#d0bfff', 'font-weight': 700}, fmtPrice(end.p50));
+    }
+    if (example) {
+      const coords = pivots.map(p => [x(p.step), y(p.price)]);
+      const [ex, ey] = coords[coords.length - 1], [px, py] = coords[coords.length - 2];
+      const heading = Math.atan2(ey - py, ex - px) * 180 / Math.PI;
+      const style = {stroke: '#ffa0dd', 'stroke-width': 2.5, fill: 'none', 'stroke-linejoin': 'round'};
+      add('polyline', {...style, points: coords.join(' ')});
+      for (const [cx, cy] of coords.slice(1, -1)) add('circle', {...style, cx, cy, r: 3, fill: '#291429'});
+      add('path', {...style, d:'M-9 -5 0 0 -9 5', transform:'translate(' + ex + ' ' + ey + ') rotate(' + heading + ')'});
     }
     add('circle', {cx: x(0), cy: y(rows[0].p50), r: 4, fill: COLOR.zone});
     host.replaceChildren(svg);
@@ -5098,31 +5131,34 @@
       '80% хүрээ нь түүхэн хаалтуудын голын 80%-ийг хамарна.';
     setText($('outlook-method'), tf + ' · Сүүлийн хаалт ' + fmtPrice(base.price) + ' (' +
       fmtDateTime(base.time) + ' ' + tzText() + '). Хугацааг сонговол тэр үеийн хаалтын тооцоо, суурь үнээс зөрөх хэмжээг харна. ' +
-      method + ' Шугам бараг тэгш байвал хаалтын тооцоо суурь үнэд ойр байна. Энэ хооронд үнэ хүчтэй савлаж, хүрээнээс гарч болно. Энэ тооцоогоор оролт нээхгүй.');
+      method + ' Нил ягаан цэгүүд суурь үнэд ойр байсан ч энэ хооронд үнэ хүчтэй савлаж болно. Ягаан зигзаг нь түүхэн жишээ. Эдгээр тооцоогоор оролт нээхгүй.');
     selectOutlook(outlook.selected);
     outlook.key = key;
   }
 
   // Include the part of a connector inside the visible window even if both
   // neighbouring dots are off screen. Never let a hidden raw median set the scale.
-  function coneScale(data, from, to, bands, forecastOn) {
+  function coneScale(data, from, to, bands, forecastOn, zigzag = false) {
     const prices = [];
     if (bands) {
       for (const p of data.points) {
         if (p.step >= Math.floor(from) && p.step <= Math.ceil(to)) prices.push(p.p025, p.p975);
       }
     }
-    const points = coneCheckpoints(data, forecastOn);
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1], b = points[i];
-      if (b.step < from || a.step > to) continue;
-      const at = step => a.price + (b.price - a.price) * (step - a.step) / (b.step - a.step);
-      prices.push(at(Math.max(from, a.step)), at(Math.min(to, b.step)));
-    }
+    const include = points => {
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i];
+        if (b.step < from || a.step > to) continue;
+        const at = step => a.price + (b.price - a.price) * (step - a.step) / (b.step - a.step);
+        prices.push(at(Math.max(from, a.step)), at(Math.min(to, b.step)));
+      }
+    };
+    if (bands || forecastOn) include(coneCheckpoints(data, forecastOn));
+    if (zigzag && data.zigzag) include(data.zigzag.points);
     return prices.length ? {priceRange: {minValue: Math.min(...prices), maxValue: Math.max(...prices)}} : null;
   }
 
-  function drawOutlookDots(ctx, size, points, xs, line) {
+  function drawOutlookDots(ctx, size, points, xs, line, showLabel = true) {
     ctx.setLineDash([]);
     for (let i = 1; i < points.length; i++) {
       if (i === outlook.selected) continue;
@@ -5146,6 +5182,7 @@
     ctx.strokeStyle = '#f6f1ff';
     ctx.lineWidth = 2;
     ctx.stroke();
+    if (!showLabel) return;
     const text = fmtStamp(p.time, points[0].time) + '  ·  ' + fmtPrice(p.price);
     ctx.font = '600 12px system-ui, sans-serif';
     const width = Math.ceil(ctx.measureText(text).width) + 18;
@@ -5169,6 +5206,65 @@
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillText(text, left + 9, top + 12.5);
+  }
+
+  // A historical example has its own vertices. Never bend the closing-price
+  // estimates to make a wave, or create candles/markers for the example.
+  function drawZigzag(ctx, size, points, xs) {
+    const path = points.map(p => ({x: xs[p.step], y: chart.series.priceToCoordinate(p.price)}));
+    if (path.some(p => !isNum(p.x) || !isNum(p.y))) return;
+    const ink = '#ffa0dd', edge = '#291429';
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.lineJoin = ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(path[0].x, path[0].y);
+    for (const p of path.slice(1)) ctx.lineTo(p.x, p.y);
+    // Point the open arrow along the actual last leg, even after vertical zoom.
+    const last = path[path.length - 1], prev = path[path.length - 2];
+    const angle = Math.atan2(last.y - prev.y, last.x - prev.x);
+    const length = Math.min(11, Math.hypot(last.x - prev.x, last.y - prev.y) * 0.6);
+    for (const offset of [-0.48, 0.48]) {
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(last.x - length * Math.cos(angle + offset), last.y - length * Math.sin(angle + offset));
+    }
+    ctx.strokeStyle = 'rgba(36, 12, 36, .72)';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let labelRight = -Infinity;
+    for (let i = 1; i < path.length - 1; i++) {
+      const {x, y} = path[i];
+      if (x < 0 || x > size.width) continue;
+      const room = Math.min(x - path[i - 1].x, path[i + 1].x - x);
+      if (room < 6) continue;
+      ctx.beginPath();
+      ctx.arc(x, y, 3.2, 0, 2 * Math.PI);
+      ctx.fillStyle = edge;
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      const top = y < path[i - 1].y;
+      const ty = y + (top ? -15 : 15);
+      if (ty < 9 || ty > size.height - 9) continue;
+      const letter = String.fromCharCode(64 + i);
+      const label = room >= 88 ? letter + '  ' + fmtPrice(points[i].price) : letter;
+      const half = ctx.measureText(label).width / 2 + 4;
+      if (x - half < Math.max(0, labelRight, path[0].x) || x + half > size.width) continue;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = edge;
+      ctx.strokeText(label, x, ty);
+      ctx.fillStyle = '#ffbde9';
+      ctx.fillText(label, x, ty);
+      ctx.strokeStyle = ink;
+      labelRight = x + half;
+    }
+    ctx.restore();
   }
 
   function drawRangeCone(target) {
@@ -5199,18 +5295,20 @@
         ctx.lineWidth = 1;
         ctx.stroke();
       }
+      const example = rangeCone.zigzag && data.zigzag;
       const points = coneCheckpoints(data, rangeCone.forecastOn);
       const line = points.map(p => chart.series.priceToCoordinate(p.price));
-      if (line.every(isNum)) {
+      if ((rangeCone.on || rangeCone.forecastOn) && line.every(isNum)) {
         ctx.beginPath();
         ctx.moveTo(xs[0], line[0]);
         for (let i = 1; i < points.length; i++) ctx.lineTo(xs[points[i].step], line[i]);
         ctx.setLineDash(rangeCone.forecastOn ? [7, 5] : [4, 3]);
         ctx.strokeStyle = rangeCone.forecastOn ? '#c3abff' : '#c2e8e0';
         ctx.lineWidth = rangeCone.forecastOn ? 2 : 1.5;
-        ctx.stroke();
-        if (rangeCone.forecastOn) drawOutlookDots(ctx, mediaSize, points, xs, line);
+        if (!example || !rangeCone.forecastOn) ctx.stroke();
+        if (rangeCone.forecastOn) drawOutlookDots(ctx, mediaSize, points, xs, line, !example);
       }
+      if (example) drawZigzag(ctx, mediaSize, example.points, xs);
       ctx.restore();
     });
   }
@@ -5231,7 +5329,7 @@
         if (!data) return null;
         const start = chart.api.timeScale().timeToIndex(toChartTime(data.as_of), false);
         if (!isNum(start)) return null;
-        return coneScale(data, from - start, to - start, rangeCone.on, rangeCone.forecastOn);
+        return coneScale(data, from - start, to - start, rangeCone.on, rangeCone.forecastOn, rangeCone.zigzag);
       },
     });
   }
@@ -5271,7 +5369,7 @@
           noteViewWidth(scale, restored.to - restored.from);
           scale.setVisibleLogicalRange(restored);
           rangeCone.priorRange = rangeCone.coneRange = null;
-          rangeCone.focusNext = (rangeCone.on || rangeCone.forecastOn) && (unchanged || Boolean(preset));
+          rangeCone.focusNext = (rangeCone.on || rangeCone.forecastOn || rangeCone.zigzag) && (unchanged || Boolean(preset));
         }
       }
       if (rangeCone.update) rangeCone.update();
@@ -5304,6 +5402,25 @@
     stale: 'Лааны мэдээлэл хоцорсон.',
   };
 
+  function renderZigzagGuide(drawn, status) {
+    const example = drawn?.zigzag;
+    const key = JSON.stringify([example, state.offset, drawn?.timeframe, example ? '' : status]);
+    if (rangeCone.guideKey === key) return;
+    const title = example ? 'Түүхэн жишээ · ' + outlookDuration(drawn.horizon_seconds) :
+      (drawn ? 'Түүхэн жишээ алга' : status);
+    setText($('zigzag-caption'), title);
+    setText($('zigzag-source'), example ? drawn.timeframe + ' · ' + fmtDateTime(example.source_start) +
+      ' → ' + fmtDateTime(example.source_end) + ' ' + tzText() : '');
+    const rows = example ? example.points.slice(1).map((p, i, points) => {
+      const row = el('li');
+      const label = i === points.length - 1 ? 'Төгсгөл' : String.fromCharCode(65 + i);
+      row.append(el('b', '', label), el('span', '', fmtStamp(p.time, drawn.as_of)), el('strong', '', fmtPrice(p.price)));
+      return row;
+    }) : [];
+    $('zigzag-prices').replaceChildren(...rows);
+    rangeCone.guideKey = key;
+  }
+
   function syncRangeCone() {
     const daily = weekOnly();
     const on = !daily && rangeCone.on;
@@ -5318,7 +5435,12 @@
     show($('range-cone-summary'), on);
     const job = rangeCone.job, data = job.data;
     let status = '', drawn = null;
-    if (on || (!daily && rangeCone.forecastOn)) {
+    const zigzag = !daily && rangeCone.zigzag;
+    const pathButton = $('zigzag-toggle');
+    pathButton.disabled = !zigzag && !tfSupported(daily ? 'D1' : tf);
+    pathButton.setAttribute('aria-controls', daily ? 'week-panel' : 'zigzag-guide');
+    pathButton.setAttribute('aria-pressed', String(daily ? week.open && week.zigzag : zigzag));
+    if (on || (!daily && (rangeCone.forecastOn || zigzag))) {
       const bars = chart.bars;
       const last = bars[bars.length - 1];
       const closed = last && last.closed === false ? bars[bars.length - 2] : last;
@@ -5340,6 +5462,10 @@
           ' · ' + data.samples + ' үеийн хөдөлгөөнөөр тооцов';
       }
     }
+    const guide = $('zigzag-guide');
+    show(guide, zigzag);
+    if (zigzag) renderZigzagGuide(drawn, status);
+    else guide.open = false;
     plotRangeCone(drawn);
     if (tf !== FORECAST_TF) {
       renderOutlook(drawn && rangeCone.forecastOn ? {
@@ -5384,7 +5510,7 @@
   }
 
   function pollRangeCone() {
-    if (weekOnly() || (!rangeCone.on && !rangeCone.forecastOn)) return;
+    if (weekOnly() || (!rangeCone.on && !rangeCone.forecastOn && !rangeCone.zigzag)) return;
     syncRangeCone();
     const job = rangeCone.job;
     const tf = chart.tf;
@@ -5405,8 +5531,16 @@
     refreshProjection();
   }
 
+  function toggleZigzag() {
+    if (weekOnly()) return toggleWeekLayer('zigzag');
+    if (!rangeCone.zigzag && !tfSupported(chart.tf)) return;
+    rangeCone.zigzag = !rangeCone.zigzag;
+    writeStore(STORE.zigzag, rangeCone.zigzag ? '1' : '0');
+    refreshProjection();
+  }
+
   function refreshProjection() {
-    const active = rangeCone.on || rangeCone.forecastOn;
+    const active = rangeCone.on || rangeCone.forecastOn || rangeCone.zigzag;
     if (!active) resetRangeConeRequest();
     rangeCone.focusNext = active && !rangeCone.drawn;
     syncRangeCone();
@@ -5426,8 +5560,9 @@
     if (weekOnly()) return toggleWeekLayer('line');
     forecastPref.on = !forecastPref.on;
     writeStore(STORE.forecast, forecastPref.on ? '1' : '0');
+    if (readStore(STORE.zigzag) === null) rangeCone.zigzag = forecastPref.on;
     safe(syncForecast);
-    if (chart.tf !== FORECAST_TF) refreshProjection();
+    refreshProjection();
     safe(renderForecastEval); // «Судалгаа» says whether it is drawn on «Шууд самбар»
   }
 
@@ -6424,7 +6559,7 @@
     chart.tf = tf;
     rangeCone.forecastOn = forecastPref.on && tf !== FORECAST_TF && !weekOnly();
     safe(syncRangeCone);
-    rangeCone.focusNext = rangeCone.on || rangeCone.forecastOn;
+    rangeCone.focusNext = rangeCone.on || rangeCone.forecastOn || rangeCone.zigzag;
     resetPositionFeed();
     writeStore(STORE.tf, tf);
     chart.info = null;
@@ -6497,7 +6632,7 @@
    */
   const PANEL_EVERY_MS = {
     outcomes: 60000, legs: 120000, swing: 120000, backtest: 1800000, grades: 120000, recent: 60000, today: 60000,
-    e1: 120000, quality: 120000, positions: 10000,
+    e1: 120000, quality: 120000, positions: 10000, paper: 15000,
   };
   // «Шууд самбар»: the newest announced signals («Сүүлийн дохио», /api/outcomes limit) and today's count from
   // the journal (the same rows as «Дохионы түүх» with «Өнөөдөр» and «Зөвхөн зарласан»).
@@ -6537,6 +6672,8 @@
     },
     // «Цааш»: one older page under the rows drawn (asked for by the reader only).
     outMore: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null },
+    // Qualified real-time simulation fills, with a separate cursor trail from the M15 journal.
+    paper: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, cursors: [] },
     // «Ажиглалт: E1» on «Судалгаа»: its own request (period=all, origin=announced, limit=1: "shadow" covers every row).
     e1: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
     // «Дохионы чанар» on «Судалгаа»: GET /api/quality (all time, both sides; S1 is observed only, never announced).
@@ -7068,6 +7205,9 @@
     const out = panels.out;
     const key = outKey();
     const outShown = wantsOutcomes();
+    if (outShown && panelDue(panels.paper, PANEL_EVERY_MS.paper)) {
+      loadPaperHistory();
+    }
     // A new choice is asked for at once, also while an older request is on its way (its answer is
     // then dropped: runPanelJob's sequence number). A refresh asks for page 1 only (takeOutPage joins it
     // with the rows loaded with «Цааш»).
@@ -7181,6 +7321,92 @@
     }
     // «Зах зээлийн шинжилгээ» while «Шууд самбар» shows: every 60 s, after each M15 close, at once for another window.
     safe(tickAnalysis);
+  }
+
+  // ----- «Ботын симуляц» (read-only, every page carries the same feed-wide counts)
+
+  const PAPER_RESULTS = {
+    tp: ['TP-д хүрсэн', 'tag-up'],
+    sl: ['SL-д хүрсэн', 'tag-down'],
+    open: ['Нээлттэй', 'tag-info'],
+    uncertain: ['Тодорхойгүй', 'tag-warn'],
+    other: ['Бусад', 'tag-neutral'],
+  };
+
+  function paperAnswer(body) {
+    const s = body && body.stats;
+    const valid = s && ['total', 'tp', 'sl', 'scored', 'open', 'other', 'uncertain'].every(function (key) {
+      return Number.isSafeInteger(s[key]) && s[key] >= 0;
+    }) && s.scored === s.tp + s.sl && s.total === s.scored + s.open + s.other + s.uncertain &&
+      s.accuracy === (s.scored ? s.tp / s.scored : null) &&
+      typeof body.source === 'string' && typeof body.symbol === 'string' &&
+      (body.next_before === null || (typeof body.next_before === 'string' && CURSOR_RE.test(body.next_before))) &&
+      Array.isArray(body.rows) && body.rows.length <= s.total && body.rows.every(function (r) {
+        return r && pick(PAPER_RESULTS, r.result) && (r.side === 'BUY' || r.side === 'SELL') &&
+          ENTRY_INTERVALS.includes(r.timeframe) && isNum(r.fill_time) && isNum(r.fill_price) &&
+          isNum(r.stop_loss) && isNum(r.take_profit) &&
+          (!(r.result === 'tp' || r.result === 'sl') || (isNum(r.exit_price) && isNum(r.exit_time) && r.exit_time >= r.fill_time));
+      });
+    if (!valid) throw new Error('paper-history: invalid page');
+    return body;
+  }
+
+  async function loadPaperHistory(direction = 0) {
+    const job = panels.paper;
+    if (job.busy || state.leaving) return;
+    const trail = job.cursors.slice();
+    if (direction > 0 && job.data && job.data.next_before) trail.push(job.data.next_before);
+    if (direction < 0) trail.pop();
+    const before = trail[trail.length - 1];
+    const url = '/api/paper-history?limit=20' + (before ? '&before=' + encodeURIComponent(before) : '');
+    const ok = await runPanelJob(job, url, function (body) {
+      job.data = paperAnswer(body);
+      job.cursors = trail;
+    });
+    safe(renderPaperHistory);
+    if (ok && direction && $('paper-wrap')) $('paper-wrap').scrollTop = 0;
+  }
+
+  function paperRow(row) {
+    const tr = el('tr');
+    const result = pick(PAPER_RESULTS, row.result);
+    tr.append(
+      cell('time', fmtDateTime(row.fill_time)), cell('', row.timeframe), cell('', sideWord(row.side)),
+      cell('', el('span', 'tag ' + result[1], result[0])),
+      cell('num', fmtPrice(row.fill_price)), cell('num', fmtPrice(row.take_profit)), cell('num', fmtPrice(row.stop_loss)),
+      cell('num', fmtPrice(row.exit_price)), cell('time', isNum(row.exit_time) ? fmtDateTime(row.exit_time) : DASH)
+    );
+    return tr;
+  }
+
+  function renderPaperHistory() {
+    const job = panels.paper;
+    const data = job.data;
+    const status = $('paper-status');
+    if (!data && !job.error) return;
+    show(status, !!job.error);
+    if (job.error) {
+      const errorLine = data ? staleNode : panelErrorNode;
+      status.replaceChildren(errorLine(job, 'Ботын оролтуудыг ачаалж чадсангүй.'));
+    }
+    if (!data) return;
+    const s = data.stats;
+    setText($('paper-feed'), feedWords({}, data) + ' · Бүх хугацаа · ' + tzText());
+    setText($('paper-rate'), fmtPct(s.accuracy));
+    setText($('paper-sample'), s.scored ? 'TP ' + fmtCount(s.tp) + ' / ' + fmtCount(s.scored) : 'Үр дүн хүлээж байна');
+    for (const key of ['total', 'tp', 'sl', 'open']) setText($('paper-' + key), fmtCount(s[key]));
+    setText($('paper-unscored'), fmtCount(s.other + s.uncertain));
+    show($('paper-skipped'), s.other + s.uncertain > 0);
+    show($('paper-body'), true);
+    show($('paper-empty'), s.total === 0);
+    show($('paper-wrap'), data.rows.length > 0);
+    $('paper-rows').replaceChildren(...data.rows.map(paperRow));
+    const older = !!data.next_before;
+    const depth = job.cursors.length;
+    show($('paper-pager'), depth > 0 || older);
+    setText($('paper-page'), 'Хуудас ' + (depth + 1));
+    $('paper-newer').disabled = depth === 0;
+    $('paper-older').disabled = !older;
   }
 
   // ----- «Дохионы үр дүн»
@@ -14364,7 +14590,10 @@
       on('range-compact', 'change', event => pickViewRange(event.target.value));
       on('forecast-toggle', 'click', toggleForecast);
       rangeCone.on = readStore(STORE.rangeCone) !== '0';
-      rangeCone.focusNext = rangeCone.on || forecastPref.on;
+      const zigzag = readStore(STORE.zigzag);
+      rangeCone.zigzag = zigzag === null ? forecastPref.on : zigzag === '1';
+      rangeCone.focusNext = rangeCone.on || forecastPref.on || rangeCone.zigzag;
+      on('zigzag-toggle', 'click', toggleZigzag);
       on('range-cone-toggle', 'click', toggleRangeCone);
       on('week-toggle', 'click', () => { toggleWeek(); if (weekOnly()) syncForecast(); });
       on('outlook-help', 'click', function () {
@@ -14374,6 +14603,7 @@
       });
       on('week-line', 'click', () => toggleWeekLayer('line'));
       on('week-bands', 'click', () => toggleWeekLayer('bands'));
+      on('week-zigzag', 'click', () => toggleWeekLayer('zigzag'));
       safe(syncWeek);
       safe(syncRangeCone);
       on('positions-toggle', 'click', togglePositions);
@@ -14523,6 +14753,11 @@
     });
 
     safe(function () {
+      on('paper-newer', 'click', function () { loadPaperHistory(-1); });
+      on('paper-older', 'click', function () { loadPaperHistory(1); });
+    });
+
+    safe(function () {
       // «Дохионы түүх»: a row opens its dialog (its time is a button); «Цааш»; «Шүүлтүүр цэвэрлэх» lifts every filter.
       on('out-rows', 'click', onOutRowPick);
       on('out-more', 'click', loadMore);
@@ -14555,6 +14790,7 @@
   function renderZoneParts() {
     safe(renderRecent);
     safe(renderToday);
+    safe(renderPaperHistory);
     safe(renderOutcomes);
     safe(renderOutDialog);
     safe(renderShadow);

@@ -169,6 +169,10 @@
 <span class="swatch swatch-forecast" aria-hidden="true"></span>
 <span class="forecast-name"><span class="forecast-prefix">Туршилтын </span>таамаг</span><span id="forecast-tf" class="forecast-tf">M15</span>
 </button>
+<button type="button" id="zigzag-toggle" class="tool-btn" aria-pressed="false" aria-controls="zigzag-guide" title="Өмнөх нэг үеийн хөдөлгөөнийг сүүлийн хаалтаас эхлүүлэн зурна.">
+<svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="#ffa0dd" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 13 6 5l4 5 4-8 4 11m-4-2 4 2 1-4"></path></svg>
+<span>Зигзаг</span>
+</button>
 <button type="button" id="range-cone-toggle" class="tool-btn" aria-pressed="false" aria-controls="range-cone-summary" title="Сонгосон график дээр ирээдүйн хаалтын боломжит хүрээг харуулах">
 <span class="swatch swatch-cone" aria-hidden="true"></span><span><span class="cone-prefix">Дараагийн </span><span id="range-cone-label">үнийн хүрээ</span></span><span id="cone-until" hidden></span>
 </button>
@@ -255,6 +259,7 @@
 <span class="swatch swatch-forecast" aria-hidden="true"></span>Медиан <strong id="week-median"></strong></button>
 <button type="button" id="week-bands" aria-pressed="true" title="Дотроос гадагш 50%, 80%, 95%-ийн хүрээ. Тоонууд нь 7 дахь өдрийн 80%-ийн доод, дээд хязгаар.">
 <span class="swatch swatch-cone" aria-hidden="true"></span>80% <strong id="week-range"></strong></button>
+<button type="button" id="week-zigzag" aria-pressed="true" title="Сүүлийн өдрийн хаалтаас эхэлсэн 7 өдрийн түүхэн жишээ">Зигзаг · жишээ</button>
 </div>
 <p class="week-help">Өнгөт бүсүүд түүхэн хаалтын голын 50%, 80%, 95%-ийг харуулна. Туршилтын тооцоо, арилжааны дохио биш.</p>
 </div>
@@ -277,6 +282,12 @@
 </div>
 <div class="chart-box">
 <div id="chart-el" class="chart-el" role="img" aria-label="XAUUSD лааны график"></div>
+<details id="zigzag-guide" hidden>
+<summary><span id="zigzag-caption">Түүхэн жишээ</span></summary>
+<p id="zigzag-source"></p>
+<ol id="zigzag-prices" aria-label="Жишээ эргэлт бүрийн цаг, үнэ"></ol>
+<p>Ягаан шугам өмнөх нэг үеийн хөдөлгөөнийг сүүлийн хаалтын үнээс эхлүүлж харуулна. Үсгээр эргэлтүүдийг тэмдэглэв. Үнэ яг ингэж хөдлөх баталгаа байхгүй. Зигзаг оролт нээхгүй, оновчийн хувьд орохгүй.</p>
+</details>
 <div id="turn-detail" hidden></div>
 <div id="chart-msg" class="chart-msg">График ачаалж байна</div>
 <button type="button" id="chart-follow" class="chart-follow" title="Хамгийн сүүлийн лаа руу очиж, шинэ лааг дагана" hidden>
@@ -486,6 +497,49 @@
 <h1 id="screen-history-title" class="screen-title" tabindex="-1">Дохионы түүх</h1>
 <p class="screen-lead">Зарласан дохио ба симуляц · бодит арилжааны түүх биш</p>
 </div>
+
+<section id="paper-history" class="card panel" aria-labelledby="paper-title">
+<div class="panel-head">
+<h2 id="paper-title" class="label">Ботын симуляц</h2>
+<span id="paper-feed" class="panel-note"></span>
+</div>
+<div id="paper-status" role="status" class="out-status"><span class="panel-note">Оролтуудыг ачаалж байна…</span></div>
+<div id="paper-body" class="out-body" hidden>
+<dl class="paper-stats">
+<div class="paper-score"><dt>Оновчтой байдал</dt><dd><strong id="paper-rate"></strong> <span id="paper-sample"></span></dd></div>
+<div><dt>Нийт оролт</dt><dd id="paper-total"></dd></div>
+<div><dt>TP-д хүрсэн</dt><dd id="paper-tp" class="tone-up"></dd></div>
+<div><dt>SL-д хүрсэн</dt><dd id="paper-sl" class="tone-down"></dd></div>
+<div><dt>Нээлттэй</dt><dd id="paper-open"></dd></div>
+<div id="paper-skipped" hidden><dt>Бусад / тодорхойгүй</dt><dd id="paper-unscored"></dd></div>
+</dl>
+<p id="paper-empty" class="paper-empty" hidden>Бот шалгарсан дохиогоор хараахан арилжаа нээгээгүй байна. Эхний оролт энд автоматаар бүртгэгдэнэ.</p>
+<div id="paper-wrap" class="table-wrap is-tall" role="region" aria-label="Ботын нээсэн симуляцын арилжаа" tabindex="0" hidden>
+<table class="table">
+<thead>
+<tr>
+<th scope="col">Орсон цаг</th>
+<th scope="col">Интервал</th>
+<th scope="col">Чиглэл</th>
+<th scope="col">Төлөв</th>
+<th scope="col" class="num">Орсон үнэ</th>
+<th scope="col" class="num" title="Ашиг авах үнэ">TP</th>
+<th scope="col" class="num" title="Алдагдал зогсоох үнэ">SL</th>
+<th scope="col" class="num">Гарсан үнэ</th>
+<th scope="col">Гарсан цаг</th>
+</tr>
+</thead>
+<tbody id="paper-rows"></tbody>
+</table>
+</div>
+<div id="paper-pager" class="out-pager" hidden>
+<button id="paper-newer" class="btn btn-small" type="button">Шинэ оролтууд</button>
+<span id="paper-page" class="out-count-text" role="status"></span>
+<button id="paper-older" class="btn btn-small" type="button">Өмнөх оролтууд</button>
+</div>
+<p class="panel-note">Зөвхөн шууд ханшаар нээгдсэн симуляцын арилжааг бүртгэнэ. Оновчтой байдал = TP ÷ (TP + SL). Ашиг авах үнэ (TP) эсвэл алдагдал зогсоох үнэ (SL)-д хүрч хаагдсан арилжааг л хувьд тооцно.</p>
+</div>
+</section>
 
 <section id="outcomes" class="card panel outcomes" aria-labelledby="out-title">
 <div class="panel-head">

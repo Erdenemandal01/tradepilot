@@ -894,6 +894,23 @@ def create_app(
         except sqlite3.Error as error:
             raise journal_unavailable(error) from None
 
+    def history_cursor(limit: int | None, before: str | None) -> tuple[int, str] | None:
+        if limit is not None and not 1 <= limit <= jr.PAGE_LIMIT_MAX:
+            raise HTTPException(status_code=422, detail=f"limit 1 to {jr.PAGE_LIMIT_MAX}")
+        try:
+            return jr.parse_cursor(before) if before is not None else None
+        except ValueError:
+            raise HTTPException(status_code=400, detail={"code": "bad_cursor"}) from None
+
+    @api.get("/paper-history")
+    def paper_history(limit: int = 20, before: str | None = None) -> dict[str, Any]:
+        """Filled selective paper trades across entry intervals and their all-time TP / (TP + SL)."""
+        cursor = history_cursor(limit, before)
+        try:
+            return timeframe_positions.paper_history(limit, cursor)
+        except (sqlite3.Error, OSError, json.JSONDecodeError) as error:
+            raise journal_unavailable(error) from None
+
     @api.get("/timeframe-positions")
     def selected_positions(tf: str = "M15") -> dict[str, Any]:
         """Per-timeframe studies and the paper trades opened by that timeframe."""
@@ -924,14 +941,7 @@ def create_app(
             raise HTTPException(
                 status_code=422, detail="period today, 7d, 30d or all; side BUY, SELL or all; origin announced or all"
             )
-        if limit is not None and not 1 <= limit <= jr.PAGE_LIMIT_MAX:
-            raise HTTPException(status_code=422, detail=f"limit 1 to {jr.PAGE_LIMIT_MAX}")
-        cursor = None
-        if before is not None:
-            try:
-                cursor = jr.parse_cursor(before)
-            except ValueError:  # the value is not repeated: say what is wrong, never what was sent
-                raise HTTPException(status_code=400, detail={"code": "bad_cursor"}) from None
+        cursor = history_cursor(limit, before)
         try:
             return jr.outcomes(
                 journal,

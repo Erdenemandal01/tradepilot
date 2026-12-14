@@ -49,6 +49,16 @@ def test_week_plot_draws_seven_closes_and_switches_layers_independently(tmp_path
     renderWeekPlot(host, data, true, true);
     assert.doesNotMatch(JSON.stringify(host.children), /NaN|Infinity/);
     assert.equal(new Set(coords(tags('POLYLINE')[0]).map(p => p[1])).size, 1);
+    data.zigzag = {source_start:data.points[0].time-604800, source_end:data.points[0].time,
+                   points:[{step:0,price:100},{step:2,price:108},{step:5,price:92},{step:7,price:101}]};
+    renderWeekPlot(host, data, false, false, true);
+    assert.match(tags('SVG')[0].attrs['aria-label'],/түүхэн жишээ/);
+    assert.equal(tags('PATH').length,1);
+    assert.deepEqual(coords(tags('POLYLINE')[0]).map(p => p[0]), [80,188,350,458]);
+    assert.deepEqual(coords(tags('POLYLINE')[0]).slice(1,3).map(p => p[1]), [12,98]);
+    renderWeekPlot(host, data, false, true, false);
+    assert.equal(tags('POLYLINE').length,0);
+    assert.equal(tags('POLYGON').length,3);
     console.log(true);
     """
     assert run_node(tmp_path, "week-plot.cjs", script) is True

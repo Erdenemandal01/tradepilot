@@ -65,6 +65,63 @@ def unavailable(reason: str, *, tf: str = "H1", as_of: int | None = None, sample
             "samples": samples, "points": [], "targets": []}
 
 
+def _swing_steps(prices: np.ndarray) -> list[int]:
+    """Simplify one observed close path, preserving its endpoints and actual reversals."""
+    delta = np.diff(prices)
+    moves = np.flatnonzero(delta)
+    # Across a plateau use the last unchanged close before the reversal.
+    turns = moves[1:][np.diff(np.sign(delta[moves])) != 0]
+    steps = [0, *turns.tolist(), len(prices) - 1]
+    # Merge the weakest opposing swings first. Retain up to five pivots,
+    # ignoring fluctuations below one sixth of the path's full price range.
+    minimum = np.ptp(prices) / 6
+    while len(steps) > 2:
+        legs = np.abs(np.diff(prices[steps]))
+        weakest = int(legs.argmin())
+        if len(steps) <= 7 and legs[weakest] >= minimum and legs[weakest] > 0:
+            break
+        del steps[max(1, weakest):min(len(steps) - 1, weakest + 2)]
+    return steps
+
+
+def _scenario(closes: np.ndarray, valid: np.ndarray, edges: np.ndarray,
+              points: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Illustrate a single past path. It is independent of the model estimate and bands."""
+    windows = np.flatnonzero(valid)
+    moves = np.log(closes)
+    low = moves.min(axis=1, initial=0.)
+    high = moves.max(axis=1, initial=0.)
+    features = np.column_stack((low, high, high - low, moves[:, -1]))
+
+    # If possible, compare the last completed window with historical contexts
+    # and take their immediate successors. Never pair windows across a gap.
+    # Newest first for deterministic tie-breaking.
+    candidates = np.arange(len(windows) - 1, -1, -1)
+    contexts = np.flatnonzero(np.diff(windows) == 1)[::-1]
+    if valid[-1] and len(contexts) >= MIN_SAMPLES:
+        distances = np.abs(features[contexts] - features[-1]).sum(axis=1)
+        nearest = np.argsort(distances, kind="stable")[:len(contexts) // 2]
+        candidates = contexts[nearest] + 1
+
+    # Actual medoid of the candidate moves, not a sequence of unrelated
+    # quantiles. A flat or one-way history cannot invent any turning points.
+    pool = features[candidates]
+    distances = np.abs(pool[:, None] - pool[None, :]).sum(axis=(1, 2))
+    selected = candidates[distances.argmin()]
+    window = windows[selected]
+    anchor = points[0]["p50"]
+    with np.errstate(over="ignore", under="ignore"):
+        prices = np.r_[anchor, anchor * closes[selected]]
+    if not np.isfinite(prices).all() or (prices <= 0).any():
+        return None
+    return {
+        "source_start": int(edges[window]),
+        "source_end": int(edges[window + 1]),
+        "points": [{"step": i, "time": points[i]["time"], "price": float(prices[i])}
+                   for i in _swing_steps(prices)],
+    }
+
+
 def forecast(bars: pd.DataFrame, *, now: int, tf: str = "H1", four_hour: bool = False) -> dict[str, Any]:
     """Measure closing-price ranges and intraperiod touches using only confirmed past candles."""
     steps = FOUR_HOUR_STEPS[tf] if four_hour else HORIZON_STEPS[tf]
@@ -134,5 +191,9 @@ def forecast(bars: pd.DataFrame, *, now: int, tf: str = "H1", four_hour: bool = 
             continue
         hits = int(touches.sum())
         targets.append({"side": side, "price": price, "hits": hits, "total": samples, "probability": hits / samples})
-    return {"available": True, "reason": None, "as_of": as_of, "anchor": anchor, **_horizon(tf, as_of, four_hour),
-            "samples": samples, "points": points, "targets": targets}
+    result = {"available": True, "reason": None, "as_of": as_of, "anchor": anchor, **_horizon(tf, as_of, four_hour),
+              "samples": samples, "points": points, "targets": targets}
+    scenario = _scenario(relative[:, :, 0], valid, np.r_[grid[1::steps], as_of], points)
+    if scenario is not None:
+        result["zigzag"] = scenario
+    return result

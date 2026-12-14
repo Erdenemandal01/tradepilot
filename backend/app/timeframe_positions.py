@@ -12,9 +12,11 @@ from typing import Any, Callable, Iterator
 
 import pandas as pd
 
+from backend.app import journal as jr
 from backend.app import selective
 from backend.app.chart import ChartCandles, ChartUnavailable
 from backend.app.core import candles, filters, multiframe, rangecone
+from backend.app.core import simulate as sim
 from backend.app.core.candles import timeframe_seconds
 from backend.app.core.signal_direction_features import FEATURE_COLUMNS, measure_features
 from backend.app.news.filter import NewsFilter
@@ -47,6 +49,37 @@ CREATE TABLE IF NOT EXISTS signals (
 def _empty(tf: str, reason: str) -> dict[str, Any]:
     return {"timeframe": tf, "side": None, "score": None, "as_of": None, "ready": False,
             "reason": reason, "conditions": [], "levels": None, "ema": []}
+
+
+def _paper_fill(row: dict[str, Any], last_closed: int) -> dict[str, Any] | None:
+    """A real-time selection that actually filled, using the levels at fill, not the original plan."""
+    if (row.get("origin") != "live" or row.get("selective_qualified") is not True
+            or row["timeframe"] not in multiframe.ENTRY_TIMEFRAMES):
+        return None
+    outcome = row["outcome"]
+    state = outcome["state"]
+    fill = outcome.get("fill_time")
+    if (state in (sim.PENDING_ENTRY, sim.NO_ENTRY) or fill is None or outcome.get("fill_price") is None
+            or max(fill, outcome.get("exit_time") or 0, outcome.get("uncertain_time") or 0) > last_closed):
+        return None
+
+    # A TP touch measures the side of the exit, independent of net R after costs.
+    reason = outcome.get("exit_reason")
+    if state in (sim.OPEN, sim.UNCERTAIN):
+        result = state
+    elif (state in sim.CLOSED_STATES and reason in (sim.EXIT_TP, sim.EXIT_SL)
+          and outcome.get("exit_time") is not None and outcome["exit_time"] >= fill
+          and outcome.get("exit_price") is not None):
+        result = reason
+    else:
+        result = "other"
+    return {
+        "id": row["id"], "timeframe": row["timeframe"], "side": row["side"],
+        "signal_time": row["signal_time"], "result": result,
+        **{key: outcome.get(key) for key in (
+            "fill_time", "fill_price", "stop_loss", "take_profit", "exit_time", "exit_price",
+        )},
+    }
 
 
 class TimeframePositions:
@@ -184,6 +217,37 @@ class TimeframePositions:
             ((*self.feed, row["timeframe"], row["signal_time"], row["id"], json.dumps(row, allow_nan=False))
              for row in rows),
         )
+
+    def paper_history(self, limit: int = 20, before: tuple[int, str] | None = None) -> dict[str, Any]:
+        """One snapshot of the durable shared account, independent of the chart's per-interval row cap."""
+        if not 1 <= limit <= jr.PAGE_LIMIT_MAX:
+            raise ValueError("invalid history page size")
+        counts = dict.fromkeys(("tp", "sl", "open", "uncertain", "other"), 0)
+        page = []
+        more = False
+        last_closed = int(self.now()) - sim.FINE_SECONDS
+        if self.path.exists():
+            with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                rows = db.execute("SELECT body FROM positions WHERE source=? AND symbol=? "
+                                  "ORDER BY signal_time DESC, id DESC", self.feed)
+                for (body,) in rows:
+                    trade = _paper_fill(json.loads(body), last_closed)
+                    if trade is None:
+                        continue
+                    counts[trade["result"]] += 1
+                    if before is not None and (trade["signal_time"], trade["id"]) >= before:
+                        continue
+                    if len(page) < limit:
+                        page.append(trade)
+                    else:
+                        more = True
+        scored = counts["tp"] + counts["sl"]
+        return {
+            "source": self.feed[0], "symbol": self.feed[1], "selective_only": self.selective_only,
+            "stats": {**counts, "total": sum(counts.values()), "scored": scored,
+                      "accuracy": counts["tp"] / scored if scored else None},
+            "rows": page, "next_before": jr.cursor_of(page[-1]) if more else None,
+        }
 
     def _save_checkpoint(self, db: sqlite3.Connection, checkpoint: dict[str, Any] | None) -> None:
         db.execute("INSERT INTO checkpoints VALUES (?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET "
