@@ -181,6 +181,7 @@
     rsi_zone: { long: 'RSI(14) бүс', short: 'RSI(14)' },
   };
   const BLOCK_TITLES = {
+    SELECTIVE_ONLY: 'Шалгарсан дохиог хүлээж байна',
     HTF_CONFLICT: 'H1 чиг зөрсөн',
     MARKET_CLOSED: 'Зах зээл хаалттай',
     INSUFFICIENT_BARS: 'Лаа хүрэлцэхгүй',
@@ -1155,6 +1156,7 @@
     safe(paintTitle); // a flag in the tab title ends by the clock, with or without ticks
     safe(panelTick); // outcomes, swing, backtest: asked again when due (no timer of their own)
     safe(renderSwing); // «Хуучирсан» follows the feed and the clock (drawn again only when it changes)
+    safe(renderDirectionSelection); // the backend only admits a selection in its first live minute
     safe(renderNewsClock); // the news countdowns and the window banner follow the clock
     safe(renderDataStatus); // «Өгөгдлийн төлөв» while «Тохиргоо» shows (the feed's age moves each second)
   }
@@ -1737,7 +1739,9 @@
       ? state.timeframe + ' дүрэм ' + card.side + ' санал болгосон ч дохио илгээгээгүй.'
       : 'Дохио илгээгээгүй.';
     let detail = '';
-    if (code === 'HTF_CONFLICT') {
+    if (code === 'SELECTIVE_ONLY') {
+      detail = 'Шинэ симуляцын оролт, мэдэгдэлд 70%-ийн шалгуур хангасан дохио хэрэгтэй.';
+    } else if (code === 'HTF_CONFLICT') {
       detail =
         'H1 оноо ' + fmtScore(card.h1_score) + ' байна. BUY-д H1 оноо +1 ба түүнээс дээш, SELL-д ' +
         MINUS + '1 ба түүнээс доош байх шаардлагатай.';
@@ -8932,6 +8936,7 @@
     panels.positions.data = {
       feed, entries, signals: readChartSignals(body.signals, tf, through, feed),
       current: body.current, status: body.status, signalStatus: chartSignalFeedStatus(body, tf),
+      selection: body.selection, selectiveOnly: body.selective_only === true, asOf: body.analysis.as_of,
     };
     panels.positions.overview = overview;
   }
@@ -8988,7 +8993,72 @@
     return {words: parts.join(' · '), badge: [latest && latest.side, badge].filter(Boolean).join(' · '), side};
   }
 
+  function renderDirectionSelection() {
+    const node = $('chart-selected-direction'), tf = chart.tf;
+    if (!node) return;
+    show(node, SIGNAL_INTERVALS.includes(tf));
+    node.dataset.side = '';
+    if (!SIGNAL_INTERVALS.includes(tf)) {
+      setText(node, '');
+      return;
+    }
+    const data = currentPositionData(), job = panels.positions;
+    const check = data && data.selection;
+    const parts = ['Шүүсэн дохио', tf];
+    let detail = '';
+    if (job.error || !data || !check || check.cutoff !== 0.70) {
+      detail = job.error ? 'Шүүлтүүрийн мэдээллийг шинэчилж чадсангүй.' :
+        !data ? 'Шүүлтүүрийн төлөв ачаалж байна.' : 'Шүүлтүүрийн шалгалтын дүн алга.';
+    } else {
+      const {assessed, selected, scored, correct} = check;
+      const counted = [assessed, selected, scored, correct].every(n => Number.isSafeInteger(n) && n >= 0) &&
+        correct <= scored && scored <= selected && selected <= assessed;
+      if (check.status === 'unverified') {
+        if (counted) {
+          detail = 'Архивын ' + fmtCount(assessed) + ' үндсэн дохионоос ' + fmtCount(selected) + ' нь шалгарсан. ';
+          if (scored > 0) detail += 'Үр дүн нь тодорхой ' + fmtCount(scored) + ' дохионы ' + fmtCount(correct) + ' нь зөв байв. ';
+        }
+        detail += '70%-ийн онолт батлагдаагүй.';
+      } else if (check.status === 'unavailable' || data.signalStatus !== 'ready') {
+        detail = 'Шүүлтүүрт шаардлагатай өгөгдөл бэлэн болоогүй.';
+      } else if (state.tick && state.tick.market_closed === true) {
+        detail = 'Зах зээлийн хаалттай үе.';
+      } else if (!state.tick || state.tick.feed !== 'ok' || state.lost || state.reconnecting) {
+        detail = 'Шинэ ханш хүлээж байна.';
+      } else if (check.status === 'selected') {
+        const event = check.selected_signal, latest = data.signals[0], now = nowSeconds();
+        const bars = chart.bars, last = bars[bars.length - 1];
+        const closed = last && last.closed === false ? bars[bars.length - 2] : last;
+        if (counted && scored > 0 && correct / scored >= check.cutoff &&
+            chartPositionData() === data && !chart.stale && state.tick.market_closed === false &&
+            event && latest && event.timeframe === tf && ['BUY', 'SELL'].includes(event.side) &&
+            event.side === latest.side && event.signal_time === latest.signal_time &&
+            closed && closed.closed === true && closed.time + STEP[tf] === event.signal_time &&
+            Number.isSafeInteger(event.signal_time) && event.signal_time === data.asOf &&
+            event.signal_time <= now && now < event.signal_time + 60) {
+          node.dataset.side = event.side;
+          parts.push(event.side, fmtDateTime(event.signal_time) + ' ' + tzText());
+        } else {
+          detail = 'Шинээр хаагдсан лааны баталгааг хүлээж байна.';
+        }
+      } else if (check.status === 'waiting') {
+        detail = 'Шалгуур хангасан шинэ лаа хүлээж байна.';
+      } else {
+        detail = 'Шүүлтүүрийн төлөв тодорхойгүй.';
+      }
+    }
+    if (!node.dataset.side) {
+      parts.push('Хүлээх');
+      if (data && data.selectiveOnly && !job.error && check && ['unverified','unavailable'].includes(check.status)) {
+        detail += ' Шинэ оролт, дохионы мэдэгдэл түр зогссон.';
+      }
+      parts.push(detail);
+    }
+    setText(node, parts.join(' · '));
+  }
+
   function renderChartSignalStatus() {
+    renderDirectionSelection();
     const job = panels.positions, history = job.overview;
     const frames = history && history.feed.source === state.source.name &&
       history.feed.symbol === state.source.symbol ? history.frames : null;
@@ -14052,7 +14122,8 @@
       const now = tick && isNum(tick.now) ? tick.now + idleMs() / 1000 : null;
       if (now === null || now >= signal.until) {
         notif.signalFlag = null;
-      } else if (tick.card && tick.card.kind === 'signal' && tick.card.time === signal.time) {
+      } else if ((tick.selective_only && tick.selected_signal && tick.selected_signal.time === signal.time) ||
+                 (!tick.selective_only && tick.card && tick.card.kind === 'signal' && tick.card.time === signal.time)) {
         text = signal.text;
       }
     }
@@ -14091,6 +14162,14 @@
    */
   function checkTickSignal() {
     const tick = state.tick;
+    if (tick && tick.selective_only) {
+      const row = tick.selected_signal;
+      if (notif.baseline && !state.lost && tick.feed === 'ok' && row && row.selected === true &&
+          isNum(row.time) && row.time > notif.lastSignal && tick.now >= row.time && tick.now - row.time < 60) {
+        noteSignal(row, tick.now);
+      }
+      return;
+    }
     const card = tick && tick.card;
     if (!notif.baseline || snapshotJob.fails === 0 || state.lost || !card || card.kind !== 'signal') {
       return;
@@ -14109,7 +14188,11 @@
   function checkNotifications(snap) {
     const log = Array.isArray(snap.log) ? snap.log : [];
     const alerts = Array.isArray(snap.alerts) ? snap.alerts : [];
-    const newest = log.length && log[0] && isNum(log[0].time) ? log[0] : null;
+    const selected = snap.selected_signal;
+    const newest = snap.selective_only
+      ? (snap.feed === 'ok' && selected && selected.selected === true && isNum(selected.time) &&
+         snap.now >= selected.time && snap.now - selected.time < 60 ? selected : null)
+      : (log.length && log[0] && isNum(log[0].time) ? log[0] : null);
     let newestAlert = 0;
     for (const alert of alerts) {
       if (alert && isNum(alert.time) && alert.time > newestAlert) {
@@ -14129,7 +14212,7 @@
       noteSignal(newest, isNum(snap.now) ? snap.now : estimatedNow());
     }
 
-    if (newestAlert > notif.lastAlert) {
+    if (!snap.selective_only && newestAlert > notif.lastAlert) {
       const since = notif.lastAlert;
       notif.lastAlert = newestAlert;
       const fresh = alerts
@@ -14170,6 +14253,16 @@
 
   function signalNotice(row, now, withPopup) {
     const dir = row.side === 'BUY' ? 1 : -1;
+    if (row.selected === true) {
+      const title = state.symbol + ' · ' + row.timeframe + ' · Шалгарсан ' + row.side;
+      const body = 'Симуляцын орох бүс ' + fmtPrice(row.zone_low) + '–' + fmtPrice(row.zone_high) +
+        '\nОрсон үнээс SL ' + fmtSigned(-dir * row.sl_distance) + ' · TP ' + fmtSigned(dir * row.tp_distance) +
+        '\n' + fmtClock(row.expires_at) + ' хүртэл хүчинтэй';
+      if (withPopup) pushNotice(title, body, 'tradepilot-selected-' + row.time, (row.expires_at - now) * 1000);
+      beep('signal');
+      flagSignal(title, row);
+      return;
+    }
     // The grade the server stored for this signal; none is made up here.
     const grade = gradeTitle(row);
     const title = state.symbol + ' ' + row.side + ' · ' + (gradeLetter(row) || DASH) + ' зэрэглэл';

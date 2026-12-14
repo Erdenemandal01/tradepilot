@@ -49,6 +49,7 @@ DIGEST_WORDS = {
 BIAS_WORDS = {"bullish": "өсөх тал руу", "bearish": "буурах тал руу", "neutral": "саармаг"}
 
 ALERT_TEXTS = {
+    "selected_signal": "{timeframe} · Шалгарсан {side} дохио. Симуляцын оролт хүлээгдэж байна.",
     "started": "Систем аслаа. Ханш ирж байна.",
     "feed_down": "Ханш {seconds} секунд ирээгүй. Дохио түр зогслоо.",
     "feed_back": "Ханш ирж эхэллээ. Дохио дахин ажиллаж байна.",
@@ -188,6 +189,17 @@ def clock_text(utc_seconds: float, offset_hours: int) -> str:
 
 def signed(value: float) -> str:
     return f"{'+' if value >= 0 else '−'}{abs(value):.2f}"
+
+
+def selected_message(symbol: str, plan: dict[str, Any], offset_hours: int) -> tuple[str, str]:
+    """A verified chart strategy reserved this paper entry on the named interval."""
+    name = f"{symbol} · {plan['timeframe']} · {plan['side']}"
+    direction = 1 if plan["side"] == "BUY" else -1
+    body = (f"{name}\nСимуляцын орох бүс {plan['zone_low']:.2f}–{plan['zone_high']:.2f}\n"
+            f"Орсон үнээс SL {signed(-direction * plan['sl_distance'])} · "
+            f"TP {signed(direction * plan['tp_distance'])}\n"
+            f"{clock_text(plan['expires_at'], offset_hours)} (UTC{offset_hours:+d}) хүртэл хүчинтэй.")
+    return f"[TradePilot] Шалгарсан дохио · {name}", body
 
 
 def alert_text(code: str, **values: object) -> str:

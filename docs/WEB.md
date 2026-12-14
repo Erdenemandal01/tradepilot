@@ -328,7 +328,8 @@ today     {total, buy, sell}   signals since midnight of the display zone
 alerts    newest first: {id, time, level: "ok" | "warn" | "down", code, text}
           codes: started, feed_down, feed_back, reloaded, history_gaps, email_failed,
           email_test, signal (no SMTP), signal_pending (email on its way), signal_emailed
-          (the mail server took it), signal_email_failed; news_blocked (enforce: blocked in a
+          (the mail server took it), signal_email_failed, selected_signal (a verified paper plan
+          accepted on an entry timeframe), news_blocked (enforce: blocked in a
           window, names the event), news_held (enforce, calendar unavailable, policy hold),
           news_unavailable (enforce, calendar unavailable, policy allow: sent with a warning),
           news_shadow (shadow: inside a window, sent, recorded). A signal has ONE alert: its code and
@@ -575,6 +576,14 @@ In the page the chosen timeframe and the starred ones (quick buttons, M15 and
 H1 by default) are kept in the browser's local storage. Choosing quickly is
 safe: every load carries a number and only the newest one may fill the chart,
 and only the newest choice's chart stream is drawn.
+
+## Selective BUY/SELL direction
+
+On the six analysis intervals, `GET /api/timeframe-positions?tf=<interval>` includes `selective_only` and `selection`. The latter reports the confidence cutoff and the held-out counts for this timeframe. `assessed` counts original five-vote episodes, `selected` counts those retained by the filter, `scored` counts retained episodes with a resolved label, and `correct` counts correct directions among those scored. With no scored episodes the hit rate is undefined.
+
+`unavailable` covers a missing or mismatched model or unavailable inputs. `unverified` means the historical evidence gate is closed. `waiting` means no fresh episode has qualified. Only `selected` carries a fresh `selected_signal`. The chart continues to display raw analysis and historical confirmations. H1 and H4 are direction studies. M1, M5, M15 and M30 also use the shared paper slot.
+
+Set `TRADEPILOT_SELECTIVE_ONLY=true` and point `TRADEPILOT_SELECTIVE_MODEL_PATH` to the evaluation artifact. Restart the app to load it. In this mode the shared simulator admits fresh qualified episodes only. Browser and email signal announcements follow an admitted paper plan, including its entry zone, SL and TP. An already filled position continues through settlement. [Evaluation and reproduction](reports/2026-12-14-selective-direction.md)
 
 ## Chart price ranges (`GET /api/range-cone?tf=M1`)
 

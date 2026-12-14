@@ -117,6 +117,39 @@ def test_the_id_is_the_one_compare_rules_uses():
     assert jr.signal_id(1, BUY, 1795300200) == compare_rules.signal_id(BUY, 1795300200)
 
 
+@pytest.mark.parametrize("touch_before", [True, False])
+def test_legacy_entry_cutover_survives_restart_and_keeps_preexisting_fills(tmp_path, touch_before):
+    away = (102.0, 102.0, 102.0, 102.0)
+    first = tracker(tmp_path, shadow_variants=())
+    first_bar = candles([away])
+    row_id = jr.signal_id(1, BUY, T0)
+    first.update(first_bar, [(decision(BUY, T0, score=5), jr.ORIGIN_REPLAY)], T0 + STEP)
+    assert first.journal.get(row_id)["state"] == sim.PENDING_ENTRY
+    first.journal.close()
+
+    second = T0 + STEP
+    cut = second + 120
+    strict = tracker(tmp_path, clock=lambda: cut, selective_only=True, shadow_variants=())
+    strict.prepare_entry_cutoff()  # startup, with no market data or settlement before this restart
+    assert strict.journal.unsettled(T0)[0]["entry_until"] == cut
+    strict.journal.close()
+
+    # Only the first two minutes are eligible. The stop/target can settle an earlier fill later.
+    minutes = [away] * 15
+    minutes[1 if touch_before else 2] = (102.0, 102.0, 100.0, 101.0)
+    minutes[3] = (102.0, 106.0, 102.0, 105.0)
+    again = tracker(tmp_path, FineSource(m1(second, minutes)), shadow_variants=())
+    again.update(candles([away, (102.0, 106.0, 100.0, 102.0)]), [], second + STEP)
+    row = again.journal.get(row_id)
+    (chart_row,) = again.journal.positions(second + STEP, 0.30)["rows"]
+    for outcome in (row, chart_row["outcome"]):
+        if touch_before:
+            assert (outcome["state"], outcome["fill_time"], outcome["exit_time"]) == (sim.WIN, second + 60, second + 180)
+            assert outcome["net_r"] > 0
+        else:
+            assert (outcome["state"], outcome["fill_time"], outcome["net_r"]) == (sim.NO_ENTRY, None, None)
+
+
 def test_chart_positions_survive_a_rolling_window_restart_and_the_research_time_exit(tmp_path):
     t = tracker(tmp_path)
     quiet = (100, 101, 99, 100)

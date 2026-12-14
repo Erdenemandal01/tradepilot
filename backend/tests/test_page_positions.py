@@ -20,6 +20,7 @@ function withOverview(body) {
 
 
 SIGNAL_DOM = """
+const renderDirectionSelection=()=>{};
 const makeNode = () => ({dataset:{}, attrs:{}, setAttribute(k,v){this.attrs[k]=v;},
   getAttribute(k){return this.attrs[k] ?? null;}, classList:{toggle(){}}});
 const buttons = SIGNAL_INTERVALS.map(tf=>{
@@ -521,7 +522,47 @@ def test_position_mode_uses_the_normal_chart_timeframe_controls():
     assert 'id="study-ema-key"' not in PAGE and 'class="position-rules"' not in PAGE
     assert 'id="chart-signal-status"' in PAGE
     assert 'id="chart-signal-strip"' in PAGE
+    assert 'id="chart-selected-direction"' in PAGE and "5/5 үндсэн шинжилгээ" in PAGE
     assert all(PAGE.count(f'data-signal-tf="{tf}"') == 1 for tf in ["M1", "M5", "M15", "M30", "H1", "H4"])
+
+
+@pytest.mark.parametrize("tf", ["M1", "M30"])
+def test_selection_shows_hold_for_unverified_or_stale_and_only_shows_the_current_closed_call(tmp_path, tf):
+    script = js_parts("STEP", "ENTRY_INTERVALS", "SIGNAL_INTERVALS", "currentPositionData", "chartPositionData",
+                      "fmtCount", "renderDirectionSelection") + f"\nconst tf='{tf}';\n" + """
+const at=1800000000, base={timeframe:tf,signal_time:at,side:'BUY'};
+const feed={source:'binance',symbol:'XAUUSDT',timeframe:tf};
+const state={source:{name:'binance',symbol:'XAUUSDT'},tick:{feed:'ok',market_closed:false}};
+const chart={tf,loadedTf:tf,info:feed,bars:[{time:at-STEP[tf],closed:true},{time:at,closed:false}]};
+const data={feed,signals:[base],signalStatus:'ready',asOf:at,selectiveOnly:true};
+const panels={positions:{data}}, node={dataset:{}}, $=()=>node;
+const show=(n,v)=>{n.hidden=!v;}, setText=(n,v)=>{n.text=v;};
+let now=at; const nowSeconds=()=>now, fmtDateTime=String, tzText=()=>'UTC';
+function read(){renderDirectionSelection(); return [node.text,node.dataset.side,node.hidden];}
+const check=data.selection={status:'unverified',cutoff:.70,selected_signal:null,assessed:1314,selected:0,scored:0,correct:0};
+const unverified=read();
+Object.assign(check,{status:'selected',selected_signal:base,selected:280,scored:135,correct:115});
+const active=read();
+const rejected=[];
+for (const [obj,key,value] of [
+  [chart,'loadedTf','H1'],[chart,'stale',true],[chart,'bars',[]],[data,'asOf',at-60],[data,'signalStatus','stale'],
+  [check,'cutoff',.69],[check,'selected_signal',{...base,timeframe:'M5'}],[check,'selected_signal',{...base,side:'SELL'}],
+  [check,'correct',140],[state.tick,'market_closed',true],[state.tick,'feed','down'],[state,'lost',true],
+  [panels.positions,'error',{}],[state.source,'symbol','OTHER'],[data,'selection',null],
+]) {
+  const saved=obj[key];obj[key]=value; rejected.push(read());obj[key]=saved;
+}
+now+=60; rejected.push(read());
+chart.tf='M3'; const hidden=read();
+process.stdout.write(JSON.stringify({unverified,active,rejected,hidden}));
+"""
+    result = run_node(tmp_path, "selected_direction.js", script)
+    text, side, hidden = result["unverified"]
+    assert "1,314" in text and "0 нь шалгарсан" in text and "70%" in text and "түр зогссон" in text
+    assert not side and not hidden
+    assert result["active"][1:] == ["BUY", False] and "1800000000" in result["active"][0]
+    assert all(not row[1] and "BUY" not in row[0] and "SELL" not in row[0] for row in result["rejected"])
+    assert result["hidden"] == ["", "", True]
 
 
 def test_only_one_box_shows_detailed_prices_at_a_time(tmp_path):

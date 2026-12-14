@@ -12,9 +12,11 @@ from typing import Any, Callable, Iterator
 
 import pandas as pd
 
+from backend.app import selective
 from backend.app.chart import ChartCandles, ChartUnavailable
 from backend.app.core import candles, filters, multiframe, rangecone
 from backend.app.core.candles import timeframe_seconds
+from backend.app.core.signal_direction_features import FEATURE_COLUMNS, measure_features
 from backend.app.news.filter import NewsFilter
 
 log = logging.getLogger(__name__)
@@ -50,12 +52,15 @@ class TimeframePositions:
     def __init__(
         self, chart: ChartCandles, now: Callable[[], float], journal_path: str | Path,
         feed: tuple[str, str], *, cost_usd: float, news: NewsFilter,
-        feed_status: Callable[[], str],
+        feed_status: Callable[[], str], model_path: str | Path | None = None,
+        selective_only: bool = False, on_selected: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.chart, self.now, self.feed = chart, now, feed
         journal = Path(journal_path)
         self.path = journal.with_name(journal.stem + ".timeframes.sqlite3")
         self.cost_usd, self.news, self.feed_status = cost_usd, news, feed_status
+        self.selective_only, self.on_selected = selective_only, on_selected
+        self._model = selective.load_model(model_path, *feed) if model_path is not None else None
         self._worker = threading.Lock()
         self._lock = threading.Lock()
         self._next: dict[str, float] = {}
@@ -131,6 +136,9 @@ class TimeframePositions:
             step = timeframe_seconds(tf)
             try:
                 response = self.chart.candles(tf, HISTORY)
+                if (response.get("source", self.feed[0]) != self.feed[0] or
+                        response.get("symbol", self.feed[1]) != self.feed[1] or response.get("timeframe", tf) != tf):
+                    raise ValueError("unexpected chart feed or timeframe")
             except (ChartUnavailable, ValueError) as error:
                 self._failed.add(tf)
                 self._next[tf] = now + (max(3, error.retry_after) if isinstance(error, ChartUnavailable) else 30)
@@ -264,6 +272,29 @@ class TimeframePositions:
                     return minute - 60, minute + PUBLISH_GRACE
         return minute, now + 60
 
+    def _assess_episode(
+        self, frames: dict[str, multiframe.ScoredFrame], tf: str, at: int, side: str, now: int,
+    ) -> str:
+        """Only current, fully observed episodes can be selected, including after a restart."""
+        if self._model is None:
+            return "unavailable"
+        if not selective.verified_for(self._model, *self.feed, tf, at):
+            return "unverified"
+        if (self._started is None or at < self._started or not 0 <= now - at < 60 or self._failed
+                or self.feed_status() != "ok" or frames[tf].score_at(at) != (5 if side == "BUY" else -5)):
+            return "unavailable"
+        try:
+            event = pd.DataFrame([{"signal_time": at, "side": side}])
+            features = measure_features(tf, event, frames).iloc[0][list(FEATURE_COLUMNS)]
+            if features.isna().any():
+                return "unavailable"
+            verdict = selective.assess(self._model, source=self.feed[0], symbol=self.feed[1], timeframe=tf,
+                                        side=side, signal_time=at, features=features)
+        except Exception:
+            log.exception("selective %s episode assessment failed", tf)
+            return "unavailable"
+        return {"selected": "selected", "hold": "waiting"}.get(verdict["status"], "unavailable")
+
     def refresh(self, stop: threading.Event | None = None) -> None:
         with self._worker:
             now = int(self.now())
@@ -325,10 +356,28 @@ class TimeframePositions:
                 frames = {tf: self._read_frame(db, tf, through) for tf in multiframe.TIMEFRAMES}
                 prepared = multiframe.prepare(frames, now=through)
                 signals = []
+                decisions = dict(self._state["selections"]) if self._state else {}
+                newly_selected = set()
+
+                def qualify(tf: str, at: int, side: str) -> bool:
+                    if at < self._started or not 0 <= now - at < 60:
+                        return not self.selective_only
+                    status = self._assess_episode(prepared, tf, at, side, now)
+                    decisions[tf] = (at, side, status)
+                    if status == "selected":
+                        newly_selected.add((tf, at, side))
+                    return not self.selective_only or status == "selected"
+
+                cutover = None
+                if self.selective_only:
+                    cutover = (checkpoint or {}).get("selective_since", self._started // 60 * 60)
                 rows, checkpoint = multiframe.replay(
                     prepared, now=watermark, checkpoint=checkpoint, cost_usd=self.cost_usd,
                     can_enter=self._entry_gate(now, cursor or now - HISTORY * 60), on_signal=signals.append,
+                    qualify_entry=qualify if self._model or self.selective_only else None, selective_since=cutover,
                 )
+                if cutover is not None:
+                    checkpoint["selective_since"] = cutover
                 self._save_rows(db, rows)
                 self._save_signals(db, signals)
                 self._save_checkpoint(db, checkpoint)
@@ -350,6 +399,12 @@ class TimeframePositions:
                         trend = multiframe.prepare({tf: native}, now=now)[tf]
                         studies[tf] = trend.summary(now, points=300)
                         histories[tf] = trend.trend_signals(limit=DISPLAY_ROWS)
+                        if self._model and histories[tf]:
+                            event = histories[tf][0]
+                            at, side = event["signal_time"], event["side"]
+                            if at >= self._started and 0 <= now - at < 60:
+                                status = self._assess_episode({**prepared, tf: trend}, tf, at, side, now)
+                                decisions[tf] = (at, side, status)
                     else:
                         studies[tf] = self._state["studies"][tf]
                         histories[tf] = self._state["signals"][tf]
@@ -357,7 +412,7 @@ class TimeframePositions:
                     "studies": studies, "signals": histories, "published_at": now,
                     "latest_signals": {tf: events[0] if events else None for tf, events in histories.items()},
                     "rows": history, "observed_at": checkpoint.get("at") or None, "active": checkpoint.get("active"),
-                    "failed": set(self._failed),
+                    "failed": set(self._failed), "selections": decisions,
                 }
                 cone_frames = {}
                 for tf in cone_changes:
@@ -376,6 +431,17 @@ class TimeframePositions:
                 self._error = False
             self._last_cone_inputs.update(batches)
             self._last_watermark = watermark
+            if self.selective_only and self.on_selected:
+                # The transaction serializes the replay cursor across workers. Only
+                # its first writer can admit the episode; publish after that commit.
+                for row in rows:
+                    key = (row["timeframe"], row["signal_time"], row["side"])
+                    if (key in newly_selected and row.get("selective_qualified")
+                            and 0 <= self.now() - row["signal_time"] < 60 and self.feed_status() == "ok"):
+                        try:
+                            self.on_selected({**row, "source": self.feed[0], "source_symbol": self.feed[1]})
+                        except Exception:
+                            log.exception("could not notify the admitted selective signal")
 
     @staticmethod
     def _forecast(tf: str, bars: pd.DataFrame, now: int) -> dict[str, Any]:
@@ -432,6 +498,27 @@ class TimeframePositions:
             cone = rangecone.unavailable("unavailable", tf=tf)
         return {**cone, "feed": {"source": self.feed[0], "symbol": self.feed[1], "timeframe": tf}}
 
+    def _selection(self, tf: str, snapshot: dict | None, now: int, available: bool) -> dict[str, Any]:
+        assessed, selected, scored, correct = selective.validation_counts(self._model, *self.feed, tf)
+        result = {"status": "unavailable", "selected_signal": None, "cutoff": 0.70,
+                  "assessed": assessed, "selected": selected, "scored": scored, "correct": correct,
+                  "required": self.selective_only}
+        if self._model is None:
+            return result
+        if not selective.verified_for(self._model, *self.feed, tf, now):
+            result["status"] = "unverified"
+        elif (snapshot and available and not snapshot["failed"] and self.feed_status() == "ok"
+              and 0 <= now - snapshot["published_at"] < 60):
+            result["status"] = "waiting"
+            event = snapshot["selections"].get(tf)
+            if event:
+                at, side, status = event
+                if 0 <= now - at < 60 and snapshot["studies"][tf]["as_of"] == at:
+                    result["status"] = status
+                    if status == "selected":
+                        result["selected_signal"] = {"timeframe": tf, "side": side, "signal_time": at}
+        return result
+
     def block(self, tf: str) -> dict[str, Any]:
         if tf not in multiframe.TIMEFRAMES:
             raise ValueError("unsupported analysis timeframe")
@@ -454,6 +541,7 @@ class TimeframePositions:
         active = snapshot["active"] if snapshot else None
         return {
             "feed": {"source": self.feed[0], "symbol": self.feed[1], "timeframe": tf},
+            "selection": self._selection(tf, snapshot, now, status == "ready"), "selective_only": self.selective_only,
             "observed_at": snapshot["observed_at"] if snapshot else None,
             "entry_timeframes": list(multiframe.ENTRY_TIMEFRAMES), "status": status, "analysis": selected,
             "overview": [{key: value for key, value in item.items() if key != "ema"} for item in studies.values()],

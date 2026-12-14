@@ -209,6 +209,8 @@ def replay(
     cost_usd: float = 0.0, can_enter: Callable[[int], bool] | None = None, stop_policy: str = DEFAULT_STOP,
     entry_timeframes: tuple[str, ...] = ENTRY_TIMEFRAMES,
     on_signal: Callable[[dict[str, Any]], None] | None = None,
+    qualify_entry: Callable[[str, int, str], bool] | None = None,
+    selective_since: int | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Settle the previous minute before considering signals at its close.
 
@@ -216,6 +218,8 @@ def replay(
     an occupied slot are still published once via on_signal. Simultaneous fresh episodes prefer
     the longest eligible interval for the paper position.
     Historical comparisons can restrict the eligible intervals without changing their context votes.
+    In selective mode the caller qualifies a fresh episode before admission. The UTC cutover
+    applies after the last pre-cutover minute has settled any previously reserved plan.
     The checkpoint and every changed row are committed together by the caller.
     """
     if stop_policy not in (ATR_STOP, SWING_STOP, TIMEFRAME_STOP):
@@ -228,6 +232,17 @@ def replay(
     active = checkpoint.get("active")
     episodes = dict(checkpoint.get("episodes", {}))
     changed = {}
+
+    def apply_cutover() -> None:
+        nonlocal active
+        if (selective_since is not None and at is not None and at >= selective_since and active
+                and active.get("selective_qualified") is not True and active["outcome"]["state"] == sim.PENDING_ENTRY
+                and active["outcome"].get("fill_price") is None and active["outcome"].get("fill_time") is None):
+            changed[active["id"]] = {**active, "entry_suppressed_reason": "selective_only",
+                                     "outcome": {**active["outcome"], "state": sim.NO_ENTRY}}
+            active = None
+
+    apply_cutover()
     costs = sim.Costs(spread=cost_usd)
     minute = frames["M1"].table
     if not minute.empty:
@@ -249,6 +264,9 @@ def replay(
             if at is not None and minute_open != at:
                 episodes.clear()
             at = minute_open + sim.FINE_SECONDS
+            # Settle fully historical candles first. A confirmed pre-cutover
+            # fill stays open even when this worker is recovering a backlog.
+            apply_cutover()
             for tf in priority:
                 frame = frames[tf]
                 if at % frame.step:
@@ -264,7 +282,10 @@ def replay(
                 if first and frame.table.at[at, "atr"] > 0:
                     if on_signal is not None:
                         on_signal({"timeframe": tf, "side": side, "signal_time": at, "candle_time": at - frame.step})
-                    if active is None:
+                    qualified = qualify_entry(tf, at, side) if qualify_entry else selective_since is None
+                    if active is None and qualified:
                         active = _propose(frame, at, side, context, costs, stop_policy)
+                        if selective_since is not None:
+                            active.update(selective_qualified=True, origin="live")
                         changed[active["id"]] = active
     return list(changed.values()), {"at": at, "active": active, "episodes": episodes}

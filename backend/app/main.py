@@ -438,7 +438,8 @@ def create_app(
         headline_block=headlines.block,  # read only while the digest is active (switched on, with a key)
     )
     tracker = jr.Tracker(
-        journal, price_source, cost_usd=settings.outcome_cost_usd, timeframe=settings.signal_timeframe, grader=digest.grade_at
+        journal, price_source, cost_usd=settings.outcome_cost_usd, timeframe=settings.signal_timeframe,
+        grader=digest.grade_at, selective_only=settings.selective_only,
     )
     news_audit = NewsAudit(
         settings.news_audit_path, (price_source.name, price_source.symbol, settings.signal_timeframe)
@@ -471,6 +472,7 @@ def create_app(
     timeframe_positions = TimeframePositions(
         chart, feed.now, settings.journal_path, (price_source.name, price_source.symbol),
         cost_usd=settings.outcome_cost_usd, news=news_filter, feed_status=lambda: feed.health()["feed"],
+        model_path=settings.selective_model_path, selective_only=settings.selective_only, on_selected=feed.announce_selected,
     )
     # The «Зах зээлийн шинжилгээ» panel: worked out on its own thread from the chart's candle stores, never
     # inside the feed's loop; predictions are written and settled only while the live feed runs.
@@ -525,6 +527,7 @@ def create_app(
                 cutoff = feed.now()
                 while not stop.is_set():
                     try:
+                        tracker.prepare_entry_cutoff()
                         timeframe_positions.capture_legacy(lambda: legacy_position(journal, cutoff, settings.outcome_cost_usd))
                         break
                     except (OSError, sqlite3.Error):
