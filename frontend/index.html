@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#071818">
+<meta name="theme-color" content="#070b14">
 <meta name="robots" content="noindex, nofollow">
 <meta name="format-detection" content="telephone=no">
 <title>TradePilot AI · XAUUSD дохионы самбар</title>
@@ -89,6 +89,35 @@
 <h1 id="screen-live-title" class="screen-title" tabindex="-1">Шууд самбар</h1>
 </div>
 
+<section class="tiles" aria-label="Гол үзүүлэлтүүд">
+<div id="price-tile" class="card tile">
+<h3 class="tile-label">XAUUSD ханш</h3>
+<div id="price-value" class="tile-value">—</div>
+<div id="price-source" class="tile-sub">—</div>
+<div id="price-quote" class="tile-sub tile-quote" hidden><span id="price-bid"></span><span id="price-ask"></span></div>
+<div id="price-flag" class="flag" hidden></div>
+</div>
+<div id="today-tile" class="card tile">
+<h3 class="tile-label">Өнөөдрийн дохио</h3>
+<div id="today-total" class="tile-value">—</div>
+<div id="today-split" class="tile-sub">Ачаалж байна</div>
+<div id="today-source" class="tile-sub tile-source">Зөвхөн зарласан · журналаас, «Дохионы түүх»-ийн «Өнөөдөр»-тэй ижил</div>
+<div id="today-stale" class="tile-stale" role="status" hidden>
+<span id="today-stale-text" class="tile-stale-text"></span>
+<button type="button" id="today-retry" class="btn btn-small retry-btn">Дахин оролдох</button>
+</div>
+</div>
+<div id="rules-tile" class="card tile">
+<h3 class="tile-label">Дүрмийн төлөв</h3>
+<div id="rules-status" class="tile-value is-words">—</div>
+<div id="rules-note" class="tile-sub">—</div>
+<div id="rules-stale" class="tile-stale" role="status" hidden>
+<span id="rules-stale-text" class="tile-stale-text"></span>
+<button type="button" id="rules-retry" class="btn btn-small retry-btn">Дахин оролдох</button>
+</div>
+</div>
+</section>
+
 <div class="workspace">
 
 <section id="chart" class="card chart-card" aria-labelledby="chart-title">
@@ -112,10 +141,6 @@
 </div>
 </div>
 <div class="chart-actions">
-<button type="button" id="positions-toggle" class="tool-btn" aria-pressed="true" aria-describedby="positions-status" title="1м, 5м, 15м, 30м дээр Long / Short симуляцын оролт, SL, TP харуулах">
-<span class="swatch swatch-positions" aria-hidden="true"></span>
-<span>Long / Short</span>
-</button>
 <a id="mt5-btn" class="tool-btn" href="#settings" title="Тохиргоо дэлгэц дээр MT5 терминалын Bid, Ask-ийг гараар оруулж эх үүсвэрийн ханштай тулгана">
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h13"></path><path d="M14 4l3 3-3 3"></path><path d="M20 17H7"></path><path d="M10 14l-3 3 3 3"></path></svg>
 <span>MT5 ханш тулгах</span>
@@ -155,9 +180,16 @@
 <span id="range-state" class="range-state" title="Графикийг гараар томруулсан эсвэл жижигрүүлсэн. Хүрээний аль нэгийг дарж буцаана." hidden>Гараар</span>
 </div>
 </div>
+<details id="layers-fold" class="layers-fold">
+<summary id="layers-summary" class="tool-btn layers-summary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 3 8l9 5 9-5-9-5z"></path><path d="m3 13 9 5 9-5"></path></svg><span>Давхарга</span><span id="layers-count" class="layers-count" hidden></span></summary>
+<div class="layers-body">
 <div class="tool-group">
 <span id="forecast-label" class="tool-label">Туршилтын давхарга</span>
 <div class="layer-row">
+<button type="button" id="positions-toggle" class="tool-btn" aria-pressed="true" aria-describedby="positions-status" title="1м, 5м, 15м, 30м дээр Long / Short симуляцын оролт, SL, TP харуулах">
+<span class="swatch swatch-positions" aria-hidden="true"></span>
+<span>Long / Short</span>
+</button>
 <button type="button" id="forecast-toggle" class="tool-btn forecast-toggle" aria-pressed="false" aria-describedby="forecast-note" title="M15 дээр дараагийн 4 лааны хаалтын туршилтын таамгийг нил ягаан тасархай шугамаар зурна. Дохио биш, зөвлөгөө биш.">
 <span class="swatch swatch-forecast" aria-hidden="true"></span>
 <span>Туршилтын таамаг</span>
@@ -197,11 +229,13 @@
 </button>
 </div>
 </div>
-<p id="range-note" class="tool-note" hidden></p>
+</div>
+</details>
 <p id="forecast-note" class="tool-note">Туршилтын таамаг нуугдсан</p>
 <p id="ema-note" class="tool-note">EMA 50 / 100 нуугдсан</p>
-<p id="ema-legend" class="ema-legend" hidden><span class="key"><span class="swatch swatch-ema-fast" aria-hidden="true"></span><span>EMA 50</span></span><span class="key"><span class="swatch swatch-ema-slow" aria-hidden="true"></span><span>EMA 100</span></span><span class="ema-legend-text">Улаан EMA 50 цэнхэр EMA 100-гаас дээгүүр байвал өсөх хандлага, доогуур байвал буурах хандлага. Хоёр шугам хоёулаа хаалтын ханшийн экспоненциал дундаж (EMA): худалдан авагч, худалдагчийг тусад нь хэмждэггүй. Огтлолцол ханшаас хоцорч гардаг: ханш эргэсний дараа л харагдана. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.</span></p>
+<p id="range-note" class="tool-note" hidden></p>
 <p id="layer-note" class="tool-note">Давхарга: шинжилгээ ачаалж байна</p>
+<p id="ema-legend" class="ema-legend" hidden><span class="key"><span class="swatch swatch-ema-fast" aria-hidden="true"></span><span>EMA 50</span></span><span class="key"><span class="swatch swatch-ema-slow" aria-hidden="true"></span><span>EMA 100</span></span><span class="ema-legend-text">Улаан EMA 50 цэнхэр EMA 100-гаас дээгүүр байвал өсөх хандлага, доогуур байвал буурах хандлага. Хоёр шугам хоёулаа хаалтын ханшийн экспоненциал дундаж (EMA): худалдан авагч, худалдагчийг тусад нь хэмждэггүй. Огтлолцол ханшаас хоцорч гардаг: ханш эргэсний дараа л харагдана. Зөвхөн харах зориулалттай: дохионы дүрэмд нөлөөлөхгүй.</span></p>
 <div id="layer-legend" class="layer-legend" hidden>
 <p id="layer-legend-zones" class="layer-legend-line" hidden><span class="swatch swatch-layer-zones" aria-hidden="true"></span><span class="layer-legend-key">Бүс</span><span class="layer-legend-text">: ханш өмнө нь эргэж байсан үнийн муж (өсөх / буурах). Ханш энд дахин зогсож магадгүй, заавал биш. Зөвхөн харах, дохио биш.</span></p>
 <p id="layer-legend-ob" class="layer-legend-line" hidden><span class="swatch swatch-layer-ob" aria-hidden="true"></span><span class="layer-legend-key">Захиалгын блок (OB)</span><span class="layer-legend-text">: бүтэц эвдэхийн өмнөх сүүлийн эсрэг лаа, зураасласан хайрцаг (цэнхэр ↑, ягаан ↓). Ханш энд буцаж ирж магадгүй гэж үздэг; эвдэрсэн нь бүдэг. Зөвхөн харах, дохио биш.</span></p>
@@ -214,16 +248,6 @@
 </div>
 
 <div id="chart-notes" class="chart-notes" hidden></div>
-<div id="chart-signal-strip" class="chart-signal-strip" role="group" aria-label="Хугацаа бүрийн сүүлийн BUY/SELL дохио">
-<span class="tool-label">Сүүлийн дохио</span>
-<button type="button" data-signal-tf="M1"><span>M1</span> <strong>…</strong></button>
-<button type="button" data-signal-tf="M5"><span>M5</span> <strong>…</strong></button>
-<button type="button" data-signal-tf="M15"><span>M15</span> <strong>…</strong></button>
-<button type="button" data-signal-tf="M30"><span>M30</span> <strong>…</strong></button>
-<button type="button" data-signal-tf="H1"><span>H1 чиглэл</span> <strong>…</strong></button>
-<button type="button" data-signal-tf="H4"><span>H4 чиглэл</span> <strong>…</strong></button>
-</div>
-<p id="chart-signal-status" class="chart-signal-status" role="status" hidden></p>
 <p id="positions-status" class="positions-status" role="status" hidden></p>
 <section id="range-cone-summary" class="range-cone-summary" aria-label="Сонгосон графикийн таамгийн хүрээ" hidden>
 <p id="range-cone-status" role="status"></p>
@@ -251,6 +275,16 @@
 <span>Шууд ханш руу</span>
 </button>
 </div>
+<div id="chart-signal-strip" class="chart-signal-strip" role="group" aria-label="Хугацаа бүрийн сүүлийн BUY/SELL дохио">
+<span class="tool-label">Туршилтын дохио · интервал бүрээр</span>
+<button type="button" data-signal-tf="M1"><span>M1</span> <strong>…</strong></button>
+<button type="button" data-signal-tf="M5"><span>M5</span> <strong>…</strong></button>
+<button type="button" data-signal-tf="M15"><span>M15</span> <strong>…</strong></button>
+<button type="button" data-signal-tf="M30"><span>M30</span> <strong>…</strong></button>
+<button type="button" data-signal-tf="H1"><span>H1 чиглэл</span> <strong>…</strong></button>
+<button type="button" data-signal-tf="H4"><span>H4 чиглэл</span> <strong>…</strong></button>
+</div>
+<p id="chart-signal-status" class="chart-signal-status" role="status" hidden></p>
 <p class="chart-attr"><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" title="TradingView Lightweight Charts™ · Copyright (c) TradingView, Inc. · Apache License 2.0">График: TradingView Lightweight Charts™</a></p>
 <div class="chart-extra">
 <div class="forecast-box" role="group" aria-labelledby="forecast-title">
@@ -393,34 +427,6 @@
 
 </div>
 
-<section class="tiles" aria-label="Гол үзүүлэлтүүд">
-<div id="price-tile" class="card tile">
-<h3 class="tile-label">XAUUSD ханш</h3>
-<div id="price-value" class="tile-value">—</div>
-<div id="price-source" class="tile-sub">—</div>
-<div id="price-quote" class="tile-sub tile-quote" hidden><span id="price-bid"></span><span id="price-ask"></span></div>
-<div id="price-flag" class="flag" hidden></div>
-</div>
-<div id="today-tile" class="card tile">
-<h3 class="tile-label">Өнөөдрийн дохио</h3>
-<div id="today-total" class="tile-value">—</div>
-<div id="today-split" class="tile-sub">Ачаалж байна</div>
-<div id="today-source" class="tile-sub tile-source">Зөвхөн зарласан · журналаас, «Дохионы түүх»-ийн «Өнөөдөр»-тэй ижил</div>
-<div id="today-stale" class="tile-stale" role="status" hidden>
-<span id="today-stale-text" class="tile-stale-text"></span>
-<button type="button" id="today-retry" class="btn btn-small retry-btn">Дахин оролдох</button>
-</div>
-</div>
-<div id="rules-tile" class="card tile">
-<h3 class="tile-label">Дүрмийн төлөв</h3>
-<div id="rules-status" class="tile-value is-words">—</div>
-<div id="rules-note" class="tile-sub">—</div>
-<div id="rules-stale" class="tile-stale" role="status" hidden>
-<span id="rules-stale-text" class="tile-stale-text"></span>
-<button type="button" id="rules-retry" class="btn btn-small retry-btn">Дахин оролдох</button>
-</div>
-</div>
-</section>
 </section>
 
 <!-- «Дохионы түүх» (#history): the journal's simulated outcomes (KPIs from the server's counts over every row of

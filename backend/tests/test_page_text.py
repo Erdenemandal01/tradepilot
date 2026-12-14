@@ -562,22 +562,24 @@ def test_the_chart_view_comes_back_after_its_screen_was_hidden_in_node(tmp_path)
     assert no_bars == []
 
 
-def test_the_palette_is_dark_green_and_lime_in_the_stylesheet_and_on_the_chart():
+def test_the_palette_is_navy_and_blue_in_the_stylesheet_and_on_the_chart():
+    # The owner's choice of 2026-12-14, from a reference (dark green and lime from 2026-12-04 before).
     root = CSS[CSS.index(":root {"):CSS.index("\n}\n", CSS.index(":root {"))]
-    for name, value in (("--bg", "#071818"), ("--panel", "#0c2220"), ("--muted", "#a3b5af"), ("--line", "#31504a"),
-                        ("--lime", "#baf91a"), ("--purple", "#a68aff"), ("--red", "#ff9b9d"), ("--white", "#f3fbf6")):
+    for name, value in (("--bg", "#070b14"), ("--panel", "#0d1422"), ("--muted", "#9aa7bd"), ("--line", "#26324a"),
+                        ("--blue", "#8fb0ff"), ("--purple", "#a68aff"), ("--red", "#ff9b9d"), ("--white", "#f1f5fb")):
         assert f"  {name}: {value};" in root, name
-    assert "--accent: var(--lime);" in root and "--forecast: var(--purple);" in root and "--history: var(--lime);" in root
+    assert "--accent: var(--blue);" in root and "--forecast: var(--purple);" in root and "--history: var(--blue);" in root
+    assert "lime" not in root and "186, 249, 26" not in CSS and "baf91a" not in CSS.lower()
     # The canvas cannot read the variables: app.js repeats them. Candles teal / rose, the forecast purple dashed,
-    # an old signal's focus lines lime (never purple: they must not pass for the forecast).
+    # an old signal's focus lines blue (never purple: they must not pass for the forecast).
     color = APP[APP.index("  const COLOR = {"):APP.index("  };", APP.index("  const COLOR = {"))]
-    for key, value in (("card", "#0c2220"), ("page", "#071818"), ("accent", "#baf91a"), ("up", "#32c8ac"),
-                       ("down", "#f47787"), ("history", "#baf91a"), ("border", "#31504a")):
+    for key, value in (("card", "#0d1422"), ("page", "#070b14"), ("accent", "#8fb0ff"), ("up", "#32c8ac"),
+                       ("down", "#f47787"), ("history", "#8fb0ff"), ("border", "#26324a")):
         assert f"    {key}: '{value}'," in color, key
     forecast = APP[APP.index("  const FORECAST_COLOR = {"):APP.index("  };", APP.index("  const FORECAST_COLOR = {"))]
     assert "line: '#a68aff'," in forecast and "lineStyle: LWC.LineStyle.Dashed," in APP
     assert "a68aff" not in color.lower() and "166, 138, 255" not in color
-    # The current entry zone is not lime either (lime is the focus lines): its own colour on the chart and the swatch.
+    # The current entry zone is not blue either (blue is the focus lines): its own colour on the chart and the swatch.
     assert "add(card.zone_high, COLOR.zone," in APP and "border-top: 2px dotted var(--zone);" in CSS
     # The old navy, sky, pink and violet are gone from the page, its script, its stylesheet and the login page.
     login = (ROOT / "frontend" / "login.html").read_text(encoding="utf-8")
@@ -586,7 +588,7 @@ def test_the_palette_is_dark_green_and_lime_in_the_stylesheet_and_on_the_chart()
                 "167, 139, 250"):
         for text in (PAGE, APP, CSS, login, icon):
             assert old.lower() not in text.lower(), old
-    assert '<meta name="theme-color" content="#071818">' in PAGE and '<meta name="theme-color" content="#071818">' in login
+    assert '<meta name="theme-color" content="#070b14">' in PAGE and '<meta name="theme-color" content="#070b14">' in login
 
 
 def test_the_page_says_when_the_server_runs_another_build_and_never_reloads_by_itself(tmp_path):
@@ -2248,3 +2250,20 @@ def test_the_notes_name_the_screen_they_mean_and_speak_plainly():
     # A row whose own symbol differs from its answer's feed is refused in words too.
     problem = js_part("rowFeedProblem")
     assert "row.source_symbol" in problem and "ownSymbol !== f.symbol" in problem
+
+
+def test_the_layer_toggles_sit_in_one_closed_fold_and_the_key_numbers_stand_above_the_chart():
+    # 2026-12-14 (the owner's reference pictures): «Давхарга» folds the chart's layer toggles, closed by default and
+    # remembered; the notes of the toggles that are on, the legends and the strip stay outside, so a failure or a key
+    # is never hidden behind it. The three key numbers stand above the chart.
+    fold = TREE.by_id("layers-fold")
+    assert fold["tag"] == "details" and "open" not in fold["attrs"]
+    assert TREE.by_id("chart") in fold["parents"]
+    summary = TREE.by_id("layers-summary")
+    assert summary["tag"] == "summary" and fold in summary["parents"]
+    for ident in ("positions-toggle", "forecast-toggle", "range-cone-toggle", "ema-toggle", "chart-layers"):
+        assert fold in TREE.by_id(ident)["parents"], ident
+    for ident in ("forecast-note", "ema-note", "layer-note", "ema-legend", "layer-legend", "chart-signal-strip"):
+        assert fold not in TREE.by_id(ident)["parents"], ident
+    assert "layersFold: 'tradepilot.chart.layersFold'," in APP and "readStore(STORE.layersFold) === '1'" in APP
+    assert PAGE.index('<section class="tiles"') < PAGE.index('<div class="workspace">')
