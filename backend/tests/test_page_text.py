@@ -440,7 +440,7 @@ def test_the_rail_links_the_five_screens_with_icons_and_words():
 
 def test_every_section_sits_on_its_screen_with_its_ids_kept():
     where = {
-        "live": ["chart", "chart-el", "tf-quick", "tf-button", "tf-menu", "fs-btn", "chart-follow", "focus-bar", "forecast-body",
+        "live": ["chart", "chart-el", "tf-quick", "tf-button", "tf-menu", "fs-btn", "chart-follow", "focus-bar", "zigzag-guide",
                  "side", "swing", "signal", "signal-body", "reasons-body", "swing-lines", "price-tile", "today-total", "news-tile",
                  "rules-status", "mt5-btn"],
         "history": ["outcomes", "out-period", "out-side", "out-origin", "out-stats", "out-help", "out-rows", "out-empty",
@@ -567,15 +567,15 @@ def test_the_palette_is_dark_green_and_lime_in_the_stylesheet_and_on_the_chart()
     for name, value in (("--bg", "#071818"), ("--panel", "#0c2220"), ("--muted", "#a3b5af"), ("--line", "#31504a"),
                         ("--lime", "#baf91a"), ("--purple", "#a68aff"), ("--red", "#ff9b9d"), ("--white", "#f3fbf6")):
         assert f"  {name}: {value};" in root, name
-    assert "--accent: var(--lime);" in root and "--forecast: var(--purple);" in root and "--history: var(--lime);" in root
-    # The canvas cannot read the variables: app.js repeats them. Candles teal / rose, the forecast purple dashed,
+    assert "--accent: var(--lime);" in root and "--forecast: #ffa0dd;" in root and "--history: var(--lime);" in root
+    # The canvas cannot read the variables: app.js repeats them. Candles teal / rose, the forecast pink,
     # an old signal's focus lines lime (never purple: they must not pass for the forecast).
     color = APP[APP.index("  const COLOR = {"):APP.index("  };", APP.index("  const COLOR = {"))]
     for key, value in (("card", "#0c2220"), ("page", "#071818"), ("accent", "#baf91a"), ("up", "#32c8ac"),
                        ("down", "#f47787"), ("history", "#baf91a"), ("border", "#31504a")):
         assert f"    {key}: '{value}'," in color, key
     forecast = APP[APP.index("  const FORECAST_COLOR = {"):APP.index("  };", APP.index("  const FORECAST_COLOR = {"))]
-    assert "line: '#a68aff'," in forecast and "lineStyle: LWC.LineStyle.Dashed," in APP
+    assert "line: '#ffa0dd'," in forecast and "FORECAST_COLOR.line" in js_part("drawZigzag")
     assert "a68aff" not in color.lower() and "166, 138, 255" not in color
     # The current entry zone is not lime either (lime is the focus lines): its own colour on the chart and the swatch.
     assert "add(card.zone_high, COLOR.zone," in APP and "border-top: 2px dotted var(--zone);" in CSS
@@ -831,34 +831,24 @@ def test_the_interval_note_and_the_forecast_words_in_node(tmp_path):
         + "function setText(node, text) { if (node && node.textContent !== text) { node.textContent = text; } }\n"
         + "function show(node, on) { if (node && node.hidden === on) { node.hidden = !on; } }\n"
         + "const chart = { tf: 'H1' }; const state = { timeframe: 'M15' }; let positionsOn = true;\n"
-        + js_parts("ENTRY_INTERVALS", "SIGNAL_INTERVALS", "renderTfNote", "FORECAST_WHY", "forecastWords")
+        + js_parts("ENTRY_INTERVALS", "SIGNAL_INTERVALS", "renderTfNote")
         + "const out = [];\n"
         "renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "positionsOn = false; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "chart.tf = 'M15'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "chart.tf = 'M30'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "chart.tf = 'D1'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
-        "out.push(forecastWords({ kind: 'hidden' }, false), forecastWords({ kind: 'other_tf' }, false),\n"
-        "  forecastWords({ kind: 'drawn' }, true), forecastWords({ kind: 'drawn' }, false),\n"
-        "  forecastWords({ kind: 'off', why: 'no_model' }, false));\n"
         "process.stdout.write(JSON.stringify(out));\n"
     )
-    h1_positions, h1_signals, m15, m30, daily, hidden, other, unproven, proven, off = run_node(tmp_path, "tf_note.js", script)
+    h1_positions, h1_signals, m15, m30, daily = run_node(tmp_path, "tf_note.js", script)
     assert h1_positions == h1_signals == m15 == m30 == ["", True]
     assert daily == ["Дохионы интервал M15", False]
-    assert hidden == "Туршилтын таамаг нуугдсан" and other == "Туршилтын таамаг · Нил ягаан цэг бүр тухайн хугацааны хаалтын тооцоо."
-    assert unproven == "Туршилтын таамаг · давуу тал батлагдаагүй"  # the server's better_than_baseline is false
-    # «туршилтын» once (in the name), not «Туршилтын таамаг · туршилтын · …» (2026-12-04 review).
-    assert proven == "Туршилтын таамаг · баталгаа биш"
-    assert off == "Таамаг бэлэн биш: модель хараахан сургагдаагүй"
-    # Off by default and remembered; checked before anything else, so nothing is drawn while off; M15 only.
-    assert "const forecastPref = { on: readStore(STORE.forecast) === '1' };" in APP
+    assert 'id="zigzag-toggle"' not in PAGE and 'id="week-zigzag"' not in PAGE
     assert "writeStore(STORE.forecast, forecastPref.on ? '1' : '0');" in js_part("toggleForecast")
-    view = js_part("forecastView")
-    assert view.index("if (!forecastPref.on) {") < view.index("if (chart.tf !== FORECAST_TF) {") < view.index("return { kind: 'drawn'")
-    assert "const FORECAST_TF = 'M15';" in APP and "const dim = drawn && !shown.skill.better_than_baseline;" in APP
-    assert "lineStyle: LWC.LineStyle.Dashed," in js_part("initForecastSeries")  # its own dashed series, off the price scale
-    assert "autoscaleInfoProvider: function () {\n        return null;" in js_part("initForecastSeries")
+    assert "forecastPref.on" in js_part("syncForecast")
+    assert "projection.points" in js_part("drawRangeCone")
+    assert "snapshot.prediction" not in js_part("syncForecast") and "drawForecastSeries" not in APP
+    assert "visible: false" in js_part("initRangeCone")
 
 
 def test_the_signal_card_says_what_why_and_when_and_folds_the_reasons_once():
@@ -1682,9 +1672,9 @@ def test_the_forecast_record_on_research_shows_only_the_servers_numbers_in_node(
                                "60 минутын дараах дундаж алдаа", "Зурваст багтсан", "Интервал"]
     for words in ("давуу тал батлагдаагүй", "n = 1,234", "n = 120 (өсөх 70, буурах 50)", "52.5% · үргэлж «өсөх» гэвэл 55.0%",
                   "4.31 · «ханш байрандаа үлдэнэ» гэвэл 4.12", "79.0%", "интервал тооцоогүй · n = 1,234",
-                  "товч: унтраалттай (анхдагч)", "Тооцооллын арга ба хязгаарлалт"):
+                  "M15-ийн 60 минутын загварыг үнэлсэн", "Тооцооллын арга ба хязгаарлалт"):
         assert words in record["text"], words
-    assert "товч: асаалттай" in got["on"]["text"]
+    assert got["on"]["text"] == record["text"]  # chart toggle is independent of the M15 research record
     assert "Таамгийн загварын файл алга" in got["noModel"]["text"] and got["noModel"]["terms"] == []
     # A record that claims an edge its own numbers do not show is not shown at all.
     assert "бүтэн биш эсвэл өөртэйгөө зөрчилдсөн" in got["claims"]["text"] and got["claims"]["terms"] == []

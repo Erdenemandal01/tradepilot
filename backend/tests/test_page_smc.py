@@ -719,7 +719,7 @@ def test_the_wiring_follows_the_panels_answer_and_never_asks_or_touches_the_sign
     init = js_part("initChart")
     assert "safe(initSmcLayers);" in init and init.index("safe(initAnalysisZones);") < init.index("safe(initSmcLayers);")
     # The EMA lines and the forecast keep their places (the overlays' order is unchanged).
-    assert init.index("initVolume(LWC);") < init.index("initEmaSeries(LWC);") < init.index("initForecastSeries(LWC);")
+    assert init.index("initVolume(LWC);") < init.index("initEmaSeries(LWC);") < init.index("safe(initRangeCone);")
     assert "safe(syncLayers);" in js_part("initPanels") and "safe(syncEma);" in js_part("initPanels")
     assert "on('chart-layers', 'click', function (event) {" in APP and "toggleLayer(button.getAttribute('data-layer'));" in APP
     assert "on('ema-toggle', 'click', toggleEma);" in APP and "on('forecast-toggle', 'click', toggleForecast);" in APP

@@ -165,13 +165,9 @@
 <div class="tool-group projection-group">
 <span id="forecast-label" class="tool-label">Таамаг ба индикатор</span>
 <div class="layer-row">
-<button type="button" id="forecast-toggle" class="tool-btn forecast-toggle" aria-pressed="false" aria-describedby="forecast-note" title="M15 дээр дараагийн 4 лааны хаалтын туршилтын таамгийг нил ягаан тасархай шугамаар зурна. Дохио биш, зөвлөгөө биш.">
-<span class="swatch swatch-forecast" aria-hidden="true"></span>
-<span class="forecast-name"><span class="forecast-prefix">Туршилтын </span>таамаг</span><span id="forecast-tf" class="forecast-tf">M15</span>
-</button>
-<button type="button" id="zigzag-toggle" class="tool-btn" aria-pressed="false" aria-controls="zigzag-guide" title="Өмнөх нэг үеийн хөдөлгөөнийг сүүлийн хаалтаас эхлүүлэн зурна.">
+<button type="button" id="forecast-toggle" class="tool-btn forecast-toggle" aria-pressed="false" aria-describedby="forecast-note" aria-controls="zigzag-guide chart-outlook" title="Сүүлийн лаануудын хөдөлгөөнд тулгуурласан зигзаг таамаг">
 <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="#ffa0dd" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 13 6 5l4 5 4-8 4 11m-4-2 4 2 1-4"></path></svg>
-<span>Зигзаг</span>
+<span class="forecast-name"><span class="forecast-prefix">Туршилтын </span>таамаг</span><span id="forecast-tf" class="forecast-tf">M15</span>
 </button>
 <button type="button" id="range-cone-toggle" class="tool-btn" aria-pressed="false" aria-controls="range-cone-summary" title="Сонгосон график дээр ирээдүйн хаалтын боломжит хүрээг харуулах">
 <span class="swatch swatch-cone" aria-hidden="true"></span><span><span class="cone-prefix">Дараагийн </span><span id="range-cone-label">үнийн хүрээ</span></span><span id="cone-until" hidden></span>
@@ -255,13 +251,13 @@
 <h3 id="week-title">Дараагийн 7 өдөр <span>· D1</span></h3>
 <p id="week-status" role="status"></p>
 <div id="week-keys" hidden>
-<button type="button" id="week-line" aria-pressed="true" title="Нил ягаан шугам нь өдөр бүрийн таамагласан хаалтын медиан">
-<span class="swatch swatch-forecast" aria-hidden="true"></span>Медиан <strong id="week-median"></strong></button>
+<button type="button" id="week-line" aria-pressed="true" title="Ягаан шугам ханшийн боломжит хөдөлгөөнийг, тоо нь 7 дахь өдрийн хаалтын таамгийг харуулна.">
+<svg width="18" height="14" viewBox="0 0 20 16" fill="none" stroke="#ffa0dd" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 13 6 5l4 5 4-8 4 11m-4-2 4 2 1-4"></path></svg>
+Таамаг <strong id="week-target"></strong></button>
 <button type="button" id="week-bands" aria-pressed="true" title="Дотроос гадагш 50%, 80%, 95%-ийн хүрээ. Тоонууд нь 7 дахь өдрийн 80%-ийн доод, дээд хязгаар.">
 <span class="swatch swatch-cone" aria-hidden="true"></span>80% <strong id="week-range"></strong></button>
-<button type="button" id="week-zigzag" aria-pressed="true" title="Сүүлийн өдрийн хаалтаас эхэлсэн 7 өдрийн түүхэн жишээ">Зигзаг · жишээ</button>
 </div>
-<p class="week-help">Өнгөт бүсүүд түүхэн хаалтын голын 50%, 80%, 95%-ийг харуулна. Туршилтын тооцоо, арилжааны дохио биш.</p>
+<p class="week-help">Ягаан шугам нь дараагийн 7 өдрийн туршилтын таамаг. Өнгөт бүсүүд өмнөх хаалтын голын 50%, 80%, 95%-ийг харуулна. Бодит ханш энэ хүрээнээс гарч болно.</p>
 </div>
 <div id="week-plot" hidden></div>
 </section>
@@ -283,10 +279,12 @@
 <div class="chart-box">
 <div id="chart-el" class="chart-el" role="img" aria-label="XAUUSD лааны график"></div>
 <details id="zigzag-guide" hidden>
-<summary><span id="zigzag-caption">Түүхэн жишээ</span></summary>
+<summary><span id="zigzag-caption">Таамаг</span></summary>
 <p id="zigzag-source"></p>
-<ol id="zigzag-prices" aria-label="Жишээ эргэлт бүрийн цаг, үнэ"></ol>
-<p>Ягаан шугам өмнөх нэг үеийн хөдөлгөөнийг сүүлийн хаалтын үнээс эхлүүлж харуулна. Үсгээр эргэлтүүдийг тэмдэглэв. Үнэ яг ингэж хөдлөх баталгаа байхгүй. Зигзаг оролт нээхгүй, оновчийн хувьд орохгүй.</p>
+<ol id="zigzag-prices" aria-label="Таамагласан эргэлт бүрийн цаг, үнэ"></ol>
+<p id="zigzag-inputs"></p>
+<p id="zigzag-check" hidden>Binance XAUUSDT · M1 · 2026.11.01–12.12. Шалгалтаар 4 цагийн дараах чиглэл 129/252 удаа (51.2%) таарсан. Давуу тал батлагдаагүй.</p>
+<p>Үсгүүд нь загварын тооцсон боломжит эргэлтүүд. Сум нь хугацааны төгсгөлийн үнийг заана. Лаа хаагдах бүрд тооцоо шинэчлэгдэнэ. Таамгаар оролт нээхгүй.</p>
 </details>
 <div id="turn-detail" hidden></div>
 <div id="chart-msg" class="chart-msg">График ачаалж байна</div>
@@ -299,7 +297,6 @@
 </div>
 <p class="chart-attr"><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" title="TradingView Lightweight Charts™ · Copyright (c) TradingView, Inc. · Apache License 2.0">График: TradingView Lightweight Charts™</a></p>
 <p id="forecast-note" class="tool-note">Туршилтын таамаг нуугдсан</p>
-<p id="median-status" class="tool-note" hidden></p>
 <section id="range-cone-summary" class="range-cone-summary" aria-label="Сонгосон графикийн таамгийн хүрээ" hidden>
 <p id="range-cone-status" role="status"></p>
 <div id="range-cone-ranges" class="range-cone-ranges" hidden>
@@ -311,7 +308,7 @@
 <details class="cone-details">
 <summary>Хүрээг хэрхэн унших вэ?</summary>
 <p id="range-cone-targets" hidden></p>
-<p class="range-cone-guide">Өнгөт бүс сүүлийн хаалтаас эхэлнэ. Доторх ногоон бүс түүхэн хаалтуудын голын 50%-ийг, цэнхэр нь 80%-ийг, гаднах нь 95%-ийг хамарна. Цайвар тасархай шугам нь медианыг, нил ягаан цэгүүд нь сонгосон хугацааны хаалтын туршилтын тооцоог харуулна. Бодит хаалт хүрээнээс гарч болно.</p>
+<p class="range-cone-guide">Өнгөт бүс сүүлийн хаалтаас эхэлнэ. Доторх ногоон бүс түүхэн хаалтуудын голын 50%-ийг, цэнхэр нь 80%-ийг, гаднах нь 95%-ийг хамарна. Таамаг асаалттай үед ягаан шугам загварын тооцоог харуулна. Унтраавал цайвар тасархай шугамаар медианыг зурна. Бодит хаалт хүрээнээс гарч болно.</p>
 <p id="range-cone-touch-guide" class="range-cone-guide" hidden>Хүрэлтийн хувьд дээд, доод түвшний аль нэгийг хугацааны дотор шүргээд буцсан хөдөлгөөн ч тоологдоно.</p>
 <p id="range-cone-check" hidden></p>
 </details>
@@ -320,17 +317,6 @@
 <p id="positions-status" class="positions-status" role="status" hidden></p>
 <p id="range-note" class="tool-note" hidden></p>
 <div class="chart-extra">
-<div class="forecast-box" role="group" aria-labelledby="forecast-title">
-<div class="forecast-head">
-<span class="swatch swatch-forecast" aria-hidden="true"></span>
-<h3 id="forecast-title" class="forecast-title">Таамаг · дараагийн 60 минут (M15, 4 лаа)</h3>
-<span class="tag tag-warn">Туршилтын</span>
-</div>
-<div id="forecast-body" class="forecast-body">
-<p class="forecast-line">Таамаг бэлэн биш: ачаалж байна.</p>
-</div>
-<p class="forecast-foot">Энэ бол загварын туршилтын тооцоо. Дохио биш, зөвлөгөө биш. Дохиог үүсгэхгүй, өөрчлөхгүй, хаахгүй.</p>
-</div>
 <div class="chart-legend">
 <span id="signal-overlay-legend" class="signal-overlay-legend" hidden>
 <span class="key"><span class="swatch swatch-buy" aria-hidden="true"></span><span>BUY дохио</span></span>
@@ -345,7 +331,6 @@
 <span class="key"><span class="swatch swatch-forming" aria-hidden="true"></span><span>Бүрэлдэж буй лаа</span></span>
 <span class="key"><span class="swatch swatch-volume" aria-hidden="true"></span><span>Хэмжээ</span></span>
 <span class="key"><span class="swatch swatch-last" aria-hidden="true"></span><span>Үнийн тэнхлэг дээр: сүүлийн лааны хаалт · хаагдах хүртэл үлдсэн хугацаа (Bid / Ask биш; нарийн дэлгэц дээр хугацаа нь O H L C мөрөнд)</span></span>
-<span class="key" title="M15 дээр дараагийн 4 лааны (60 минут) хаалтын таамаг. Туршилтын тооцоо: дохио биш, зөвлөгөө биш."><span id="forecast-swatch" class="swatch swatch-forecast is-off" aria-hidden="true"></span><span id="forecast-state">Туршилтын таамаг нуугдсан</span></span>
 <span class="dim">Эх үүсвэр: <span data-source="full">—</span>. Брокерын ханшаас зөрж болно.</span>
 </div>
 </div>

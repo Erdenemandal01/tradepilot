@@ -66,7 +66,7 @@ def unavailable(reason: str, *, tf: str = "H1", as_of: int | None = None, sample
 
 
 def _swing_steps(prices: np.ndarray) -> list[int]:
-    """Simplify one observed close path, preserving its endpoints and actual reversals."""
+    """Simplify the projected curve without adding reversals or changing the endpoints."""
     delta = np.diff(prices)
     moves = np.flatnonzero(delta)
     # Across a plateau use the last unchanged close before the reversal.
@@ -84,41 +84,65 @@ def _swing_steps(prices: np.ndarray) -> list[int]:
     return steps
 
 
-def _scenario(closes: np.ndarray, valid: np.ndarray, edges: np.ndarray,
-              points: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Illustrate a single past path. It is independent of the model estimate and bands."""
-    windows = np.flatnonzero(valid)
-    moves = np.log(closes)
-    low = moves.min(axis=1, initial=0.)
-    high = moves.max(axis=1, initial=0.)
-    features = np.column_stack((low, high, high - low, moves[:, -1]))
+MIN_PAIRS = 20
 
-    # If possible, compare the last completed window with historical contexts
-    # and take their immediate successors. Never pair windows across a gap.
-    # Newest first for deterministic tie-breaking.
-    candidates = np.arange(len(windows) - 1, -1, -1)
-    contexts = np.flatnonzero(np.diff(windows) == 1)[::-1]
-    if valid[-1] and len(contexts) >= MIN_SAMPLES:
-        distances = np.abs(features[contexts] - features[-1]).sum(axis=1)
-        nearest = np.argsort(distances, kind="stable")[:len(contexts) // 2]
-        candidates = contexts[nearest] + 1
 
-    # Actual medoid of the candidate moves, not a sequence of unrelated
-    # quantiles. A flat or one-way history cannot invent any turning points.
-    pool = features[candidates]
-    distances = np.abs(pool[:, None] - pool[None, :]).sum(axis=(1, 2))
-    selected = candidates[distances.argmin()]
-    window = windows[selected]
+def _project(relative: np.ndarray, valid: np.ndarray, recent: np.ndarray, base: float,
+             points: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Fit one direct regularized regression per future close, all with the same inputs.
+
+    Each training pair runs from one complete context to its immediate successor.
+    The last context can be a known training outcome but is only a predictor at
+    inference. Missing windows cannot become neighbours by dropping rows.
+    """
+    pairs = np.flatnonzero(np.diff(np.flatnonzero(valid)) == 1)
+    n = len(pairs)
+    if not valid[-1] or n < MIN_PAIRS:
+        return None
+    moves = np.log(relative[:, :, 0])
+    steps = moves.shape[1]
+    fast = max(1, steps // 4)
+    net = moves[:, -1]
+    momentum = net - moves[:, -fast - 1] if fast < steps else net
+    high = np.log(relative[:, :, 1].max(axis=1))
+    low = np.log(relative[:, :, 2].min(axis=1))
+    spread = high - low
+    location = (net - (high + low) / 2) / np.maximum(spread, 1e-10)
+    features = np.column_stack((net, momentum, spread, location))
+    train = features[pairs]
+    scale = np.maximum(train.std(axis=0), 1e-8)
+    z = np.clip((features - train.mean(axis=0)) / scale, -2.5, 2.5)
+    x = z[pairs] - z[pairs].mean(axis=0)
+    query = z[-1] - z[pairs].mean(axis=0)
+    # Downweight isolated shocks and shrink towards an unchanged price. Solve
+    # once in feature space instead of fitting hundreds of independent models.
+    y = moves[pairs + 1]
+    lower, upper = np.quantile(y, [.05, .95], axis=0)
+    y = np.clip(y, lower, upper)
+    weights = x @ np.linalg.solve(x.T @ x + 2 * n * np.eye(x.shape[1]), query)
+    fitted = .25 * y.mean(axis=0) + weights @ y
+    fitted = np.clip(fitted, np.minimum(lower, 0), np.maximum(upper, 0))
     anchor = points[0]["p50"]
     with np.errstate(over="ignore", under="ignore"):
-        prices = np.r_[anchor, anchor * closes[selected]]
-    if not np.isfinite(prices).all() or (prices <= 0).any():
+        curve = np.r_[anchor, anchor * np.exp(fitted)]
+    if not np.isfinite(curve).all() or (curve <= 0).any():
         return None
+    # Smooth only interior forecast steps. There are no future observations
+    # here. The anchor and terminal forecast stay exactly at their model prices.
+    radius = steps // 24
+    if radius:
+        kernel = np.bartlett(2 * radius + 3)[1:-1]
+        offsets = np.pad(curve - anchor, radius, mode="edge")
+        smoothed = np.convolve(offsets, kernel / kernel.sum(), mode="valid")
+        curve[1:-1] = anchor + smoothed[1:-1]
     return {
-        "source_start": int(edges[window]),
-        "source_end": int(edges[window + 1]),
-        "points": [{"step": i, "time": points[i]["time"], "price": float(prices[i])}
-                   for i in _swing_steps(prices)],
+        "samples": n,
+        "recent_change": float(anchor - base),
+        "recent_range": float(recent[:, 1].max() - recent[:, 2].min()),
+        "fast_steps": fast,
+        "fast_change": float(anchor - (recent[-fast - 1, 0] if fast < steps else base)),
+        "points": [{"step": i, "time": points[i]["time"], "price": float(curve[i])}
+                   for i in _swing_steps(curve)],
     }
 
 
@@ -193,7 +217,7 @@ def forecast(bars: pd.DataFrame, *, now: int, tf: str = "H1", four_hour: bool = 
         targets.append({"side": side, "price": price, "hits": hits, "total": samples, "probability": hits / samples})
     result = {"available": True, "reason": None, "as_of": as_of, "anchor": anchor, **_horizon(tf, as_of, four_hour),
               "samples": samples, "points": points, "targets": targets}
-    scenario = _scenario(relative[:, :, 0], valid, np.r_[grid[1::steps], as_of], points)
-    if scenario is not None:
-        result["zigzag"] = scenario
+    projection = _project(relative, valid, paths[-1], bases[-1], points)
+    if projection is not None:
+        result["projection"] = projection
     return result

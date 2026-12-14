@@ -36,7 +36,7 @@
   --up: #32c8ac;
   --down: var(--red);
   --warn: #FBBF24;
-  --forecast: var(--purple);
+  --forecast: #ffa0dd;
   --zone: var(--white); /* the current signal's entry zone on the chart (app.js COLOR.zone) */
   --history: var(--lime); /* an old signal's focus lines (app.js COLOR.history): never purple */
   --ema-fast: #e53935; /* «EMA 50 / 100»: EMA 50 (app.js EMA_COLOR.fast), deeper than the down candles' rose */
@@ -1587,6 +1587,9 @@ button {
   border-top: 1px solid #463447;
 }
 #zigzag-prices span { color: var(--text); }
+@container (min-width: 540px) {
+  #zigzag-guide { right: calc(max(150px, var(--axis-width, 150px)) + 6px); }
+}
 @container (max-width: 430px) {
   #zigzag-guide[open] { right: 6px; max-width: calc(100% - 12px); }
   #zigzag-guide summary { font-size: 11px; }
@@ -1736,11 +1739,7 @@ button {
 .chart-card .tool-note { flex: 0 0 auto; }
 .forecast-tf { color: var(--muted); font-size: 11px; }
 #forecast-toggle[aria-pressed="true"] {
-  border-color: #b99afa;
-  background: rgba(166, 138, 255, .12);
-}
-#zigzag-toggle[aria-pressed="true"] {
-  border-color: #f498d0;
+  border-color: var(--forecast);
   background: rgba(251, 128, 201, .13);
 }
 #range-cone-toggle[aria-pressed="true"] {
@@ -1808,8 +1807,8 @@ button {
   cursor: pointer;
 }
 #outlook-steps button:hover, #outlook-help:hover { background: #23353d; }
-#outlook-steps button[aria-pressed="true"] { border-color: #a78cfd; background: #302a48; }
-#outlook-steps button[aria-pressed="true"] span { color: #d9caff; }
+#outlook-steps button[aria-pressed="true"] { border-color: #f498d0; background: #3b243a; }
+#outlook-steps button[aria-pressed="true"] span { color: #ffbbe8; }
 #outlook-help { border: 1px solid #80749f; border-radius: 50%; color: #dfd2ff; height: 26px; }
 #outlook-guide { margin: 0; padding: 7px 12px; border-top: 1px solid #34414b; max-height: 12vh; overflow: auto; }
 @container (max-width: 900px) {
@@ -1864,35 +1863,17 @@ button {
   padding: 6px;
   font-size: 12px;
 }
-#week-line[aria-pressed="true"] { border-color: #af96ec; color: #d9cbff; }
+#week-line[aria-pressed="true"] { border-color: #f498d0; color: #ffbbe8; }
 #week-bands[aria-pressed="true"] { border-color: #58a8c6; color: #99e4f5; }
-#week-zigzag[aria-pressed="true"] { border-color: #f498d0; color: #ffbbe8; }
 #cone-until { color: #9fdce8; }
 .chart-card:has(#forecast-toggle[aria-pressed="false"]) #forecast-note { display: none; }
 #forecast-note {
   padding: 10px 12px;
-  background: rgba(166, 138, 255, .08);
-  border-left: 3px solid #b99afa;
+  background: rgba(251, 128, 201, .07);
+  border-left: 3px solid var(--forecast);
   color: var(--text);
   font-size: 13px;
 }
-.forecast-switch { margin-inline-start: 10px; }
-.forecast-preview {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-  margin-top: 8px;
-}
-.forecast-step {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 1px 8px;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  font-size: 12px;
-}
-.forecast-step strong { color: #d4bdff; font-size: 14px; }
 .range-cone-summary p { margin: 0; }
 .range-cone-summary .range-cone-guide {
   margin-top: 5px;
@@ -1993,11 +1974,6 @@ button {
   background: var(--up-fill);
 }
 
-.swatch-forecast {
-  width: 14px;
-  border-top: 2px dashed var(--forecast);
-}
-
 .swatch-volume {
   width: 10px;
   height: 10px;
@@ -2011,74 +1987,6 @@ button {
   height: 10px;
   border-radius: 2px;
   background: var(--up);
-}
-
-/* A forecast with no measured edge is drawn dimmer; no line on the chart: dimmer still. */
-.swatch-forecast.is-dim {
-  opacity: 0.55;
-}
-
-.swatch-forecast.is-off {
-  opacity: 0.3;
-}
-
-/* ---------- forecast words under the chart ---------- */
-
-.forecast-box {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--inset);
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--muted);
-}
-
-.forecast-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-}
-
-.forecast-title {
-  margin: 0;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.forecast-body {
-  display: grid;
-  gap: 6px;
-}
-
-.forecast-line {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.forecast-word,
-.forecast-num {
-  color: var(--text);
-  font-weight: 700;
-}
-
-.forecast-num {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.forecast-record {
-  color: var(--dim);
-}
-
-.forecast-foot {
-  margin: 0;
-  font-size: 12px;
-  color: var(--dim);
 }
 
 .swatch-sl {
@@ -2250,10 +2158,6 @@ button {
   margin: 0;
   font-size: 12px;
   color: var(--muted);
-}
-
-.forecast-toggle .swatch-forecast {
-  width: 18px;
 }
 
 /* The experimental layer's toggles side by side; a second row on a narrow screen. */
@@ -3659,10 +3563,8 @@ html.chart-max body {
   .chart-card.is-full .chart-signal-strip { gap: 3px; }
   .chart-card.is-full .view-toolbar { gap: 5px; }
   .chart-card.is-full .view-toolbar .layer-row { gap: 5px; }
-  .chart-card.is-full .view-toolbar .swatch-forecast { width: 12px; }
   .chart-card.is-full .layer-toggles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .chart-card.is-full .layer-toggle { height: 34px; }
-  .forecast-preview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 670px) {
   .chart-card.is-full .view-toolbar .history-label { display: flex; }
@@ -3678,7 +3580,7 @@ html.chart-max body {
   .chart-card.is-full #week-keys button { font-size: 11px; padding: 5px; }
 }
 @media (max-width: 465px) {
-  .chart-card.is-full .view-toolbar :is(.turns-key, .swatch-ema, .swatch-forecast) { display: none; }
+  .chart-card.is-full .view-toolbar :is(.turns-key, .swatch-ema) { display: none; }
   .chart-card.is-full .view-toolbar .layer-row { flex-wrap: wrap; }
   .chart-card.is-full #cone-until { display: none; }
   .chart-card.is-full #chart-selected-direction::before { font-size: 10px; }
@@ -3686,7 +3588,7 @@ html.chart-max body {
 }
 @media (max-width: 380px) {
   .chart-card.is-full .view-toolbar .history-label { display: none; }
-  .chart-card.is-full .view-toolbar :is(.swatch-ema, .swatch-forecast) { display: none; }
+  .chart-card.is-full .view-toolbar :is(.swatch-ema) { display: none; }
   .chart-card.is-full #chart-selected-direction { max-width: 60px; line-height: 11px; }
   .chart-card.is-full .chart-tools .view-toolbar .tool-btn { padding-inline: 4px; }
 }

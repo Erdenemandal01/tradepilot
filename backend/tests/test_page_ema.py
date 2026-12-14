@@ -291,7 +291,7 @@ def test_the_overlay_follows_every_candle_change_and_never_asks_or_touches_the_s
     init = js_part("initChart")
     assert "initEmaSeries(LWC);" in init
     # The volume bars first, then EMA 100 / EMA 50, then the forecast: each overlay draws over what came before.
-    assert init.index("initVolume(LWC);") < init.index("initEmaSeries(LWC);") < init.index("initForecastSeries(LWC);")
+    assert init.index("initVolume(LWC);") < init.index("initEmaSeries(LWC);") < init.index("safe(initRangeCone);")
     # No request, no candle load, no interval change, no signal or forecast state, no innerHTML.
     for name in EMA_PARTS[4:]:
         body = js_part(name)
