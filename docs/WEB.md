@@ -1574,7 +1574,7 @@ the server's `last_success_at` / `fetched_at`, never the browser's request time.
   the signal log and the outcomes table show the stored letter (A green, C red, B
   plain) with the stored reason as the tooltip, «<letter>: <reason in words>»
   (e.g. «B: AI нэгтгэл байхгүй», «B: хугацаа нь дууссан», «A: мэдээ дохиотой нэг
-  чиглэлтэй», «C: мэдээ дохионы эсрэг»); a legacy row adds «Phase 8-аас өмнөх».
+  чиглэлтэй», «C: мэдээ дохионы эсрэг»); a legacy row adds «зэрэглэл эхлэхээс өмнөх».
   The browser notification's title carries the letter and its body the line
   «Зэрэглэл <letter>: <reason>». The page never makes a grade.
 - «Зэрэглэлээр» on «Судалгаа» (2026-12-04; under the outcomes table before):

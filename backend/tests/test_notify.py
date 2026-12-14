@@ -10,6 +10,7 @@ import socket
 import ssl
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -70,7 +71,7 @@ def test_the_email_names_symbol_timeframe_side_grade_zone_and_source():
     lines = body.splitlines()
     assert all(part in lines[0] for part in ("XAUUSD", "M15", "BUY", " A "))
     assert " A " in subject
-    assert "Зэрэглэл A: AI мэдээний чиглэл сигналтай нийцсэн." in lines
+    assert "Зэрэглэл A: AI мэдээний чиглэл дохиотой нийцсэн." in lines
     zone = lines[1]
     assert "3999.00" in zone and "4001.00" in zone and "4000.00" in zone and "binance" in zone
 
@@ -78,7 +79,7 @@ def test_the_email_names_symbol_timeframe_side_grade_zone_and_source():
 @pytest.mark.parametrize(
     ("grade", "reason", "words"),
     [
-        ("C", "against", "сигналын эсрэг"),
+        ("C", "against", "дохионы эсрэг"),
         ("B", "neutral", "саармаг"),
         ("B", "expired", "хугацаа дууссан"),
         ("B", "bad_sources", "эх сурвалж"),
@@ -439,3 +440,11 @@ def test_any_mail_or_network_error_becomes_notify_error_without_the_servers_text
     assert connection.messages == []
     if fail_at != "connect":
         assert connection.steps[-1] == "quit"  # the connection is closed even after a failure
+
+
+def test_the_term_is_dohio_in_every_alert_and_email_string():
+    # The owner's wording rule (CLAUDE.md): «дохио», never «сигнал». The page's alert list and the e-mails show
+    # these server strings as they are, so the module itself must not hold the other word.
+    source = Path(notify.__file__).read_text(encoding="utf-8").lower()
+    assert "сигнал" not in source
+    assert "шинэ дохио" in source and "дохио түр зогслоо" in source

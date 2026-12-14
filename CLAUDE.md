@@ -79,7 +79,7 @@ Signals only. Full plan: docs/PLAN.md.
 - The forecast (core/forecast.py, backend/app/forecast.py) is shown beside the signals and never
   creates, flips, blocks or grades one. It is shown only from a fitted model file and always with
   its measured walk-forward record; when that record is no better than the baseline, say so.
-- Web UI text is Mongolian (Cyrillic); the term is «дохио», never «сигнал» on the page. Look and layout:
+- Web UI text is Mongolian (Cyrillic); the term is «дохио», never «сигнал» on the page or in the server's alert and e-mail texts (backend/app/notify.py). Look and layout:
   docs/PLAN.md section 11 «Five screens, dark green and lime» (the owner's UI map, 2026-12-04) and docs/WEB.md
   «The page's layout and panels». Screens: #live «Шууд самбар» (default), #history «Дохионы түүх», #research
   «Судалгаа», #calendar «Календарь», #settings «Тохиргоо»; a section id is never its hash name. One chart, whose

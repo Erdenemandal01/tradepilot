@@ -164,3 +164,16 @@ def test_the_tripwires_do_trip():
         assert any(expected in item for item in found), expected
     assert core_violations("import os") == ["imports os"]
     assert core_violations("from backend.app.datasource import http") == ["imports backend.app.datasource"]
+
+
+# Rule: on the page and in the server's own alert and e-mail texts the term is «дохио», never «сигнал».
+FRONTEND_DIR = BACKEND_DIR.parent / "frontend"
+WORDING_FILES = ("index.html", "login.html", "static/app.js", "static/login.js", "static/styles.css")
+
+
+def test_no_shipped_text_says_signal_in_cyrillic():
+    shipped = [path for folder in SHIPPED_DIRS for path in sorted(folder.rglob("*.py"))]
+    shipped += [FRONTEND_DIR / name for name in WORDING_FILES]
+    assert len(shipped) > 20
+    for path in shipped:
+        assert "сигнал" not in path.read_text(encoding="utf-8").casefold(), path
