@@ -1546,6 +1546,23 @@ button {
   inset: 0;
 }
 
+.turns-key { display: inline-flex; gap: 2px; }
+#turn-detail {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  max-width: calc(100% - 16px);
+  padding: 7px 10px;
+  border-left: 3px solid var(--up);
+  border-radius: 5px;
+  background: var(--glass-dense);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+#turn-detail[data-side="SELL"] { border-color: var(--down); }
+
 /* «Шууд ханш руу»: shown while the newest candle is out of view, left of the price axis. */
 .chart-follow {
   position: absolute;
@@ -3438,6 +3455,7 @@ html.chart-max body {
   white-space: nowrap;
 }
 .chart-card.is-full .view-toolbar [aria-disabled="true"] { display: none; }
+.chart-card.is-full .turns-detail { display: none; }
 .chart-card.is-full #range-state { padding-inline: 5px; }
 .chart-card.is-full .chart-tools .tf-button,
 .chart-card.is-full .chart-tools .view-toolbar .tool-btn {
@@ -3551,6 +3569,8 @@ html.chart-max body {
   .chart-card.is-full #week-keys button { font-size: 11px; padding: 5px; }
 }
 @media (max-width: 465px) {
+  .chart-card.is-full .view-toolbar :is(.turns-key, .swatch-ema, .swatch-forecast) { display: none; }
+  .chart-card.is-full .view-toolbar .layer-row { flex-wrap: wrap; }
   .chart-card.is-full #cone-until { display: none; }
   .chart-card.is-full #chart-selected-direction::before { font-size: 10px; }
   .chart-card.is-full #tf-quick button { padding-inline: 3px; font-size: 11px; }

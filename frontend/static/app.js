@@ -89,6 +89,7 @@
     rangeCone: 'tradepilot.chart.rangeCone',
     week: 'tradepilot.chart.week',
     ema: 'tradepilot.chart.ema', // '1': «EMA 50 / 100» is drawn over the candles (off by default)
+    turns: 'tradepilot.chart.turns',
     positions: 'tradepilot.chart.positions',
     // + a chart layer's name (LAYERS: 'zones', 'ob', 'fvg', 'structure', 'liquidity', 'killzones'): '1' drawn, '0'
     // hidden; none kept: the layer's default («Бүс» on, the rest off)
@@ -254,6 +255,10 @@
     coneSteps: 0,
     series: null,
     markers: null,
+    turnsOn: readStore(STORE.turns) !== '0',
+    turns: null,
+    turnLabelsEvery: 0,
+    visibleTurns: new Map(),
     volume: null, // the volume bars under the candles (their own price scale at the bottom)
     label: null, // the price-axis label of the newest candle: its close and the time left (initPriceLabel)
     tf: storedTimeframe(), // the timeframe the user picked: a way of looking, signals do not depend on it
@@ -2794,9 +2799,11 @@
         chart.api.timeScale().subscribeVisibleLogicalRangeChange(function () {
           safe(onViewRangeChange);
           safe(renderHistoryWindow);
+          safe(syncTurnSpacing);
         });
         chart.api.timeScale().subscribeSizeChange(function () {
           safe(onChartSize);
+          safe(syncTurnSpacing);
         });
       });
       safe(function () {
@@ -2924,6 +2931,7 @@
     chart.okAt = nowSeconds();
     chart.shift = state.offset * 3600;
     chart.bars = bars;
+    chart.turns = null;
     chart.index = new Map();
     for (let i = 0; i < bars.length; i += 1) {
       chart.index.set(bars[i].time, i);
@@ -3069,6 +3077,7 @@
     // When the list no longer carries the candle we hold, that candle never got its close: load again.
     let reload = validBar(list[0]) && list[0].time > last;
     let added = false;
+    let closedChanged = false;
     for (const row of list) {
       if (!validBar(row)) {
         continue;
@@ -3087,6 +3096,7 @@
             break;
           }
           chart.bars[at] = bar;
+          closedChanged = true;
         }
         continue;
       }
@@ -3096,6 +3106,11 @@
       }
       const bar = updateBar(row);
       const isNew = !chart.index.has(bar.time);
+      if (!isNew) {
+        const kept = chart.bars[chart.index.get(bar.time)];
+        if (kept.closed && !bar.closed) continue; // a late tick cannot undo a final close
+        if (bar.closed && barDiffers(kept, bar)) closedChanged = true;
+      }
       try {
         chart.series.update(chartBar(bar));
         if (chart.volume) {
@@ -3122,8 +3137,11 @@
     if (chart.stale) {
       requestCandles(); // asked again on every update until a load succeeds
     }
+    if (added || closedChanged) {
+      chart.turns = null;
+      safe(updateMarkers);
+    }
     if (added) {
-      safe(updateMarkers); // a signal's marker may sit on the candle that just opened
       safe(updateFollowButton);
       safe(renderViewRange); // the loaded span grew: an option that was too long may fit now (its reason with it)
     }
@@ -3833,6 +3851,128 @@
     renderHistoryWindow();
   }
 
+  /* Chart study only. Arm a local extreme after two neighbours, then allow a
+   * short pause before a breakout. Never backdate the arrow to the pivot. */
+  function chartTurns(bars, tf) {
+    const turns = [];
+    const lookback = 12, period = 14, maxWait = 4;
+    let run = 0, marked = null, pending = null;
+    for (let i = 0; i < bars.length; i += 1) {
+      const bar = bars[i];
+      const valid = validBar(bar) && bar.closed === true && bar.low <= Math.min(bar.open, bar.close) &&
+        bar.high >= Math.max(bar.open, bar.close);
+      if (!valid || (run && nextOpen(bars[i - 1].time, tf) !== bar.time)) {
+        run = 0;
+        marked = null;
+        pending = null;
+        if (!valid) continue;
+      }
+      // A reference close, 14 true ranges, the extreme and two complete candles.
+      run += 1;
+      if (run < period + 4) continue;
+      const at = i - 2, pivot = bars[at], first = bars[i - 1];
+      let high = -Infinity, low = Infinity;
+      for (let j = at - lookback; j < at; j += 1) {
+        high = Math.max(high, bars[j].high);
+        low = Math.min(low, bars[j].low);
+      }
+      const bottom = pivot.low < low && pivot.low <= Math.min(first.low, bar.low);
+      const top = pivot.high > high && pivot.high >= Math.max(first.high, bar.high);
+      if (bottom || top) {
+        pending = null; // a new extreme replaces any older setup
+        if (bottom && top) continue;
+        const side = bottom ? 'BUY' : 'SELL';
+        if (side !== marked?.side) marked = null; // an opposite pivot has formed
+        let total = 0;
+        for (let j = at - period; j < at; j += 1) {
+          const previous = bars[j - 1].close;
+          total += Math.max(bars[j].high, previous) - Math.min(bars[j].low, previous);
+        }
+        const atr = total / period;
+        const approach = bottom ? high - pivot.low : pivot.high - low;
+        if (atr <= 0 || approach < 3 * atr) continue;
+        const price = bottom ? pivot.low : pivot.high;
+        // A sustained move can invalidate a marked pivot without an opposing swing.
+        // Require an independent window and a materially deeper low or higher high.
+        if (marked) {
+          const extension = bottom ? marked.price - price : price - marked.price;
+          if (at - marked.index <= lookback || extension < 3 * atr) continue;
+        }
+        pending = {at, side, atr, price, trigger: bottom ? first.high : first.low};
+      }
+      if (!pending) continue;
+      const {side, price, trigger, atr} = pending, buy = side === 'BUY';
+      if (i - pending.at > maxWait || (buy ? bar.low < price : bar.high > price)) {
+        pending = null;
+        continue;
+      }
+      // Require a close through all intervening highs/lows, not just a wick.
+      const breakout = buy ? bar.close > Math.max(trigger, bar.open) : bar.close < Math.min(trigger, bar.open);
+      const rebound = buy ? bar.close - price : price - bar.close;
+      if (breakout && rebound >= atr) {
+        turns.push({time: bar.time, side, pivotTime: bars[pending.at].time, price});
+        marked = {index: i, side, price};
+        pending = null;
+      } else {
+        pending.trigger = buy ? Math.max(trigger, bar.high) : Math.min(trigger, bar.low);
+      }
+    }
+    return turns;
+  }
+
+  // When zoomed out keep every arrow, but give the newest labels on each side room.
+  function syncTurnSpacing() {
+    const scale = chart.api.timeScale(), range = scale.getVisibleLogicalRange();
+    if (!range || !scale.width()) return;
+    const every = Math.ceil(58 * (chart.fontScale || 1) * (range.to - range.from) / scale.width());
+    if (every !== chart.turnLabelsEvery) {
+      chart.turnLabelsEvery = every;
+      if (chart.turnsOn && chart.turns?.length) safe(updateMarkers);
+    }
+  }
+
+  function addTurnMarkers(out) {
+    const tf = chart.loadedTf;
+    chart.visibleTurns.clear();
+    if (!chart.turnsOn || !tf || chart.tf !== tf || !chart.info ||
+        chart.info.source !== state.source.name || chart.info.symbol !== state.source.symbol) return;
+    if (!chart.turns) {
+      const bars = chart.info.partialFirst ? chart.bars.slice(1) : chart.bars;
+      chart.turns = chartTurns(bars, tf);
+    }
+    // Existing trade, journal and fill/exit markers take priority at the same time.
+    const taken = new Set(out.map(marker => marker.time));
+    const nextLabel = { BUY: Infinity, SELL: Infinity };
+    for (let i = chart.turns.length - 1; i >= 0; i -= 1) {
+      const turn = chart.turns[i], {side, time} = turn;
+      if (taken.has(toChartTime(time))) continue;
+      const index = chart.index.get(time);
+      const label = nextLabel[side] - index >= chart.turnLabelsEvery ? '◇ ' + side : '';
+      if (label) nextLabel[side] = index;
+      chart.visibleTurns.set(time, turn);
+      out.push(markerOf(time, side, label, 'turn:' + tf + ':' + time, 0.85));
+    }
+  }
+
+  function renderTurnDetail() {
+    const node = $('turn-detail');
+    const turn = chart.hover && chart.visibleTurns.get(chart.hover.time);
+    show(node, Boolean(turn));
+    if (!turn) return;
+    node.dataset.side = turn.side;
+    const kind = turn.side === 'BUY' ? 'Ёроол' : 'Орой';
+    const closed = nextOpen(turn.time, chart.loadedTf);
+    setText(node, turn.side + ' · ' + kind + ' ' + fmtPrice(turn.price) + ' (' + fmtDateTime(turn.pivotTime) +
+      ') · Батлагдсан ' + fmtDateTime(closed) + ' ' + tzText() + ' · Зөвхөн шинжилгээ');
+  }
+
+  function toggleTurns() {
+    chart.turnsOn = !chart.turnsOn;
+    writeStore(STORE.turns, chart.turnsOn ? '1' : '0');
+    $('turns-toggle').setAttribute('aria-pressed', String(chart.turnsOn));
+    safe(updateMarkers);
+  }
+
   /* Signals belong to their confirming candle. In the announced journal view, group
    * other signals from the same swing and retain the selected trade's fill and exit. */
   function updateMarkers() {
@@ -3950,6 +4090,8 @@
         out.push(marker);
       }
     }
+    addTurnMarkers(out);
+    renderTurnDetail();
     out.sort(function (a, b) { return a.time - b.time; });
     show($('journal-group-legend'), chart.groupSpots.size > 0);
     chart.markers.setMarkers(out);
@@ -4292,6 +4434,7 @@
       }
     }
     chart.hover = bar;
+    renderTurnDetail();
     renderLegend();
   }
 
@@ -6122,6 +6265,9 @@
       // Empty the series first: the other timeframe's candles must not sit under the new title.
       chart.loadedTf = null;
       chart.bars = [];
+      chart.turns = null;
+      chart.visibleTurns.clear();
+      renderTurnDetail();
       chart.index = new Map();
       chart.hover = null;
       chart.series.setData([]);
@@ -14050,6 +14196,7 @@
       on('chart-signal-strip', 'click', handleSignalPick);
       syncPositionToggle();
       on('ema-toggle', 'click', toggleEma); // «EMA 50 / 100»: lines over the candles, a view only
+      on('turns-toggle', 'click', toggleTurns)?.setAttribute('aria-pressed', String(chart.turnsOn));
       // The chart layers «Бүс» .. «Идэвхтэй цаг (Kill zone)»: each button turns its layer on or off (a view only).
       on('chart-layers', 'click', function (event) {
         const button = event.target.closest('[data-layer]');

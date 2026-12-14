@@ -581,11 +581,19 @@ and only the newest choice's chart stream is drawn.
 
 On the six analysis intervals, `GET /api/timeframe-positions?tf=<interval>` includes `selective_only` and `selection`. The latter reports the confidence cutoff and the held-out counts for this timeframe. `assessed` counts original five-vote episodes, `selected` counts those retained by the filter, `scored` counts retained episodes with a resolved label, and `correct` counts correct directions among those scored. With no scored episodes the hit rate is undefined.
 
-`unavailable` covers a missing or mismatched model or unavailable inputs. `unverified` means the historical evidence gate is closed. `waiting` means no fresh episode has qualified. Only `selected` carries a fresh `selected_signal`. In selective mode the interval strip describes the latest closed bar with unanimous votes as rising or falling. Historical BUY/SELL arrows require a matching qualified paper plan. H1 and H4 are direction studies. M1, M5, M15 and M30 also use the shared paper slot.
+`unavailable` covers a missing or mismatched model or unavailable inputs. `unverified` means the historical evidence gate is closed. `waiting` means no fresh episode has qualified. Only `selected` carries a fresh `selected_signal`. In selective mode the interval strip describes the latest closed bar with unanimous votes as rising or falling. Historical trade arrows require a matching qualified paper plan. H1 and H4 are direction studies. M1, M5, M15 and M30 also use the shared paper slot.
 
 Version 2 adds the same timing check to live and historical selection. The candle body and both one-bar and four-bar changes must point in the proposed direction. The close must be on that side of EMA20, at most one ATR away. Re-evaluate older model files with the updated evaluator to measure this combined rule.
 
 Set `TRADEPILOT_SELECTIVE_ONLY=true` and point `TRADEPILOT_SELECTIVE_MODEL_PATH` to the evaluation artifact. Restart the app to load it. In this mode the shared simulator admits fresh qualified episodes only. Browser and email signal announcements follow an admitted paper plan, including its entry zone, SL and TP. An already filled position continues through settlement. [Evaluation and reproduction](reports/2026-12-14-selective-direction.md)
+
+## Chart reversals (Эргэлт)
+
+The browser computes **◇ BUY** and **◇ SELL** from the selected interval's own closed candles. This display layer is on by default, including in full screen. The toggle persists in this browser. Hover a marked candle to see the extreme price, the pivot's opening time and the time the confirmation candle closed. On a compressed chart some arrows keep only their shape. Trade markers take priority on the same candle. These observations never enter the strategy, journal, simulator or alert pipeline.
+
+The pivot must set a strict low or high relative to the previous 12 bars and hold through confirmation. Equal prices to the right are allowed. Ambiguous outside bars are skipped. The distance from the opposite extreme of those 12 earlier bars must reach three times the mean true range of the 14 bars immediately before the pivot. On bars two through four after the pivot, a close at least one such range away must also clear all intervening highs with a rising body for BUY or all intervening lows with a falling body for SELL. The arrow belongs to the first bar satisfying both conditions. Missing or malformed candles reset the window. A partial first candle is excluded.
+
+An intervening opposite pivot allows a new arrow of the same side. Without one, the new extreme must form after 12 intervening candles since the last confirmation and exceed the old extreme by at least three average ranges. This lets the study recognize a new low after a prolonged decline or a new high after a prolonged rise.
 
 ## Chart price ranges (`GET /api/range-cone?tf=M1`)
 

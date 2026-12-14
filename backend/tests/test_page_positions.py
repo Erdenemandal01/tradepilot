@@ -8,6 +8,8 @@ from backend.tests.test_page_text import PAGE, js_parts, run_node
 
 
 SIGNAL_RESPONSE = """
+// Position tests isolate trade markers from the chart-only layer tested in test_page_turns.
+const addTurnMarkers = () => {}, renderTurnDetail = () => {};
 function withOverview(body) {
   const tf = body.feed.timeframe;
   const summary = (timeframe) => ({timeframe, ready:true, reason:null, as_of:1800000000});

@@ -179,6 +179,10 @@
 <span class="swatch swatch-ema" aria-hidden="true"></span>
 <span>EMA<span class="ema-periods"> 50 / 100</span></span>
 </button>
+<button type="button" id="turns-toggle" class="tool-btn" aria-pressed="true" aria-controls="chart-el" title="Ёроолын дараа ◇ BUY, оройн дараа ◇ SELL. Эргэлт батлагдвал 2–4 лааны дараа сум гарна. Сумтай лаан дээр зааж дэлгэрэнгүй харна. ◇ тэмдэг нь зөвхөн шинжилгээнийх.">
+<span class="turns-key" aria-hidden="true"><span class="swatch-buy"></span><span class="swatch-sell"></span></span>
+<span>Эргэлт<span class="turns-detail"> · BUY / SELL</span></span>
+</button>
 </div>
 </div>
 </div>
@@ -258,6 +262,7 @@
 </section>
 <div class="chart-box">
 <div id="chart-el" class="chart-el" role="img" aria-label="XAUUSD лааны график"></div>
+<div id="turn-detail" hidden></div>
 <div id="chart-msg" class="chart-msg">График ачаалж байна</div>
 <button type="button" id="chart-follow" class="chart-follow" title="Хамгийн сүүлийн лаа руу очиж, шинэ лааг дагана" hidden>
 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h12"></path><path d="M12 6l6 6-6 6"></path><path d="M20 5v14"></path></svg>
