@@ -246,7 +246,7 @@ def test_the_toggle_sits_beside_the_forecast_with_its_note_and_a_beginners_legen
     assert toggle["tag"] == "button" and toggle["attrs"]["type"] == "button" and toggle["attrs"]["aria-pressed"] == "false"
     assert toggle["text"].strip() == "EMA 50 / 100" and toggle["attrs"]["aria-describedby"] == "ema-note"
     assert "дохионы дүрэмд нөлөөлөхгүй" in toggle["attrs"]["title"] and "худалдан авагч, худалдагчийг" in toggle["attrs"]["title"]
-    # Next to «Туршилтын таамаг», in the experimental layer's group (its label «Туршилтын давхарга»).
+    # EMA and the projection share a group in the common chart controls.
     forecast = TREE.by_id("forecast-toggle")
     assert forecast["parents"][-1] is toggle["parents"][-1] and "layer-row" in toggle["parents"][-1]["attrs"]["class"]
     group = toggle["parents"][-2]
@@ -267,7 +267,8 @@ def test_the_toggle_sits_beside_the_forecast_with_its_note_and_a_beginners_legen
     sentence = next(n for n in TREE.nodes if "ema-legend-text" in n["attrs"].get("class", ""))
     assert legend in sentence["parents"] and "дээгүүр байвал өсөх" in sentence["text"]
     # Full screen removes the long legend but keeps the toggle and the user's series settings.
-    assert any("study-tools" in p["attrs"].get("class", "") for p in legend["parents"])
+    fold = TREE.by_id("layers-fold")
+    assert fold in toggle["parents"] and fold not in legend["parents"] and fold not in note["parents"]
     hidden = CSS.split(".chart-card.is-full :is(.chart-heading,", 1)[1].split("}", 1)[0]
     assert "#ema-legend" in hidden and "#ema-toggle" not in hidden and "#tf-quick" not in hidden
     assert "chart.ema" not in js_part("setFullMode")
@@ -304,9 +305,9 @@ def test_the_overlay_follows_every_candle_change_and_never_asks_or_touches_the_s
     assert re.findall(r"'(#[0-9a-fA-F]{6})'", colors) == ["#e53935", "#4d7cff"]  # nothing of the candles or forecast
     root = CSS[CSS.index(":root {"):CSS.index("\n}\n", CSS.index(":root {"))]
     assert "--ema-fast: #e53935;" in root and "--ema-slow: #4d7cff;" in root
-    # The red stays readable where the line crosses a down candle (#f47787) and on the background (#071818).
-    assert contrast("#e53935", "#f47787") >= 1.5 and contrast("#e53935", "#071818") >= 3.0
-    assert contrast("#4d7cff", "#071818") >= 3.0
+    # The red stays readable where the line crosses a down candle (#f47787) and on the background (#070b14).
+    assert contrast("#e53935", "#f47787") >= 1.5 and contrast("#e53935", "#070b14") >= 3.0
+    assert contrast("#4d7cff", "#070b14") >= 3.0
     palette = APP[APP.index("  const COLOR = {"):APP.index("  };", APP.index("  const COLOR = {"))].lower()
     forecast = APP[APP.index("  const FORECAST_COLOR = {"):APP.index("  };", APP.index("  const FORECAST_COLOR = {"))].lower()
     for value in ("#e53935", "#4d7cff", "229, 57, 53", "77, 124, 255"):

@@ -608,11 +608,16 @@ For the four-hour chart requests on M1, M2, M3, M5, M10 and M30 each
 point also carries `estimate` (the anchor plus 25% of the move to `p50`),
 `up` and `down` (counts of historical closes above and below each window's
 own base). Ties count in neither direction. The empirical quantiles and
-touch counts stay unchanged. The dashed connectors join four closing
-estimates at 30, 60, 120 and 240 minutes. Choosing a checkpoint displays
-the corresponding close time, difference from the last completed candle,
-and historical 10th–90th percentile interval in both chart modes.
-[M1 replay and limitations](reports/2026-12-14-chart-outlook.md)
+touch counts stay unchanged. The legacy estimate remains for comparison.
+
+The chart now uses one pink path for «Туршилтын таамаг». Its optional
+`projection.points` start at the anchor, include up to five turns, and end
+at the horizon. The model fits consecutive pairs of closed windows using
+price changes, recent momentum, range and the position of the close.
+It requires the latest complete window and at least 20 adjacent pairs.
+Each selectable price lies on the same line. The 80% band and the counts
+describe past windows. [M1 evaluation](reports/2026-12-14-forward-path.md)
+
 The active chart supplies the anchor. Cold requests can return `warming_up`
 while a background reader loads up to ten days plus alignment history.
 
@@ -622,7 +627,7 @@ The enabled overlay follows chart interval changes. Its terminal 80% interval su
 
 ## The forecast (`prediction` in `GET /api/state`)
 
-A forecast of the next four M15 closes, shown beside the signals. It never
+A research forecast of the next four M15 closes, evaluated separately from the chart projection. It never
 creates, changes, blocks or grades a signal, and it is not a signal itself.
 
 ```
@@ -669,9 +674,9 @@ skill            null without a model, else the measured record (also sent while
 trained_at       when the model was fitted, or null
 ```
 
-The tick does not carry the forecast. The feed's version `v` goes up when a
-new forecast is made, and the page then reads it from the snapshot. On any
-chart timeframe other than M15 the forecast is not converted and not drawn.
+The tick does not carry the forecast. The feed increments its version when
+a new forecast is made. The live chart uses the range-cone projection for
+all supported intervals. The separate M15 research output is not converted and not drawn.
 
 What the model is (`backend/app/core/forecast.py`, pure, numpy only):
 
@@ -818,7 +823,10 @@ the band is one width for all hours; a model needs
 about 1210 closed candles before it can forecast; weekend candles of the
 source are forecast like any other.
 
-On the page (`frontend/static/app.js`, `syncForecast`):
+### Archived M15 chart design
+
+The following notes describe the earlier M15 overlay. The current live
+chart uses the path documented under Chart price ranges above.
 
 - A purple dashed line joins the last confirmed close to the next four expected
   closes. Two faint lines mark the interval bounds. A preview below the chart
@@ -2506,10 +2514,8 @@ On the chart:
   to the newest candle at the same zoom, and from there the chart follows new
   candles again.
 - Signal markers sit on the candle that holds the signal's time, on every
-  timeframe. The fitted forecast is specific to M15. M45, hourly charts
-  and D1 show historical medians at four checkpoints. Shorter minute
-  charts use the adjusted estimates described above, except for M15.
-  The purple points and filled bands can be enabled independently.
+  timeframe. The pink projection and the historical bands can be enabled
+  independently. On M15 the projection covers four hours, as on M1.
 - «7 хоног» uses the daily range-cone response and a separate seven-day axis
   on all 18 intervals. It starts at the last confirmed D1 close and expires
   at the next daily close. W1 and monthly charts route both projection
@@ -2525,7 +2531,7 @@ On the chart:
   averages of the close over the candles of whatever interval is on screen:
   EMA 50 in red #e53935 and EMA 100 in blue #4d7cff, solid, width 2 (the red
   is deeper and more saturated than the down candles' rose #f47787: contrast
-  1.58:1 against it, 4.31:1 against the background; blue is apart from the
+  1.58:1 against it, 4.66:1 against the navy background; blue is apart from the
   purple forecast). A view only: computed in the page from the candles
   already loaded (no request); it never creates, flips, blocks or grades a
   signal, and the live rule (M15 with the H1 filter, which already scores
@@ -2616,26 +2622,43 @@ XAUUSDT trades through the weekend). Those candles are real trades of the
 source and are drawn; the chart says so in a note while `market_closed` is
 true, and no signal is sent in those hours.
 
-## The page's layout and panels (2026-12-04: five screens, dark green and lime)
+## The page's layout and panels (2026-12-04: five screens; navy and blue since 2026-12-14)
 
 The owner's UI map of 2026-12-04 (a clickable demo, never copied: its fake data,
 scenario selector and SVG chart are not on the page) put the page on five
-hash-routed screens. The look is dark green with a lime accent (docs/PLAN.md
-section 11). Since 2026-12-13 (the owner's request) the surfaces are glass:
-every `.card` is a translucent, blurred panel over a fixed light field of teal
-and lime (`body::before`; never purple). The blur is a layer of its own
-(`.card::before`, z-index -1), never a filter on the card or on an ancestor of
-one: a filter there would make the card a stacking context and the containing
-block of its fixed children (the timeframe menu's bottom sheet, the chart in
-window full screen). Tiles, lines and controls inside a panel are plain tints
-(`--inset`, `--raised`, `--border`); menus, dialogs and the button over the
-candles take the dense fill (`--glass-dense`); sticky table cells and the
-full-screen chart stay solid (`--card`). The chart's canvas has no fill of its
-own and shows `.chart-box`, a dark, even well (`--glass-plot`). Where the
-browser cannot blur, or the visitor asked for less transparency
-(`prefers-reduced-transparency`), the panels take the dense fill. `--bg`,
-`--panel`, `--page` and `--card` stay solid colours. Everything below is drawn
-from the real API.
+hash-routed screens. Since 2026-12-14 (the owner's choice, from reference
+pictures) the look is dark navy with a soft blue accent (`--blue` #8fb0ff;
+dark green and lime from 2026-12-04 before) and glass: the whole page sits in
+one translucent, blurred window (`.page::before`, z-index -1) over a fixed
+field of blue light (`body::before`; never purple), and the cards are quiet
+tiles in it (`--tile`, `--tile-border`, no blur of their own). The blur is a
+layer of its own, never a filter on `.page` or on any ancestor of a card: a
+filter there would become the containing block of the chart in window full
+screen and of the timeframe menu's bottom sheet. The top bar, the rail and
+the footer are flat in the window, set off by hairlines; the screen on show
+is a lit item with a blue bar. Chosen items (a segment, a tab) are a light
+fill (`--selected`), not a solid accent. Tiles, lines and controls are plain
+tints (`--inset`, `--raised`, `--border`); neutral chips are solid (`--chip`);
+menus, dialogs and the button over the candles take the dense fill
+(`--glass-dense`); sticky table cells and the full-screen chart stay solid
+(`--card`). The chart's canvas has no fill of its own and shows `.chart-box`,
+a dark, even well (`--glass-plot`). Where the browser cannot blur, or the
+visitor asked for less transparency (`prefers-reduced-transparency`), the
+window takes the dense fill. The login page has no window: its card carries
+the glass itself. On «Шууд самбар» the three key numbers (price, «Өнөөдрийн
+дохио», rule status) stand above the chart (on a phone too), and the
+chart's layer toggles («Long / Short», the experimental layers, EMA, the six
+analysis layers) sit in one fold «Давхарга», closed by default and remembered
+in this browser (`tradepilot.chart.layersFold`); its summary counts the toggles
+that are on, and the note of each one that is on stays in view outside the
+fold. «Хөдөлгөөнт дэвсгэр» (2026-12-14, from a reference video the owner
+sent): blue points drift over the window and nearby ones are joined by thin
+lines; the mouse joins the points near it. One canvas (`#bg-net`, after
+`.page`, z-index -1) over the window and under the cards, whose denser fill
+(`--tile`) lets only a trace through; about 30 frames a second, nothing drawn
+while the chart is in full screen, one still frame for reduced motion, and a
+switch on «Тохиргоо» (`tradepilot.page.bgNet`, on by default). It never shows
+data. Everything below is drawn from the real API.
 
 Shell. The top bar keeps the brand, the status pill (feed state and price age),
 the clock and «Системээс гарах»; under it two global banners: the build banner
@@ -2672,9 +2695,8 @@ The page shows supported spans over the existing bars, the visible time window,
 and the projection end time. A narrow full-screen chart uses a compact history
 selector. The note «График H1 · дохио M15 дүрмээр» appears while the
 interval is not the signal's, «Шууд ханш руу», full screen (Esc, the window
-fallback) and «Туршилтын таамаг» (off by default, remembered: a purple dashed
-overlay, with the M15 model labelled «давуу тал батлагдаагүй» when `better_than_baseline` is
-false, else «баталгаа биш» after the name «Туршилтын таамаг»), with «EMA 50 / 100»
+fallback) and «Туршилтын таамаг» (off by default, remembered, one pink
+projection from the most recent completed candle), with «EMA 50 / 100»
 beside it (off by default, remembered: two lines over the candles of any
 interval, a view only; "The page and the chart" below). The right column: «Одоогийн дохио»
 (what, why in one line, when it is checked again; the score, five conditions, H1
@@ -2684,10 +2706,10 @@ page"). Under the chart (in one column: after the analysis card) «Дарааг�
 event's dialog, and «Календарь нээх →»), «Сүүлийн дохио»
 (`/api/outcomes?origin=announced&limit=3`, «Симуляц», «Бүх дохионы түүх →»; a
 row, or its time button, moves the chart to that signal unless its feed differs,
-said in words) and the tiles (price, «Өнөөдрийн дохио» from the journal: today
-and announced only, rule status). Chart colours (the canvas cannot read the CSS
+said in words). The tiles (price, «Өнөөдрийн дохио» from the journal: today
+and announced only, rule status) stand above the chart. Chart colours (the canvas cannot read the CSS
 variables, so app.js repeats them): up candles #32c8ac, down #f47787, the
-forecast purple dashed, an old signal's focus lines lime (never purple), the
+forecast pink #ffa0dd, an old signal's focus lines blue #8fb0ff (never purple), the
 current entry zone white, «EMA 50 / 100» red #e53935 (EMA 50) and blue #4d7cff
 (EMA 100), both solid (app.js `EMA_COLOR`, styles.css `--ema-fast` / `--ema-slow`); the chart layers (app.js `SMC_COLOR`, styles.css `--smc-*`): order
 blocks / BOS / CHoCH bullish #33ccff and bearish #f040d0, gaps #90a4ae / #bcaaa4, liquidity #e2c07d, kill zones
@@ -2838,7 +2860,8 @@ again at once.
 - «Дэлгэц дүүргэх»: the Fullscreen API on the chart block; refused, absent
   (iPhone) or unanswered for 1.5 s, the block fills the browser window instead.
   The same chart and streams go on; the timeframe, the zoom and the scroll are
-  kept. «Дэлгэц дүүргэхээс гарах» or Esc leaves. A late answer to a full-screen
+  kept. Full screen expands «Давхарга» and restores its previous state on exit.
+  «Дэлгэц дүүргэхээс гарах» or Esc leaves. A late answer to a full-screen
   request changes nothing.
 - «MT5 ханш тулгах»: Bid and Ask typed by hand (a decimal comma is fine),
   checked on the page as the server does, then POSTed as typed. 409 shows the

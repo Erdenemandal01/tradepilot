@@ -34,7 +34,7 @@ VIEW_ONLY = "Зөвхөн харах, дохио биш."
 # The buttons' words (and the note's names): Mongolian, the SMC term kept in brackets.
 NAMES = {"zones": "Бүс", "ob": "Захиалгын блок (OB)", "fvg": "Үнийн цоорхой (FVG)", "structure": "Бүтэц (BOS / CHoCH)",
          "liquidity": "Хөрвөх чадвар (Liquidity)", "killzones": "Идэвхтэй цаг (Kill zone)"}
-BG = "#071818"  # --bg, the page and the chart's background
+BG = "#070b14"  # --bg, the page and the chart's background (navy since 2026-12-14)
 
 
 def lab(rgb: tuple[float, float, float]) -> tuple[float, float, float]:
@@ -215,7 +215,7 @@ def test_full_screen_expands_controls_and_restores_the_previous_fold_on_exit(tmp
     script = js_parts("fs", "setFullMode") + """
     const assert=require('node:assert/strict');
     const chart={}, studies={open:false}, classes=new Set();
-    const card={querySelector:()=>studies, classList:{
+    const card={querySelector:selector=>{assert.equal(selector,'#layers-fold'); return studies;}, classList:{
       contains:key=>classes.has(key), toggle:(key,on)=>on?classes.add(key):classes.delete(key)
     }};
     const $=id=>id==='chart'?card:{setAttribute(){}};
@@ -245,9 +245,13 @@ def test_the_toggle_row_sits_in_the_collapsible_studies_with_a_note_and_a_legend
     row = TREE.by_id("chart-layers")
     assert row["tag"] == "div" and "layer-row" in row["attrs"]["class"].split() and row["attrs"]["role"] == "group"
     assert "зөвхөн харах" in row["attrs"]["aria-label"]
-    # More detailed tools can be folded away while the forecast and EMA toggles stay accessible.
+    # The six analysis toggles share the forecast and EMA fold. There is no second
+    # disclosure to keep closed when entering fullscreen.
     group = row["parents"][-1]
-    assert group["tag"] == "details" and "study-tools" in group["attrs"]["class"]
+    assert group["tag"] == "div" and "study-tools" in group["attrs"]["class"]
+    fold = TREE.by_id("layers-fold")
+    assert [p for p in row["parents"] if p["tag"] == "details"] == [fold]
+    assert fold in TREE.by_id("ema-toggle")["parents"] and fold in TREE.by_id("forecast-toggle")["parents"]
     assert group not in TREE.by_id("ema-toggle")["parents"]
     buttons = [n for n in TREE.nodes if n["tag"] == "button" and row in n["parents"]]
     assert [(b["attrs"]["id"], b["attrs"]["data-layer"], " ".join(b["text"].split()), b["attrs"]["aria-pressed"]) for b in buttons] == [
@@ -315,8 +319,8 @@ def test_the_toggle_row_sits_in_the_collapsible_studies_with_a_note_and_a_legend
     assert "height: auto;" in toggle and "min-height: 40px;" in toggle and "max-width: 100%;" in toggle
     assert 'Бүтэц<span class="layer-detail"> (BOS&nbsp;/&nbsp;CHoCH)</span>' in PAGE
     assert 'Идэвхтэй цаг<span class="layer-detail"> (Kill&nbsp;zone)</span>' in PAGE
-    # Full screen keeps the keys side by side and hides the sentences; no inline style anywhere in the new parts.
-    assert any("study-tools" in p["attrs"].get("class", "") for p in TREE.by_id("layer-legend")["parents"])
+    # Notes and legends stay available with the fold closed. Fullscreen hides the long legend.
+    assert fold not in TREE.by_id("layer-legend")["parents"] and fold not in note["parents"]
     hidden = CSS.split(".chart-card.is-full :is(.chart-heading,", 1)[1].split("}", 1)[0]
     assert "#layer-legend" in hidden and ".study-tools" not in hidden
     assert "cleanView" not in js_parts("drawAnalysisZones", "drawSmcLayers")
@@ -757,10 +761,10 @@ def test_the_layer_colours_are_their_own_and_readable():
     for name in ("COLOR", "FORECAST_COLOR", "EMA_COLOR", "ZONE_COLOR"):
         taken += js_part(name).lower()
     others = set(re.findall(r"#[0-9a-f]{6}", taken)) | set(re.findall(r"rgba?\((\d+, \d+, \d+)", taken))
-    # Apart from the candles (teal / rose), the zones, the purple forecast, EMA red / blue, lime, the entry zone's
+    # Apart from the candles (teal / rose), the zones, the pink forecast, EMA red / blue, blue accent, the entry zone's
     # white and the swing lines' amber and orange (all in COLOR), and the CSS rose (--red).
     assert ours and not ours & others, ours & others
-    for value in ("#ff9b9d", "255, 155, 157", "#a68aff", "#e53935", "#4d7cff", "#baf91a", "#fbbf24", "#fb923c"):
+    for value in ("#ff9b9d", "255, 155, 157", "#a68aff", "#ffa0dd", "#e53935", "#4d7cff", "#8fb0ff", "#fbbf24", "#fb923c"):
         assert value not in smc, value
     # The stylesheet's keys use the canvas colours.
     root = CSS[CSS.index(":root {"):CSS.index("\n}\n", CSS.index(":root {"))]
@@ -769,7 +773,7 @@ def test_the_layer_colours_are_their_own_and_readable():
         assert f"  {var}: {value};" in root and value in smc, var
     # Every word drawn on the canvas stays readable on the page background and the card.
     for text in ("#33ccff", "#f040d0", "#90a4ae", "#bcaaa4", "#e2c07d", "#9fb3ad"):
-        assert contrast(text, "#071818") >= 4.5 and contrast(text, "#0c2220") >= 4.0, text
+        assert contrast(text, "#070b14") >= 4.5 and contrast(text, "#0d1422") >= 4.0, text
 
 
 def test_order_blocks_and_breaks_look_apart_from_the_zones_candles_and_other_lines_not_only_by_their_strings():
@@ -795,7 +799,7 @@ def test_order_blocks_and_breaks_look_apart_from_the_zones_candles_and_other_lin
     # Solid colours a bullish / bearish mark (an OB's words, a BOS / CHoCH line and label) could be taken for.
     solid = {"up candle": color["up"], "down candle": color["down"], "zone words ↑": zone["bullish"]["text"],
              "zone words ↓": zone["bearish"]["text"], "EMA 50": ema["fast"], "EMA 100": ema["slow"],
-             "forecast": forecast["line"], "lime": color["accent"], "amber": color["warn"].lower(), "orange": color["invalidate"].lower(),
+             "forecast": forecast["line"], "accent": color["accent"], "amber": color["warn"].lower(), "orange": color["invalidate"].lower(),
              "entry zone": color["zone"], "CSS rose": "#ff9b9d", "FVG ↑": smc["fvgBullish"]["text"], "FVG ↓": smc["fvgBearish"]["text"],
              "liquidity": smc["liquidity"]}
     # What an order block's outline could be taken for: the zones' edges, the history TP / SL lines, the candles.
