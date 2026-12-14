@@ -2,6 +2,7 @@
  * TradePilot AI: one stylesheet for the dashboard and the login page.
  * Layout: five screens with a left rail (the owner's UI map, 2026-12-04); proportions follow the
  * mock-up approved on 2026-11-11 (docs/PLAN.md, section 11). Palette: dark green and lime (2026-12-04).
+ * Surfaces: glass (2026-12-13, the owner's request): translucent, blurred panels over a fixed light field.
  * System fonts only: the pages load nothing from another host.
  * The chart's canvas cannot read these variables: app.js COLOR / FORECAST_COLOR repeat them.
  */
@@ -11,7 +12,7 @@
   --bg: #071818;
   --panel: #0c2220;
   --muted: #a3b5af;
-  --line: #31504a;
+  --line: #31504a; /* the chart's axis lines (app.js COLOR.border); the page's hairlines are --border */
   --lime: #baf91a; /* the accent and the active state */
   --lime-ink: #132200; /* text on lime */
   --purple: #a68aff; /* the experimental forecast only */
@@ -21,14 +22,15 @@
   /* The roles the rules below use. */
   --page: var(--bg);
   --card: var(--panel);
-  --inset: #112b28;
-  --raised: #17352f;
-  --border: var(--line);
-  --border-strong: #446b60;
+  --inset: rgba(255, 255, 255, 0.05); /* a tile or a control inside a panel: a tint, no blur */
+  --raised: rgba(255, 255, 255, 0.10); /* hover and pressed (app.js COLOR.raised stays solid) */
+  --chip: #17352f; /* a neutral chip or band: solid, so its grey text reads the same on any row or tile */
+  --border: rgba(255, 255, 255, 0.12); /* hairlines and edges on glass (app.js COLOR.border stays --line) */
+  --border-strong: rgba(255, 255, 255, 0.24);
   --grid: #163430;
 
   --text: var(--white);
-  --dim: #8fa59e;
+  --dim: #9cb0a9; /* lighter than the canvas' axis text (app.js COLOR.dim): it lies on glass, not on the plot */
 
   --accent: var(--lime);
   --up: #32c8ac;
@@ -47,20 +49,44 @@
   --smc-fvg-bear: #bcaaa4;
   --smc-liquidity: #e2c07d;
 
-  --accent-fill: rgba(186, 249, 26, 0.12);
-  --up-fill: rgba(50, 200, 172, 0.12);
-  --down-fill: rgba(255, 155, 157, 0.12);
-  --warn-fill: rgba(251, 191, 36, 0.10);
+  --accent-fill: rgba(186, 249, 26, 0.14);
+  --up-fill: rgba(50, 200, 172, 0.15);
+  --down-fill: rgba(255, 155, 157, 0.14);
+  --warn-fill: rgba(251, 191, 36, 0.13);
   --up-line: rgba(50, 200, 172, 0.45);
   --down-line: rgba(255, 155, 157, 0.45);
   --warn-line: rgba(251, 191, 36, 0.45);
-  --history-fill: rgba(186, 249, 26, 0.10);
+  --history-fill: rgba(186, 249, 26, 0.14);
   --history-line: rgba(186, 249, 26, 0.55);
+
+  /* Glass (2026-12-13). A panel is a translucent fill with a blur over the fixed light field (body::before).
+     --bg, --panel, --page and --card above stay solid: the sticky table cells, the full-screen chart and
+     app.js COLOR use them. Whatever text or candles pass under (menus, dialogs, the button over the chart)
+     takes the dense fill; so does every panel where the browser cannot blur. */
+  --glass: rgba(12, 36, 33, 0.62);
+  --glass-dense: rgba(9, 28, 26, 0.92);
+  --glass-well: rgba(2, 12, 12, 0.40); /* a recess in a panel: inputs, button tracks, tool buttons */
+  --glass-plot: rgba(3, 14, 14, 0.62); /* the chart's plot: dark and even behind the candles */
+  --glass-sheen: linear-gradient(145deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.01) 42%, rgba(255, 255, 255, 0));
+  --glass-blur: blur(22px) saturate(140%);
+  --glass-blur-soft: blur(8px); /* the button over the candles, the veil behind a dialog */
+  --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.10); /* the lit top edge of a panel */
+  --glass-shadow: 0 20px 44px -26px rgba(0, 0, 0, 0.7);
 
   --font-text: "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
 
   color-scheme: dark;
+}
+
+/* Asked for less transparency: the dense fill and no blur, on the panels and on what opens over them. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass: var(--glass-dense);
+    --glass-sheen: none;
+    --glass-blur: none;
+    --glass-blur-soft: none;
+  }
 }
 
 *,
@@ -78,6 +104,7 @@ html {
   text-size-adjust: 100%;
   scroll-behavior: smooth;
   scroll-padding-top: 12px;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent; /* no solid track on a glass panel */
 }
 
 body {
@@ -87,6 +114,25 @@ body {
   font-family: var(--font-text);
   font-size: 14px;
   line-height: 1.45;
+}
+
+/* The light the glass is seen against. Fixed, so the panels pass over it while the page scrolls. Two discs
+   with an edge (the frost shows where a panel covers part of one) and two soft fields; teal and lime only,
+   never purple. body keeps the solid --page under it (its fill is the canvas'), and html takes no fill of
+   its own: with one, body's would be painted over this layer. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 90% 6%, rgba(50, 200, 172, 0.22) 0, rgba(50, 200, 172, 0.12) 22vmax, transparent 22.15vmax),
+    radial-gradient(circle at 6% 80%, rgba(186, 249, 26, 0.16) 0, rgba(186, 249, 26, 0.07) 15vmax, transparent 15.15vmax),
+    radial-gradient(circle at 46% 64%, rgba(50, 200, 172, 0.11) 0, rgba(50, 200, 172, 0.05) 11vmax, transparent 11.1vmax),
+    radial-gradient(60vmax 46vmax at 50% 118%, rgba(50, 200, 172, 0.20), transparent 70%),
+    radial-gradient(54vmax 40vmax at 18% -16%, rgba(50, 200, 172, 0.15), transparent 70%),
+    linear-gradient(155deg, rgba(50, 200, 172, 0.07), transparent 45%);
 }
 
 h1,
@@ -178,11 +224,55 @@ button {
   gap: 16px;
 }
 
+/* Every panel of both pages. position: relative holds the glass layer below. Two cards set a position of
+   their own further down: the chart in window full screen (fixed, solid there) and the rail (see below). */
 .card {
+  position: relative;
   min-width: 0;
-  background: var(--card);
+  background: var(--glass-dense);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 18px;
+  box-shadow: var(--glass-shine), var(--glass-shadow);
+}
+
+/* The frost is a layer of its own under the panel's content, not a filter on the panel: a filter on .card
+   would make each panel a stacking context and the containing block of its fixed children (the timeframe
+   menu is a fixed bottom sheet on a phone, and hangs out of the chart card on a desktop). With z-index -1
+   and no stacking context on the card the layer is painted under all content, over body::before. So no
+   ancestor of a card may get a fill, a filter, a transform or an opacity, and a card that must be
+   positioned otherwise than relative needs its own answer, as the rail has. No overflow: hidden on a card
+   either: the menu and the focus rings reach outside it. Where the browser cannot blur, the card keeps
+   the dense fill above; a card that adds a tint of its own adds it as a background-image, never as a
+   background, so that fill stays under it. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .card {
+    background: none;
+  }
+
+  .card::before {
+    content: "";
+    position: absolute;
+    inset: -1px; /* under the border too, so the corner matches the card's */
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--glass-sheen), var(--glass);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    pointer-events: none;
+  }
+
+  /* The rail is the one card positioned on its own: sticky (a stacking context, where the layer would lie
+     over the rail's own border) and static at 860px and narrower (where the layer would leave the rail for
+     the page). It has no fixed child, so it carries its glass itself. */
+  .card.rail {
+    background: var(--glass-sheen), var(--glass);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
+
+  .card.rail::before {
+    display: none;
+  }
 }
 
 .label {
@@ -495,6 +585,7 @@ button {
   background: var(--accent);
   color: var(--lime-ink);
   font-weight: 700;
+  box-shadow: 0 8px 22px -10px rgba(186, 249, 26, 0.6);
 }
 
 .rail-link:focus-visible {
@@ -557,7 +648,7 @@ button {
   padding: 8px 8px 8px 14px;
   border: 1px solid var(--accent);
   border-radius: 12px;
-  background: var(--accent-fill);
+  background: linear-gradient(var(--accent-fill), var(--accent-fill)) var(--glass-dense);
   font-weight: 700;
 }
 
@@ -684,7 +775,7 @@ button {
 }
 
 .signal-card.is-stale .signal-body {
-  opacity: 0.55;
+  opacity: 0.65;
 }
 
 .note {
@@ -828,7 +919,7 @@ button {
 
 .chip-neutral {
   border-color: transparent;
-  background: var(--raised);
+  background: var(--chip);
   color: var(--muted);
 }
 
@@ -953,7 +1044,7 @@ button {
   height: 6px;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--border);
+  background: var(--border-strong); /* the track: a fill here, so the stronger tint */
 }
 
 .bar-fill {
@@ -1228,7 +1319,7 @@ button {
   padding: 0 14px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--page);
+  background: var(--glass-well);
   color: var(--text);
   font-weight: 700;
   cursor: pointer;
@@ -1262,8 +1353,10 @@ button {
   padding: 8px;
   border: 1px solid var(--border-strong);
   border-radius: 14px;
-  background: var(--raised);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  background: var(--glass-dense);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shine), 0 18px 40px rgba(0, 0, 0, 0.45);
 }
 
 .tf-menu.opens-right {
@@ -1411,7 +1504,7 @@ button {
   padding: 3px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--page);
+  background: var(--glass-well);
 }
 
 .segmented button {
@@ -1436,10 +1529,16 @@ button {
   color: var(--lime-ink);
 }
 
+/* The plot is a dark, even well in the glass card: the canvas has no fill of its own (app.js initChart), and
+   the candles, the grid and the faint layer fills need about the old card colour behind them. No blur here. */
 .chart-box {
   position: relative;
   height: 400px;
   min-width: 0;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+  background: var(--glass-plot);
+  overflow: hidden;
 }
 
 .chart-el {
@@ -1460,7 +1559,9 @@ button {
   padding: 0 12px;
   border: 1px solid var(--accent);
   border-radius: 999px;
-  background: var(--raised);
+  background-color: var(--glass-dense);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
   color: var(--text);
   font-size: 12.5px;
   font-weight: 700;
@@ -1469,7 +1570,7 @@ button {
 }
 
 .chart-follow:hover {
-  background: var(--accent-fill);
+  background-image: linear-gradient(var(--accent-fill), var(--accent-fill)); /* over the dense fill */
 }
 
 /* The chart library's attribution (its licence asks for it), drawn by the page itself. */
@@ -1810,18 +1911,19 @@ button {
   white-space: nowrap;
 }
 
+/* A value chip: its tint over a dense base (it sits in a tile, on glass). */
 .val-up {
-  background: rgba(50, 200, 172, 0.14);
+  background: linear-gradient(rgba(50, 200, 172, 0.14), rgba(50, 200, 172, 0.14)) var(--glass-dense);
   color: var(--up);
 }
 
 .val-down {
-  background: rgba(244, 119, 135, 0.14);
+  background: linear-gradient(rgba(244, 119, 135, 0.14), rgba(244, 119, 135, 0.14)) var(--glass-dense);
   color: var(--down);
 }
 
 .val-zero {
-  background: var(--raised);
+  background: var(--chip);
   color: var(--muted);
 }
 
@@ -2258,7 +2360,7 @@ button {
 }
 
 .tag-neutral {
-  background: var(--raised);
+  background: var(--chip);
   color: var(--muted);
 }
 
@@ -2502,9 +2604,9 @@ button {
   width: 100%;
   height: 44px;
   padding: 0 12px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid rgba(255, 255, 255, 0.4); /* a field's outline: 3:1 against its well */
   border-radius: 10px;
-  background: var(--page);
+  background: var(--glass-well);
   color: var(--text);
   font: inherit;
   font-size: 16px;
@@ -2543,7 +2645,7 @@ button {
   padding: 2px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--page);
+  background: var(--glass-well);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -2674,7 +2776,7 @@ button {
   padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--page);
+  background: var(--glass-well);
   color: var(--text);
   font: inherit;
   font-size: 13px;
@@ -2707,17 +2809,18 @@ button {
   gap: 8px;
   padding: 12px 16px;
   border: 1px solid var(--warn-line);
-  background: var(--warn-fill);
+  /* The tint over a dense base, both as images: .card's own fill stays under them where there is no blur. */
+  background-image: linear-gradient(var(--warn-fill), var(--warn-fill)), linear-gradient(var(--glass-dense), var(--glass-dense));
 }
 
 .news-banner.is-enforce {
   border-color: var(--down-line);
-  background: var(--down-fill);
+  background-image: linear-gradient(var(--down-fill), var(--down-fill)), linear-gradient(var(--glass-dense), var(--glass-dense));
 }
 
 .news-banner.is-off {
   border-color: var(--border-strong);
-  background: var(--inset);
+  background-image: linear-gradient(var(--inset), var(--inset)), linear-gradient(var(--glass-dense), var(--glass-dense));
 }
 
 .news-banner-head {
@@ -2863,7 +2966,7 @@ button {
 .news-table tbody th.news-day {
   padding: 6px 12px;
   border-top: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--chip);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
@@ -2925,7 +3028,7 @@ button {
 }
 
 .news-row.is-window {
-  background: var(--down-fill);
+  background: linear-gradient(var(--down-fill), var(--down-fill)) var(--glass-dense);
 }
 
 .news-time,
@@ -3056,6 +3159,18 @@ button {
 .chart-card.is-full {
   overflow: auto;
   border-radius: 0;
+  background: var(--card);
+  box-shadow: none;
+}
+
+/* No glass layer in either mode: the card is solid there. Two rules: a browser that does not know
+   :fullscreen would drop a shared one, and window full screen is what such a browser uses. */
+.chart-card:fullscreen::before {
+  display: none;
+}
+
+.chart-card.is-full::before {
+  display: none;
 }
 
 .chart-card.is-full.is-window {
@@ -3139,7 +3254,7 @@ html.chart-max body {
   padding: 12px 14px;
   border: 1px solid var(--border-strong);
   border-radius: 12px;
-  background: var(--inset);
+  background-image: linear-gradient(var(--inset), var(--inset)); /* a tint over .card's fill, not in its place */
 }
 
 .mt5-head {
@@ -3267,7 +3382,7 @@ html.chart-max body {
   padding: 3px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--page);
+  background: var(--glass-well);
 }
 
 .tab {
@@ -3637,8 +3752,9 @@ html.chart-max body {
   outline-offset: -2px;
 }
 
+/* A marked row: its tint over a dense base, so the small grey text in it reads the same wherever the row is. */
 .is-clickable tbody tr.is-focused td {
-  background: var(--history-fill);
+  background: linear-gradient(var(--history-fill), var(--history-fill)) var(--glass-dense);
 }
 
 /* ---------- «Дохионы түүх»: labelled filters, the counts per origin, pages, the row dialog ---------- */
@@ -3763,7 +3879,7 @@ html.chart-max body {
 
 .out-divider td {
   padding: 8px 10px;
-  background: var(--raised);
+  background: var(--chip);
   color: var(--muted);
   font-size: 12px;
   white-space: normal;
@@ -3771,7 +3887,7 @@ html.chart-max body {
 }
 
 .is-clickable tbody tr.out-divider:hover td {
-  background: var(--raised);
+  background: var(--chip);
 }
 
 .out-pager {
@@ -3808,14 +3924,19 @@ html.chart-max body {
   max-height: calc(100vh - 32px);
   padding: 16px;
   border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  background: var(--card);
+  border-radius: 18px;
+  background: var(--glass-dense);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shine), 0 30px 80px -24px rgba(0, 0, 0, 0.8);
   color: var(--text);
   overflow: auto;
 }
 
 .row-dialog::backdrop {
-  background: rgba(3, 10, 10, 0.72);
+  background: rgba(3, 10, 10, 0.62);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
 }
 
 .dialog-head {
@@ -4144,7 +4265,7 @@ html.chart-max body {
   min-width: 1.6em;
   padding: 0 5px;
   border-radius: 6px;
-  background: var(--raised);
+  background: var(--chip);
   color: var(--muted);
   font-weight: 700;
   text-align: center;
@@ -4376,7 +4497,7 @@ html.chart-max body {
 }
 
 .analysis-table tr.is-picked td {
-  background: var(--history-fill);
+  background: linear-gradient(var(--history-fill), var(--history-fill)) var(--glass-dense);
 }
 
 .analysis-table tr.is-off .row-open {
@@ -4554,7 +4675,7 @@ html.chart-max body {
 }
 
 .targets-table tr.is-picked td {
-  background: var(--history-fill);
+  background: linear-gradient(var(--history-fill), var(--history-fill)) var(--glass-dense);
 }
 
 .analysis-none {

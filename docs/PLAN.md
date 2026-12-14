@@ -592,6 +592,9 @@ panels").
   experimental forecast only), --red #ff9b9d, --white #f3fbf6. On the chart canvas: up candles
   #32c8ac, down #f47787, the forecast purple dashed, an old signal's focus lines lime (never
   purple), the current entry zone white.
+- Surfaces (2026-12-13, the owner's request): glass. The cards are translucent, blurred panels over
+  a fixed light field of teal and lime; the palette, the layout and the meaning of every colour are
+  unchanged (docs/WEB.md «The page's layout and panels»).
 - «Шууд самбар»: the big chart and the signal card first; the interval («Интервал (лааны
   хэмжээ)») and the viewing range («Харах хүрээ») as two controls; a note when the chart's
   interval is not the M15 signal rule's; «Туршилтын таамаг» off by default, with «давуу тал

@@ -1581,7 +1581,7 @@ the server's `last_success_at` / `fetched_at`, never the browser's request time.
   the signal log and the outcomes table show the stored letter (A green, C red, B
   plain) with the stored reason as the tooltip, «<letter>: <reason in words>»
   (e.g. «B: AI нэгтгэл байхгүй», «B: хугацаа нь дууссан», «A: мэдээ дохиотой нэг
-  чиглэлтэй», «C: мэдээ дохионы эсрэг»); a legacy row adds «Phase 8-аас өмнөх».
+  чиглэлтэй», «C: мэдээ дохионы эсрэг»); a legacy row adds «зэрэглэл эхлэхээс өмнөх».
   The browser notification's title carries the letter and its body the line
   «Зэрэглэл <letter>: <reason>». The page never makes a grade.
 - «Зэрэглэлээр» on «Судалгаа» (2026-12-04; under the outcomes table before):
@@ -2588,7 +2588,21 @@ true, and no signal is sent in those hours.
 The owner's UI map of 2026-12-04 (a clickable demo, never copied: its fake data,
 scenario selector and SVG chart are not on the page) put the page on five
 hash-routed screens. The look is dark green with a lime accent (docs/PLAN.md
-section 11). Everything below is drawn from the real API.
+section 11). Since 2026-12-13 (the owner's request) the surfaces are glass:
+every `.card` is a translucent, blurred panel over a fixed light field of teal
+and lime (`body::before`; never purple). The blur is a layer of its own
+(`.card::before`, z-index -1), never a filter on the card or on an ancestor of
+one: a filter there would make the card a stacking context and the containing
+block of its fixed children (the timeframe menu's bottom sheet, the chart in
+window full screen). Tiles, lines and controls inside a panel are plain tints
+(`--inset`, `--raised`, `--border`); menus, dialogs and the button over the
+candles take the dense fill (`--glass-dense`); sticky table cells and the
+full-screen chart stay solid (`--card`). The chart's canvas has no fill of its
+own and shows `.chart-box`, a dark, even well (`--glass-plot`). Where the
+browser cannot blur, or the visitor asked for less transparency
+(`prefers-reduced-transparency`), the panels take the dense fill. `--bg`,
+`--panel`, `--page` and `--card` stay solid colours. Everything below is drawn
+from the real API.
 
 Shell. The top bar keeps the brand, the status pill (feed state and price age),
 the clock and «Системээс гарах»; under it two global banners: the build banner

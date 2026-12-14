@@ -28,8 +28,8 @@ from backend.app.core.filters import Decision
 
 # A grade's reason in words (core/grade.py; "before_phase8" for legacy journal rows).
 GRADE_REASON_WORDS = {
-    "agrees": "AI мэдээний чиглэл сигналтай нийцсэн",
-    "against": "AI мэдээний чиглэл сигналын эсрэг",
+    "agrees": "AI мэдээний чиглэл дохиотой нийцсэн",
+    "against": "AI мэдээний чиглэл дохионы эсрэг",
     "neutral": "AI мэдээний чиглэл саармаг",
     "no_digest": "тухайн үед AI нэгтгэл гараагүй байсан",
     "disabled": "AI нэгтгэл унтраалттай",
@@ -37,7 +37,7 @@ GRADE_REASON_WORDS = {
     "no_evidence": "уншиж дүгнэх мэдээ байгаагүй",
     "error": "AI нэгтгэл алдаатай байсан",
     "bad_sources": "AI оролтод байгаагүй эх сурвалж нэрлэсэн тул нэгтгэлийг хүлээж аваагүй",
-    "before_phase8": "зэрэглэл хэрэгжихээс өмнөх сигнал",
+    "before_phase8": "зэрэглэл хэрэгжихээс өмнөх дохио",
 }
 DIGEST_WORDS = {
     "disabled": "унтраалттай",
@@ -50,20 +50,20 @@ BIAS_WORDS = {"bullish": "өсөх тал руу", "bearish": "буурах та
 
 ALERT_TEXTS = {
     "started": "Систем аслаа. Ханш ирж байна.",
-    "feed_down": "Ханш {seconds} секунд ирээгүй. Сигнал түр зогслоо.",
-    "feed_back": "Ханш ирж эхэллээ. Сигнал дахин ажиллаж байна.",
+    "feed_down": "Ханш {seconds} секунд ирээгүй. Дохио түр зогслоо.",
+    "feed_back": "Ханш ирж эхэллээ. Дохио дахин ажиллаж байна.",
     "reloaded": "Ханшийн түүх тасарсан тул бүхэлд нь дахин ачааллаа.",
     "history_gaps": "Эх үүсвэрийн лааны түүхэнд {count} газар лаа дутуу байна. Тооцоо тэр хэсгийг алгасна.",
     "email_failed": "И-мэйл илгээж чадсангүй ({reason}). SMTP тохиргоог шалгана уу.",
     "email_test": "Туршилтын и-мэйл илгээгдлээ.",
-    "signal": "Шинэ сигнал: {side}, {grade} зэрэглэл",
-    "signal_pending": "Шинэ сигнал: {side}, {grade} зэрэглэл. И-мэйл илгээж байна.",
-    "signal_emailed": "Шинэ сигнал и-мэйлээр илгээгдлээ: {side}, {grade} зэрэглэл",
-    "signal_email_failed": "Шинэ сигнал: {side}, {grade} зэрэглэл. И-мэйл илгээгдсэнгүй ({reason}).",
-    "news_blocked": "{side} сигнал мэдээний цонхонд орсон тул хаагдлаа (enforce): {event}. И-мэйл, мэдэгдэл явуулаагүй.",
-    "news_held": "{side} сигнал түр саатуулагдлаа: мэдээний календарь бэлэн биш (enforce, hold). И-мэйл, мэдэгдэл явуулаагүй.",
-    "news_unavailable": "{side} сигнал илгээгдлээ, гэвч мэдээний календарь бэлэн биш байна (enforce, allow).",
-    "news_shadow": "{side} сигнал мэдээний цонхонд орсон: {event}. Shadow горим тул хаагаагүй, бүртгэв.",
+    "signal": "Шинэ дохио: {side}, {grade} зэрэглэл",
+    "signal_pending": "Шинэ дохио: {side}, {grade} зэрэглэл. И-мэйл илгээж байна.",
+    "signal_emailed": "Шинэ дохио и-мэйлээр илгээгдлээ: {side}, {grade} зэрэглэл",
+    "signal_email_failed": "Шинэ дохио: {side}, {grade} зэрэглэл. И-мэйл илгээгдсэнгүй ({reason}).",
+    "news_blocked": "{side} дохио мэдээний цонхонд орсон тул хаагдлаа (enforce): {event}. И-мэйл, мэдэгдэл явуулаагүй.",
+    "news_held": "{side} дохио түр саатуулагдлаа: мэдээний календарь бэлэн биш (enforce, hold). И-мэйл, мэдэгдэл явуулаагүй.",
+    "news_unavailable": "{side} дохио илгээгдлээ, гэвч мэдээний календарь бэлэн биш байна (enforce, allow).",
+    "news_shadow": "{side} дохио мэдээний цонхонд орсон: {event}. Shadow горим тул хаагаагүй, бүртгэв.",
 }
 
 CALENDAR_WORDS = {
@@ -234,7 +234,7 @@ def news_line(news: dict[str, Any] | None) -> str:
     if mode == "shadow":
         return f"Мэдээний шүүлтүүр: shadow горим (бүртгэдэг, хаадаггүй). Календарь: {calendar}."
     if mode == "enforce":
-        return f"Мэдээний шүүлтүүр: enforce горим (мэдээний цонхонд сигнал хаагдана). Календарь: {calendar}."
+        return f"Мэдээний шүүлтүүр: enforce горим (мэдээний цонхонд дохио хаагдана). Календарь: {calendar}."
     return "Мэдээний шүүлтүүр: унтраалттай (off)."
 
 
@@ -243,7 +243,7 @@ def hit_line(hit: Any) -> str | None:
     if hit is None:
         return None
     if hit.action == "would_block":
-        return f"Анхаар: энэ сигнал мэдээний цонхонд байна ({hit.event_name or hit.event_id}); shadow горим тул хаагаагүй."
+        return f"Анхаар: энэ дохио мэдээний цонхонд байна ({hit.event_name or hit.event_id}); shadow горим тул хаагаагүй."
     if hit.action == "unavailable_allowed":
         return "Анхаар: мэдээний календарь бэлэн биш байсан; allow бодлогоор илгээв."
     return None

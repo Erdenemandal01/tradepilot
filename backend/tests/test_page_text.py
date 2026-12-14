@@ -2056,7 +2056,7 @@ def test_the_page_says_dohio_never_signal():
     # The owner's UI map uses «Дохио» throughout (the inspection's finding): one term on every page and in the script.
     login = (ROOT / "frontend" / "login.html").read_text(encoding="utf-8")
     for name, text in (("index.html", PAGE), ("login.html", login), ("app.js", APP)):
-        assert not re.search(r"[сС]игнал", text), name
+        assert "сигнал" not in text.casefold(), name
     assert "<title>TradePilot AI · XAUUSD дохионы самбар</title>" in PAGE
     assert "XAUUSD · дохионы самбар" in PAGE and "XAUUSD · дохионы самбар" in login
     assert "Дохио нь санхүүгийн зөвлөгөө биш." in PAGE and "Дохио нь санхүүгийн зөвлөгөө биш." in login

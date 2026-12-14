@@ -237,7 +237,7 @@ def test_the_card_log_alert_email_journal_and_outcomes_carry_the_same_stored_gra
     assert (row["grade"], row["grade_reason"]) == ("A", "agrees")
     assert "A зэрэглэл" in snap["alerts"][0]["text"]
     (subject, body), = [m for m in w.notifier.sent if "зэрэглэл" in m[0]]
-    assert " · A зэрэглэл · " in subject and "Зэрэглэл A: AI мэдээний чиглэл сигналтай нийцсэн." in body
+    assert " · A зэрэглэл · " in subject and "Зэрэглэл A: AI мэдээний чиглэл дохиотой нийцсэн." in body
     stored = [r for r in t.journal.rows() if r["origin"] == jr.ORIGIN_LIVE][-1]
     assert (stored["grade"], stored["grade_reason"], stored["digest_id"]) == ("A", "agrees", "dg-test")
     assert stored["graded_at"] == calls[-1][1]  # graded once, at the moment it was decided
