@@ -3916,8 +3916,7 @@
     safe(updateMarkers);
   }
 
-  // The entry window and the simulated position have independent time bounds.
-  // Their boxes are a series primitive so they follow zoom, pan and the price scale.
+  // The entry band starts at dispatch. Once filled, it follows the position to its last known time.
   let positionUpdate = null;
 
   function requestPositionRedraw() {
@@ -3934,10 +3933,14 @@
         const ctx = scope.context;
         ctx.save();
         for (const label of labels) {
-          ctx.fillStyle = 'rgba(10,32,30,0.92)';
+          ctx.fillStyle = label.zone ? '#392b15' : 'rgba(10,32,30,0.92)';
           ctx.fillRect(label.x, label.y - label.size / 2 - 2, label.width + 6, label.size + 4);
+          if (label.zone) {
+            ctx.fillStyle = '#ffd16a';
+            ctx.fillRect(label.x, label.y - label.size / 2 - 2, 2, label.size + 4);
+          }
           ctx.font = label.font;
-          ctx.fillStyle = '#e3f2ec';
+          ctx.fillStyle = label.zone ? '#ffe7ae' : '#e3f2ec';
           ctx.textBaseline = 'middle';
           ctx.textAlign = 'left';
           ctx.fillText(label.text, label.x + 3, label.y);
@@ -4010,7 +4013,14 @@
     return { left: Math.max(0, left), right: Math.min(width, end === start ? left + 1 : right) };
   }
 
-  function paintPosition(ctx, row, scale, width) {
+  function positionZoneLabel(row) {
+    const side = row.side === 'BUY' ? 'Long' : 'Short';
+    const name = row.filled ? 'Орсон бүс' : 'Орох бүс';
+    return side + (row.qualified ? ' · 5/5 · ' : ' · ') + name + ' ' +
+      fmtPrice(row.zoneLow) + '–' + fmtPrice(row.zoneHigh);
+  }
+
+  function paintPosition(ctx, row, scale, width, height) {
     if (!row || (row.side !== 'BUY' && row.side !== 'SELL')) {
       return;
     }
@@ -4034,11 +4044,13 @@
     const zone = positionSpan(row.zoneStart, row.zoneEnd, scale, width);
     const high = y(row.zoneHigh);
     const low = y(row.zoneLow);
-    if (zone && row.zoneLow <= row.zoneHigh && isNum(high) && isNum(low)) {
-      fill(zone, high, low, 'rgba(246,195,95,0.26)');
-      ctx.fillStyle = 'rgba(246,195,95,0.75)';
-      ctx.fillRect(zone.left, high, zone.right - zone.left, 1);
-      ctx.fillRect(zone.left, low, zone.right - zone.left, 1);
+    const hasZone = zone && row.zoneLow <= row.zoneHigh && isNum(high) && isNum(low);
+    if (hasZone) {
+      fill(zone, high, low, row.active || row.focused ? 'rgba(255,194,60,0.42)' : 'rgba(255,194,60,0.30)');
+      ctx.fillStyle = '#ffd16a';
+      const rail = row.active || row.focused ? 2 : 1;
+      ctx.fillRect(zone.left, high - rail / 2, zone.right - zone.left, rail);
+      ctx.fillRect(zone.left, low - rail / 2, zone.right - zone.left, rail);
     }
     if (hasPosition) {
       ctx.strokeStyle = 'rgba(230,242,239,0.78)';
@@ -4048,8 +4060,24 @@
       ctx.moveTo(span.left, entry);
       ctx.lineTo(span.right, entry);
       ctx.stroke();
-      const size = Math.round(11 * (chart.fontScale || 1));
-      ctx.font = '600 ' + size + 'px ' + MONO;
+    }
+    const size = Math.round(11 * (chart.fontScale || 1));
+    ctx.font = '600 ' + size + 'px ' + MONO;
+    if (row.active && hasZone && Math.max(high, low) >= 0 && Math.min(high, low) <= height && height >= size + 4) {
+      // An immediate fill can be narrower than its price label. Anchor the label to the band
+      // and let it use available pane space without widening the actual price or time range.
+      let words = positionZoneLabel(row);
+      if (ctx.measureText(words).width + 6 > width) words = row.filled ? 'Орсон бүс' : 'Орох бүс';
+      const textWidth = ctx.measureText(words).width;
+      if (textWidth + 6 <= width) {
+        const pad = size / 2 + 2;
+        const top = Math.min(high, low);
+        const y = top >= 2 * pad + 2 ? top - pad - 2 : Math.max(low, high) + pad + 2;
+        return { text: words, x: Math.min(width - textWidth - 6, Math.max(zone.left, zone.right - textWidth - 6)),
+          y: Math.min(height - pad, Math.max(pad, y)), width: textWidth, size, font: ctx.font, zone: true };
+      }
+    }
+    if (hasPosition) {
       const side = long ? 'Long' : 'Short';
       const label = row.label || side;
       const room = span.right - span.left - 6;
@@ -4079,8 +4107,9 @@
       const ctx = scope.context;
       ctx.save();
       try {
-        for (const row of rows) {
-          const label = paintPosition(ctx, row, scale, scope.mediaSize.width);
+        // Rows arrive newest first. Keep the active price label on top at a narrow zoom.
+        for (let i = rows.length - 1; i >= 0; i--) {
+          const label = paintPosition(ctx, rows[i], scale, scope.mediaSize.width, scope.mediaSize.height);
           if (label) labels.push(label);
         }
       } finally {
@@ -8499,11 +8528,10 @@
     const zoneStart = sim ? Math.min(dispatched, sim.fillTime) : dispatched;
     const windowEnd = picked.state === 'uncertain' && isNum(picked.uncertainAt)
       ? Math.min(picked.expires, Math.max(zoneStart, picked.uncertainAt)) : picked.expires;
-    const zoneEnd = sim ? sim.fillTime : windowEnd;
-    if (zoneEnd < zoneStart || zoneStart < picked.time || zoneStart >= picked.expires || (sim && zoneEnd >= picked.expires)) {
+    if (zoneStart < picked.time || zoneStart >= picked.expires || (sim && sim.fillTime >= picked.expires)) {
       return null;
     }
-    let end = sim ? sim.exitTime : zoneEnd;
+    let end = sim ? sim.exitTime : windowEnd;
     if (sim && end === null) {
       if (picked.state === 'uncertain') {
         end = picked.uncertainAt;
@@ -8523,7 +8551,8 @@
     const zoneOnly = !sim && (picked.state === 'no_entry' || picked.state === 'uncertain');
     const position = zoneOnly ? { start: null, end: null, entry: null, tp: null, sl: null } : { start, end, entry, tp, sl };
     return {
-      ...position, side: picked.side, zoneStart, zoneEnd,
+      ...position, side: picked.side, zoneStart, zoneEnd: end,
+      active: sim ? picked.state === 'open' : picked.state === 'pending_entry',
       zoneLow: picked.zone_low, zoneHigh: picked.zone_high, filled: Boolean(sim), focused, qualified, label,
     };
   }
@@ -8573,6 +8602,12 @@
     else if (!data.entries.length) {
       words = data.observedAt === null ? 'Хаагдсан M15 лааны мэдээлэл хүлээж байна.' :
         'Дараалсан байрлал алга. Дараагийн 5/5 дохиог хүлээж байна.';
+    } else {
+      const current = data.entries[0].box;
+      if (current && current.active) {
+        words = positionZoneLabel(current);
+        if (current.filled) words += ' · Орсон ханш ' + fmtPrice(current.entry);
+      }
     }
     setText($('positions-status'), words);
   }

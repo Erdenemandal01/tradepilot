@@ -6,8 +6,8 @@ from backend.tests.test_page_text import FAKE_DOM, js_parts, run_node
 
 
 def test_long_and_short_draw_opposite_sides_of_entry_without_adding_candles(tmp_path):
-    script = js_parts("pick", "isNum", "STEP", "MONTHS", "WEEK_OFFSET", "MONO", "candleOpen", "nextOpen",
-                      "toChartTime", "logicalX", "positionEdge", "positionSpan", "paintPosition",
+    script = js_parts("pick", "isNum", "DASH", "STEP", "MONTHS", "WEEK_OFFSET", "MONO", "candleOpen", "nextOpen",
+                      "fmtPrice", "positionZoneLabel", "toChartTime", "logicalX", "positionEdge", "positionSpan", "paintPosition",
                       "initPositionOverlay", "drawPositionOverlay") + """
 const at = 1800000000, step = 900;
 const bars = [0, 1, 2].map(i => ({time: at + i * step}));
@@ -28,27 +28,36 @@ const ctx = {
   measureText(s) { return {width: 6 * s.length}; },
   fillRect(x, y, w, h) { calls.push([this.fillStyle, x, y, w, h]); }
 };
-const target = {useMediaCoordinateSpace: f => f({context: ctx, mediaSize: {width: 200, height: 200}})};
+const target = {useMediaCoordinateSpace: f => f({context: ctx, mediaSize: {width: 500, height: 200}})};
 const plan = {start: at + step, end: at + 3 * step, zoneStart: at + step, zoneEnd: at + 3 * step,
   zoneLow: 99, zoneHigh: 101, entry: 100, focused: false};
 function positionOverlayRows() { return [row]; }
 initPositionOverlay();
-function draw(side, tp, sl, filled = false) {
+function draw(side, tp, sl, filled = false, extra = {}) {
   calls.length = 0;
-  row = {...plan, side, tp, sl, filled};
+  row = {...plan, side, tp, sl, filled, ...extra};
   for (const view of primitive.paneViews()) view.renderer().draw(target);
   return calls.slice();
 }
 const long = draw('BUY', 118, 94), short = draw('SELL', 82, 106), planDash = dash;
 const entered = draw('BUY', 118, 94, true), filledDash = dash;
+const historicalLabels = text.slice();
+function drawActive(filled, closes) {
+  text = [];
+  const end = plan.start + closes * step;
+  const shapes = draw('BUY', 118, 94, filled, {active: true, qualified: true, end, zoneEnd: end});
+  return {shapes, labels: text.slice()};
+}
+const pending = drawActive(false, 1);
+const firstClose = drawActive(true, 1), nextClose = drawActive(true, 2);
 chart.loadedTf = 'H1';
 const switching = draw('BUY', 118, 94);
 chart.loadedTf = 'M15';
 positionsOn = false;
 process.stdout.write(JSON.stringify([long, short, entered, bars.length, switching, draw('BUY', 118, 94),
-                                     planDash, filledDash, text]));
+                                     planDash, filledDash, historicalLabels, pending, firstClose, nextClose]));
 """
-    long, short, entered, candle_count, switching, hidden, plan_dash, filled_dash, labels = run_node(
+    long, short, entered, candle_count, switching, hidden, plan_dash, filled_dash, labels, pending, first, later = run_node(
         tmp_path, "position_paint.js", script)
     assert candle_count == 3 and switching == hidden == []
     assert plan_dash and filled_dash == [] and labels == ["Long", "Short", "Long"]
@@ -65,6 +74,12 @@ process.stdout.write(JSON.stringify([long, short, entered, bars.length, switchin
     for box in [long_reward, short_reward, long_risk, short_risk]:
         assert box[1] == long_reward[1] and box[3] == 36
     assert rectangle(long, 99, 2)[1:] == rectangle(short, 99, 2)[1:]
+    # The trade itself is only 18 pixels wide at first. The active label still
+    # reports both prices, and the fill band grows at the same price coordinates.
+    for painted, width, wording in [(pending, 18, "Орох бүс"), (first, 18, "Орсон бүс"), (later, 36, "Орсон бүс")]:
+        assert rectangle(painted["shapes"], 99, 2)[3] == width
+        label_text = " ".join(painted["labels"])
+        assert wording in label_text and "99.00" in label_text and "101.00" in label_text
 
 
 def test_a_logged_plan_and_a_filled_journal_trade_use_their_own_times_and_prices(tmp_path):
@@ -92,11 +107,45 @@ process.stdout.write(JSON.stringify([summary(plan, false), summary(filled, true)
     plan, filled, open_end, unobserved_end, missed = run_node(tmp_path, "position_journal.js", script)
     at = 1_800_000_000
     assert plan == [False, False, at, at + 1800, 100, 88, 106, at, at + 1800, 99, 101]
-    assert filled == [True, True, at + 900, at + 3600, 100.5, 88.5, 106.5, at, at + 900, 99, 101]
+    assert filled == [True, True, at + 900, at + 3600, 100.5, 88.5, 106.5, at, at + 3600, 99, 101]
     assert open_end == at + 7200 and unobserved_end == at + 900
     assert not missed["filled"] and "оролтгүй" in missed["label"]
     assert all(missed[field] is None for field in ("start", "end", "entry", "tp", "sl"))
     assert (missed["zoneStart"], missed["zoneEnd"]) == (at, at + 1800)
+
+
+def test_refresh_extends_the_same_filled_entry_band_until_its_exit(tmp_path):
+    script = js_parts("pick", "isNum", "EXIT_WORDS", "focusRowOf", "positionOverlayRow", "takePositions",
+                      "rowFeedProblem", "feedMismatch") + """
+const at = 1800000000, step = 900;
+const feed = {source: 'binance', symbol: 'XAUUSDT', timeframe: 'M15'};
+const state = {source: {name: feed.source, symbol: feed.symbol}, timeframe: feed.timeframe};
+const panels = {positions: {data: null}};
+function replay(side, reason) {
+  const buy = side === 'BUY';
+  const row = {id: side + at, side, score: buy ? 5 : -5, signal_time: at, expires_at: at + 2 * step,
+    entry: 100, zone_low: 99, zone_high: 101, sl: buy ? 94 : 106, tp: buy ? 112 : 88};
+  const open = {state: 'open', fill_time: at, fill_price: 100, stop_loss: row.sl, take_profit: row.tp};
+  const closed = {...open, state: reason === 'tp' ? 'win' : 'loss', exit_reason: reason,
+    exit_time: at + 3 * step, exit_price: row[reason]};
+  function intervals(close, outcome) {
+    takePositions({feed, observed_at: at + close * step, rows: [{...row, outcome}]});
+    return panels.positions.data.entries.map(({id, box}) =>
+      [id, box.zoneStart - at, box.zoneEnd - at, box.start - at, box.end - at, box.active]);
+  }
+  return [intervals(1, open), intervals(2, open), intervals(4, closed), intervals(7, closed),
+    intervals(7, {...open, state: 'uncertain', uncertain_time: at + step})];
+}
+process.stdout.write(JSON.stringify([replay('BUY', 'tp'), replay('SELL', 'sl')]));
+"""
+    timelines = run_node(tmp_path, "entry_band_updates.js", script)
+    for side, timeline in zip(("BUY", "SELL"), timelines):
+        # An immediate fill still has a full visible band by the first closed candle.
+        # Later refreshes replace the same position and stop at the recorded exit or gap.
+        assert timeline == [
+            [[f"{side}1800000000", 0, end, 0, end, active]]
+            for end, active in [(900, True), (1800, True), (2700, False), (2700, False), (900, False)]
+        ]
 
 
 def test_missing_candles_take_no_space_and_an_offscreen_position_is_clipped(tmp_path):
@@ -185,7 +234,7 @@ process.stdout.write(JSON.stringify([loading, ignored, accepted, otherVersion, o
 
 
 def test_position_status_distinguishes_empty_history_from_a_failed_refresh(tmp_path):
-    script = js_parts("renderPositionStatus") + """
+    script = js_parts("pick", "isNum", "DASH", "fmtPrice", "positionZoneLabel", "renderPositionStatus") + """
 let data = null, words = [];
 const panels = {positions: {error: null}};
 const currentPositionData = () => data, $ = () => ({}), setText = (_, text) => words.push(text);
@@ -199,14 +248,23 @@ data.observedAt = 1800000000;
 renderPositionStatus();
 data.entries.push({});
 renderPositionStatus();
+const active = {active: true, qualified: true, side: 'SELL', zoneLow: 99, zoneHigh: 101, entry: 100};
+data.entries = [{box: {...active, filled: false}}];
+renderPositionStatus();
+data.entries[0].box.filled = true;
+renderPositionStatus();
 panels.positions.error = {kind: 'timeout'};
 renderPositionStatus();
 process.stdout.write(JSON.stringify(words));
 """
-    assert run_node(tmp_path, "position_status.js", script) == [
+    loading, error, no_candles, waiting, idle, pending, filled, stale = run_node(tmp_path, "position_status.js", script)
+    assert [loading, error, no_candles, waiting, idle, stale] == [
         "Байрлалуудыг ачаалж байна…", "error", "Хаагдсан M15 лааны мэдээлэл хүлээж байна.",
         "Дараалсан байрлал алга. Дараагийн 5/5 дохиог хүлээж байна.", "", "stale · error",
     ]
+    assert "Орох бүс" in pending and "Орсон бүс" in filled
+    assert all("99.00" in status and "101.00" in status for status in (pending, filled))
+    assert "100.00" in filled
 
 
 def test_current_candle_readiness_counts_each_named_condition_once(tmp_path):
