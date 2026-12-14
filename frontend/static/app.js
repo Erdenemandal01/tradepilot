@@ -4752,7 +4752,7 @@
    *   browser). Shown, it says «давуу тал батлагдаагүй» when the server's measured record is no
    *   better than the baseline, else «туршилтын · баталгаа биш».
    * - The page draws only what the server sent. It never makes, moves or stretches a line.
-   * - Only on the M15 chart. On another timeframe nothing is converted and nothing is drawn.
+   * - Only M15 uses this model. Other intervals have a separate historical range study.
    * - Only while the forecast fits the candles on screen: it must have been made on the close
    *   of the newest closed candle. When a newer candle closes the old line goes at once, and
    *   the new one comes with the next snapshot.
@@ -4775,7 +4775,7 @@
   // belong to a hidden line series, so they cannot enter OHLC, volume or signal data.
   const rangeCone = {
     on: false, slots: null, drawn: null, slotKey: '', update: null, focusNext: false,
-    median: false, adjusting: false,
+    forecastOn: false, adjusting: false,
     priorRange: null, coneRange: null,
     job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0 },
   };
@@ -4822,6 +4822,13 @@
       const q = [p.p025, p.p10, p.p25, p.p50, p.p75, p.p90, p.p975];
       if (q.some((v, i) => !isNum(v) || v <= 0 || (i && v < q[i - 1]) || (!step && v !== body.anchor))) {
         throw new Error('range cone: invalid quantiles');
+      }
+      if ((p.estimate !== undefined) !== (body.points[0].estimate !== undefined) ||
+          (p.estimate !== undefined && (!isNum(p.estimate) ||
+            !Number.isInteger(p.up) || !Number.isInteger(p.down) || p.up < 0 || p.down < 0 ||
+            p.up + p.down > (step ? body.samples : 0) ||
+            p.estimate < Math.min(body.anchor, p.p50) || p.estimate > Math.max(body.anchor, p.p50)))) {
+        throw new Error('range cone: invalid estimate');
       }
       time = nextOpen(time, tf);
     }
@@ -5003,13 +5010,174 @@
     host.replaceChildren(svg);
   }
 
+  // The time axis keeps all future slots. Only four actual closing times get
+  // estimates: joining every one-minute percentile implies a path we cannot infer.
+  function coneCheckpoints(data, forecastOn) {
+    const n = data.horizon_steps;
+    const steps = [...new Set([0, Math.max(1, Math.round(n / 8)), Math.round(n / 4), Math.round(n / 2), n])];
+    return steps.map(step => {
+      const point = data.points[step];
+      return {step, time: point.time, price: forecastOn ? (point.estimate ?? point.p50) : point.p50,
+        low: point.p10, high: point.p90, up: point.up, down: point.down};
+    });
+  }
+
+  function outlookDuration(seconds) {
+    if (seconds % 86400 === 0) return '+' + seconds / 86400 + ' өдөр';
+    const hours = Math.floor(seconds / 3600), minutes = seconds % 3600 / 60;
+    if (!hours) return '+' + minutes + ' мин';
+    return '+' + hours + (minutes ? 'ц ' + minutes + 'м' : ' цаг');
+  }
+
+  const outlook = {key: '', data: null, tf: '', selected: 4};
+
+  function selectOutlook(index) {
+    const data = outlook.data;
+    if (!data || !data.rows[index] || index < 1) return;
+    outlook.selected = index;
+    const p = data.rows[index], base = data.rows[0], delta = p.price - base.price;
+    for (const [i, button] of Array.from($('outlook-steps').children).entries()) {
+      button.setAttribute('aria-pressed', String(i + 1 === index));
+    }
+    setText($('outlook-at'), fmtStamp(p.time, base.time) + ' · Сууриас');
+    const pct = 100 * delta / base.price;
+    const change = Math.abs(delta) < 0.005 ? '0.00' : fmtSigned(delta);
+    const relative = Math.abs(pct) < 0.00005 ? '' : ' (' + fmtSigned(pct, Math.abs(pct) < 0.005 ? 4 : 2) + '%)';
+    setText($('outlook-change'), change + relative);
+    setText($('outlook-range'), fmtPrice(p.low) + '–' + fmtPrice(p.high));
+    show($('outlook-counts'), data.adjusted === true);
+    let evidence = '';
+    if (data.adjusted) {
+      setText($('outlook-sample'), 'Өмнөх ' + data.samples + ' үе');
+      setText($('outlook-up'), '↑ ' + p.up);
+      setText($('outlook-down'), '↓ ' + p.down);
+      const flat = data.samples - p.up - p.down;
+      evidence = outlookDuration(p.time - base.time) + ' хугацаанд өмнөх ' + data.samples + ' үеэс ' +
+        p.up + ' удаа өсөж, ' + p.down + ' удаа буурсан.' + (flat ? ' ' + flat + ' удаа үнэ хэвээр байв.' : '');
+      $('outlook-counts').title = evidence;
+    }
+    setText($('outlook-evidence'), evidence);
+    if (rangeCone.update) rangeCone.update();
+  }
+
+  function renderOutlook(data) {
+    const host = $('chart-outlook');
+    if (!host) return;
+    show(host, Boolean(data));
+    if (!data) {
+      outlook.key = '';
+      outlook.data = null;
+      return;
+    }
+    const key = JSON.stringify([data, state.offset]);
+    if (outlook.key === key) return;
+    const {rows, tf, model, adjusted, samples} = data;
+    if (outlook.tf !== tf) outlook.selected = rows.length - 1;
+    outlook.tf = tf;
+    outlook.data = data;
+    const base = rows[0], buttons = [];
+    for (let i = 1; i < rows.length; i++) {
+      const point = rows[i];
+      const button = el('button', '');
+      button.type = 'button';
+      const duration = outlookDuration(point.time - base.time);
+      button.append(el('span', '', duration), el('strong', '', fmtPrice(point.price)));
+      button.title = fmtDateTime(point.time) + ' ' + tzText() + ' · Хаалтын таамаг ' + fmtPrice(point.price) +
+        ' · Зөрүү ' + fmtSigned(point.price - base.price) + ' · 80% ' + fmtPrice(point.low) + '–' + fmtPrice(point.high);
+      button.setAttribute('aria-label', duration + ' · ' + button.title);
+      button.addEventListener('click', () => selectOutlook(i));
+      buttons.push(button);
+    }
+    $('outlook-steps').replaceChildren(...buttons);
+    setText($('outlook-base-time'), 'Суурь · ' + fmtClock(base.time));
+    setText($('outlook-base-price'), fmtPrice(base.price));
+    setText($('outlook-band-label'), model ? 'Загварын 80% хүрээ' : 'Түүхэн 80% хүрээ');
+    const method = model ? 'M15 загвар дараагийн дөрвөн хаалт болон 80%-ийн хүрээг тооцсон.' :
+      'Өмнөх ' + samples + ' үеийн ижил хугацааны өөрчлөлтийг харьцуулсан. ' +
+      (adjusted ? 'Медиан өөрчлөлтийн дөрөвний нэгийг суурь үнэд нэмсэн. ' : 'Медиан өөрчлөлтийг суурь үнэд нэмсэн. ') +
+      '80% хүрээ нь түүхэн хаалтуудын голын 80%-ийг хамарна.';
+    setText($('outlook-method'), tf + ' · Сүүлийн хаалт ' + fmtPrice(base.price) + ' (' +
+      fmtDateTime(base.time) + ' ' + tzText() + '). Хугацааг сонговол тэр үеийн хаалтын тооцоо, суурь үнээс зөрөх хэмжээг харна. ' +
+      method + ' Шугам бараг тэгш байвал хаалтын тооцоо суурь үнэд ойр байна. Энэ хооронд үнэ хүчтэй савлаж, хүрээнээс гарч болно. Энэ тооцоогоор оролт нээхгүй.');
+    selectOutlook(outlook.selected);
+    outlook.key = key;
+  }
+
+  // Include the part of a connector inside the visible window even if both
+  // neighbouring dots are off screen. Never let a hidden raw median set the scale.
+  function coneScale(data, from, to, bands, forecastOn) {
+    const prices = [];
+    if (bands) {
+      for (const p of data.points) {
+        if (p.step >= Math.floor(from) && p.step <= Math.ceil(to)) prices.push(p.p025, p.p975);
+      }
+    }
+    const points = coneCheckpoints(data, forecastOn);
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i];
+      if (b.step < from || a.step > to) continue;
+      const at = step => a.price + (b.price - a.price) * (step - a.step) / (b.step - a.step);
+      prices.push(at(Math.max(from, a.step)), at(Math.min(to, b.step)));
+    }
+    return prices.length ? {priceRange: {minValue: Math.min(...prices), maxValue: Math.max(...prices)}} : null;
+  }
+
+  function drawOutlookDots(ctx, size, points, xs, line) {
+    ctx.setLineDash([]);
+    for (let i = 1; i < points.length; i++) {
+      if (i === outlook.selected) continue;
+      const x = xs[points[i].step];
+      ctx.beginPath();
+      ctx.arc(x, line[i], 3.5, 0, 2 * Math.PI);
+      ctx.fillStyle = '#ccbcff';
+      ctx.fill();
+      ctx.strokeStyle = '#1d1630';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    const p = points[outlook.selected];
+    if (!p) return;
+    const x = xs[p.step], y = line[outlook.selected];
+    if (x < 0 || x > size.width || y < 0 || y > size.height) return;
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, 2 * Math.PI);
+    ctx.fillStyle = '#9d79ff';
+    ctx.fill();
+    ctx.strokeStyle = '#f6f1ff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    const text = fmtStamp(p.time, points[0].time) + '  ·  ' + fmtPrice(p.price);
+    ctx.font = '600 12px system-ui, sans-serif';
+    const width = Math.ceil(ctx.measureText(text).width) + 18;
+    // Leave historical candles and the price axis clear even near the viewport edge.
+    if (size.width - Math.max(0, xs[0]) < width + 12 || size.height < 92) return;
+    const left = Math.max(6, xs[0] + 6, Math.min(x - width / 2, size.width - width - 6));
+    const above = y > 60;
+    const top = above ? y - 54 : y + 29;
+    ctx.beginPath();
+    ctx.moveTo(x, y + (above ? -6 : 6));
+    ctx.lineTo(Math.max(left + 9, Math.min(left + width - 9, x)), above ? top + 25 : top);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#bc9eff';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.roundRect(left, top, width, 25, 5);
+    ctx.fillStyle = '#30264a';
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f0eaff';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillText(text, left + 9, top + 12.5);
+  }
+
   function drawRangeCone(target) {
     const data = rangeCone.drawn;
     if (!data) return;
     const scale = chart.api.timeScale();
     const xs = data.points.map(p => scale.timeToCoordinate(toChartTime(p.time)));
     if (!xs.every(isNum)) return;
-    target.useMediaCoordinateSpace(({context: ctx}) => {
+    target.useMediaCoordinateSpace(({context: ctx, mediaSize}) => {
       const trace = (values, reverse, begin) => {
         for (let i = 0; i < values.length; i++) {
           const j = reverse ? values.length - 1 - i : i;
@@ -5031,14 +5199,17 @@
         ctx.lineWidth = 1;
         ctx.stroke();
       }
-      const median = ys('p50');
-      if (median.every(isNum)) {
+      const points = coneCheckpoints(data, rangeCone.forecastOn);
+      const line = points.map(p => chart.series.priceToCoordinate(p.price));
+      if (line.every(isNum)) {
         ctx.beginPath();
-        trace(median, false, true);
-        ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = rangeCone.median ? FORECAST_COLOR.line : '#c2e8e0';
-        ctx.lineWidth = rangeCone.median ? 2 : 1.5;
+        ctx.moveTo(xs[0], line[0]);
+        for (let i = 1; i < points.length; i++) ctx.lineTo(xs[points[i].step], line[i]);
+        ctx.setLineDash(rangeCone.forecastOn ? [7, 5] : [4, 3]);
+        ctx.strokeStyle = rangeCone.forecastOn ? '#c3abff' : '#c2e8e0';
+        ctx.lineWidth = rangeCone.forecastOn ? 2 : 1.5;
         ctx.stroke();
+        if (rangeCone.forecastOn) drawOutlookDots(ctx, mediaSize, points, xs, line);
       }
       ctx.restore();
     });
@@ -5060,9 +5231,7 @@
         if (!data) return null;
         const start = chart.api.timeScale().timeToIndex(toChartTime(data.as_of), false);
         if (!isNum(start)) return null;
-        const visible = data.points.filter(p => start + p.step >= Math.floor(from) && start + p.step <= Math.ceil(to));
-        return visible.length ? {priceRange: {minValue: Math.min(...visible.map(p => rangeCone.on ? p.p025 : p.p50)),
-          maxValue: Math.max(...visible.map(p => rangeCone.on ? p.p975 : p.p50))}} : null;
+        return coneScale(data, from - start, to - start, rangeCone.on, rangeCone.forecastOn);
       },
     });
   }
@@ -5102,7 +5271,7 @@
           noteViewWidth(scale, restored.to - restored.from);
           scale.setVisibleLogicalRange(restored);
           rangeCone.priorRange = rangeCone.coneRange = null;
-          rangeCone.focusNext = (rangeCone.on || rangeCone.median) && (unchanged || Boolean(preset));
+          rangeCone.focusNext = (rangeCone.on || rangeCone.forecastOn) && (unchanged || Boolean(preset));
         }
       }
       if (rangeCone.update) rangeCone.update();
@@ -5149,7 +5318,7 @@
     show($('range-cone-summary'), on);
     const job = rangeCone.job, data = job.data;
     let status = '', drawn = null;
-    if (on || (!daily && rangeCone.median)) {
+    if (on || (!daily && rangeCone.forecastOn)) {
       const bars = chart.bars;
       const last = bars[bars.length - 1];
       const closed = last && last.closed === false ? bars[bars.length - 2] : last;
@@ -5172,11 +5341,13 @@
       }
     }
     plotRangeCone(drawn);
-    if (rangeCone.median && !daily) {
-      const text = drawn ? tf + ' · Түүхэн медиан · ' + status + ' · ' + fmtPrice(drawn.points[drawn.horizon_steps].p50) : status;
-      setText($('median-status'), text);
+    if (tf !== FORECAST_TF) {
+      renderOutlook(drawn && rangeCone.forecastOn ? {
+        tf, samples: drawn.samples, rows: coneCheckpoints(drawn, true), adjusted: drawn.points[0].estimate !== undefined,
+      } : null);
+      setText($('median-status'), drawn ? '' : status);
     }
-    show($('median-status'), rangeCone.median && !daily);
+    show($('median-status'), !drawn && rangeCone.forecastOn && !daily);
     const until = $('cone-until');
     show(until, Boolean(on && drawn));
     if (drawn) {
@@ -5213,7 +5384,7 @@
   }
 
   function pollRangeCone() {
-    if (weekOnly() || (!rangeCone.on && !rangeCone.median)) return;
+    if (weekOnly() || (!rangeCone.on && !rangeCone.forecastOn)) return;
     syncRangeCone();
     const job = rangeCone.job;
     const tf = chart.tf;
@@ -5235,7 +5406,7 @@
   }
 
   function refreshProjection() {
-    const active = rangeCone.on || rangeCone.median;
+    const active = rangeCone.on || rangeCone.forecastOn;
     if (!active) resetRangeConeRequest();
     rangeCone.focusNext = active && !rangeCone.drawn;
     syncRangeCone();
@@ -5735,7 +5906,7 @@
       return nodes;
     }
     if (shown.kind === 'other_tf') {
-      nodes.push(el('p', 'forecast-line', 'Энэ загвар M15 дээр ажиллана. Бусад интервалын тасархай шугамыг түүхэн хаалтын медианаар тооцно.'));
+      nodes.push(el('p', 'forecast-line', 'Энэ загвар зөвхөн M15 дээр ажиллана. Бусад графикийн хаалтын тооцоо түүхэн үнийн өөрчлөлтөд суурилна.'));
       return nodes;
     }
     const skill = shown.skill;
@@ -5807,7 +5978,7 @@
       return 'Туршилтын таамаг нуугдсан';
     }
     if (shown.kind === 'other_tf') {
-      return 'Туршилтын таамаг · Түүхэн хаалтын медиан';
+      return 'Туршилтын таамаг · Нил ягаан цэг бүр тухайн хугацааны хаалтын тооцоо.';
     }
     if (shown.kind === 'drawn') {
       return 'Туршилтын таамаг · ' + (dim ? 'давуу тал батлагдаагүй' : 'баталгаа биш'); // «туршилтын» once, in the name
@@ -5958,7 +6129,7 @@
         'div',
         'shadow-note',
         '«Шууд самбар»-ын «Туршилтын таамаг» товч: ' + (forecastPref.on ? 'асаалттай' : 'унтраалттай (анхдагч)') +
-          '. Энэ загварыг зөвхөн M15 дээр зурна. Бусад интервалд түүхэн медиан ашиглана. Таамаг нь дохио үүсгэхгүй.'
+          '. Энэ загварыг зөвхөн M15 дээр зурна. Бусад интервалд түүхэн үнийн өөрчлөлт ашиглана. Таамаг нь дохио үүсгэхгүй.'
       )
     );
     host.replaceChildren.apply(host, nodes);
@@ -5969,10 +6140,18 @@
     safe(syncForecastSlots);
     const daily = weekOnly();
     const shown = daily ? {kind: week.open && week.line ? 'other_tf' : 'hidden'} : forecastView();
-    rangeCone.median = !daily && shown.kind === 'other_tf';
+    rangeCone.forecastOn = !daily && shown.kind === 'other_tf';
     setText($('forecast-tf'), daily ? 'D1' : chart.tf);
     safe(syncWeek);
     const drawn = shown.kind === 'drawn';
+    if (chart.tf === FORECAST_TF) {
+      renderOutlook(drawn ? {tf: chart.tf, model: true, rows: [
+        {time: shown.p.made_at, price: shown.p.base_price},
+        ...shown.p.points.map(p => ({time: p.time + STEP[FORECAST_TF], price: p.close, low: p.low, high: p.high})),
+      ]} : null);
+    } else if (!rangeCone.forecastOn) {
+      renderOutlook(null);
+    }
     const dim = drawn && !shown.skill.better_than_baseline;
     safe(function () {
       if (drawn) {
@@ -5993,7 +6172,7 @@
     if (toggle) {
       toggle.setAttribute('aria-pressed', String(daily ? week.open && week.line : forecastPref.on));
       toggle.title = chart.tf === FORECAST_TF ? 'M15 загварын дараагийн 4 лааны туршилтын таамаг' :
-        (daily ? 'D1' : chart.tf) + ' · Түүхэн хаалтын медианыг нил ягаан тасархай шугамаар харуулна. Дохио биш.';
+        (daily ? 'D1' : chart.tf) + ' · Нил ягаан цэгүүд нь хугацаа бүрийн хаалтын тооцоо. Хоорондын хөдөлгөөнийг таамаглаагүй.';
     }
     const body = $('forecast-body');
     const now = estimatedNow();
@@ -6243,9 +6422,9 @@
       resetRangeConeRequest();
     }
     chart.tf = tf;
-    rangeCone.median = forecastPref.on && tf !== FORECAST_TF && !weekOnly();
+    rangeCone.forecastOn = forecastPref.on && tf !== FORECAST_TF && !weekOnly();
     safe(syncRangeCone);
-    rangeCone.focusNext = rangeCone.on || rangeCone.median;
+    rangeCone.focusNext = rangeCone.on || rangeCone.forecastOn;
     resetPositionFeed();
     writeStore(STORE.tf, tf);
     chart.info = null;
@@ -14188,6 +14367,11 @@
       rangeCone.focusNext = rangeCone.on || forecastPref.on;
       on('range-cone-toggle', 'click', toggleRangeCone);
       on('week-toggle', 'click', () => { toggleWeek(); if (weekOnly()) syncForecast(); });
+      on('outlook-help', 'click', function () {
+        const guide = $('outlook-guide');
+        this.setAttribute('aria-expanded', String(guide.hidden));
+        show(guide, guide.hidden);
+      });
       on('week-line', 'click', () => toggleWeekLayer('line'));
       on('week-bands', 'click', () => toggleWeekLayer('bands'));
       safe(syncWeek);

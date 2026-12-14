@@ -29,6 +29,15 @@ MIN_SAMPLES = 30
 QUANTILES = {"p025": .025, "p10": .10, "p25": .25, "p50": .50, "p75": .75, "p90": .90, "p975": .975}
 
 
+def outlook_price(anchor: float, median: float) -> float:
+    """Experimental four-hour chart estimate, also used by the historical replay.
+
+    Keep a quarter of the empirical median move. The small sample's unadjusted
+    percentiles remain separate for the bands, historical reporting and touches.
+    """
+    return anchor + 0.25 * (median - anchor)
+
+
 def _boundaries(origin: int, tf: str, offsets: np.ndarray) -> np.ndarray:
     """Calendar-aligned candle boundaries, given a boundary and signed candle counts."""
     if tf in candles.MONTH_TIMEFRAMES:
@@ -99,6 +108,14 @@ def forecast(bars: pd.DataFrame, *, now: int, tf: str = "H1", four_hour: bool = 
     points = [{"step": 0, "time": as_of, **dict.fromkeys(QUANTILES, anchor)}]
     for i, (at, level) in enumerate(zip(times_ahead, levels.T), start=1):
         points.append({"step": i, "time": int(at), **dict(zip(QUANTILES, map(float, level)))})
+    # Only the minute charts with a four-hour horizon. M15 has its own fitted
+    # one-hour model, and six M45 bars cover a different time horizon.
+    if four_hour and tf not in ("M15", "M45"):
+        closes = relative[:, :, 0]
+        up, down = (closes > 1).sum(axis=0), (closes < 1).sum(axis=0)
+        points[0].update(estimate=anchor, up=0, down=0)
+        for point, higher, lower in zip(points[1:], up, down):
+            point.update(estimate=outlook_price(anchor, point["p50"]), up=int(higher), down=int(lower))
     if tf == "H1":
         for point in points:
             point["hour"] = point["step"]

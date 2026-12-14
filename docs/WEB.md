@@ -603,6 +603,16 @@ the parameter preserves the original API horizons and the signal evaluation.
 The chart reserves actual future time slots for the full projection. No
 projected candle enters the OHLC history. A separate M1 history cache
 (`*.projection.sqlite3`) can supply older, complete windows of the same feed.
+
+For the four-hour chart requests on M1, M2, M3, M5, M10 and M30 each
+point also carries `estimate` (the anchor plus 25% of the move to `p50`),
+`up` and `down` (counts of historical closes above and below each window's
+own base). Ties count in neither direction. The empirical quantiles and
+touch counts stay unchanged. The dashed connectors join four closing
+estimates at 30, 60, 120 and 240 minutes. Choosing a checkpoint displays
+the corresponding close time, difference from the last completed candle,
+and historical 10th–90th percentile interval in both chart modes.
+[M1 replay and limitations](reports/2026-12-14-chart-outlook.md)
 The active chart supplies the anchor. Cold requests can return `warming_up`
 while a background reader loads up to ten days plus alignment history.
 
@@ -860,8 +870,8 @@ On the page (`frontend/static/app.js`, `syncForecast`):
   tested. When `better_than_baseline` is false the line is drawn dimmer and
   a warning note says that in testing the forecast was no better than
   assuming the price stays where it is. When nothing is drawn the reason is
-  said in words. Other intervals identify the historical median separately,
-  while the feed is down: the forecast comes back when the feed does (the
+  stated in the panel. Other intervals use the separate chart estimates.
+  The forecast returns when the feed recovers (the
   server brings the same forecast back if the candle has not closed).
   Always: that it is an experimental estimate, not a signal and not advice.
 - Nothing of the forecast goes into the signal card, the browser
@@ -2496,9 +2506,10 @@ On the chart:
   to the newest candle at the same zoom, and from there the chart follows new
   candles again.
 - Signal markers sit on the candle that holds the signal's time, on every
-  timeframe. The fitted forecast is specific to M15. Other intraday intervals
-  and D1 use the selected chart's historical median from the range cone.
-  The purple median and filled bands can be enabled independently.
+  timeframe. The fitted forecast is specific to M15. M45, hourly charts
+  and D1 show historical medians at four checkpoints. Shorter minute
+  charts use the adjusted estimates described above, except for M15.
+  The purple points and filled bands can be enabled independently.
 - «7 хоног» uses the daily range-cone response and a separate seven-day axis
   on all 18 intervals. It starts at the last confirmed D1 close and expires
   at the next daily close. W1 and monthly charts route both projection

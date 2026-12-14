@@ -1,6 +1,6 @@
 """The chart must keep projected prices, candles and historical touch counts distinct."""
 
-from backend.tests.test_page_text import js_parts, run_node
+from backend.tests.test_page_text import FAKE_DOM, js_parts, run_node
 
 
 TIME_HELPERS = js_parts("STEP", "MONTHS", "WEEK_OFFSET", "pick", "candleOpen", "nextOpen", "CONE_STEPS", "coneDuration", "weekOnly")
@@ -24,10 +24,17 @@ const data = {
 def test_cone_rejects_mismatched_evidence(tmp_path):
     result = run_node(tmp_path, "cone-input.cjs", FIXTURE + TIME_HELPERS + js_parts("readRangeCone") + """
       assert.equal(readRangeCone(data,'H1'), data);
+      const adjusted = structuredClone(data);
+      adjusted.points.forEach((p,i)=>Object.assign(p,{estimate:100,up:i?25:0,down:i?15:0}));
+      assert.equal(readRangeCone(adjusted,'H1'),adjusted);
+      adjusted.points[2].up=26;
+      assert.throws(()=>readRangeCone(adjusted,'H1'));
       for (const invalidate of [
         d => d.feed.symbol = 'OTHER', d => d.points[2].time++, d => d.points[3].p90 = 90,
         d => d.points[0].p975++, d => d.targets[0].probability = 0.9, d => d.targets[0].price++,
         d => d.timeframe = 'M1', d => d.feed.timeframe = 'M1', d => d.horizon_seconds++, d => d.horizon_steps++,
+        d => d.points[1].estimate = 101, d => d.points.forEach(p => p.estimate = NaN),
+        d => d.points.forEach(p => p.estimate = 102),
       ]) {
         const copy = structuredClone(data);
         invalidate(copy);
@@ -38,9 +45,67 @@ def test_cone_rejects_mismatched_evidence(tmp_path):
     assert result is True
 
 
+def test_outlook_uses_actual_checkpoints_and_scales_connectors_when_zoomed(tmp_path):
+    script = FIXTURE + js_parts("coneCheckpoints", "coneScale", "outlookDuration") + """
+    const cone={horizon_steps:240,points:Array.from({length:241},(_,step)=>({
+      step,time:anchorTime+60*step,p50:100+step,estimate:100+step/4,p025:100-step,p975:100+step*2
+    }))};
+    const rows=coneCheckpoints(cone,true);
+    assert.deepEqual(rows.map(p=>p.step),[0,30,60,120,240]);
+    assert.deepEqual(rows.map(p=>p.price),[100,107.5,115,130,160]);
+    assert.equal(coneCheckpoints(cone,false).at(-1).price,340);
+    assert.deepEqual(coneScale(cone,140,160,false,true).priceRange,{minValue:135,maxValue:140});
+    assert.deepEqual(coneScale(cone,10,20,true,true).priceRange,{minValue:80,maxValue:140});
+    assert.equal(coneScale(cone,-10,-1,false,true),null);
+    for (const n of [6,7,8,12,16,24,48,80,120,240]) {
+      const steps=coneCheckpoints({...cone,horizon_steps:n},true).map(p=>p.step);
+      assert.equal(new Set(steps).size,5); assert.equal(steps.at(-1),n);
+    }
+    assert.equal(outlookDuration(16200),'+4ц 30м');
+    assert.equal(outlookDuration(604800),'+7 өдөр');
+    console.log(true);
+    """
+    assert run_node(tmp_path, "outlook-scale.cjs", script) is True
+
+
+def test_outlook_selection_matches_future_close_across_midnight_and_survives_rollover(tmp_path):
+    script = FAKE_DOM + js_parts(
+        "el", "show", "setText", "fmtPrice", "fmtSigned", "fmtDateTime", "fmtStamp", "fmtClock", "tzText",
+        "fmtDay", "dayIndex", "shifted", "pad2", "MINUS", "outlook", "outlookDuration", "selectOutlook", "renderOutlook"
+    ) + """
+    const assert=require('node:assert/strict'), state={offset:8}, rangeCone={};
+    const at=Date.UTC(2026,11,14,15,0)/1000;
+    const data={tf:'M1',samples:60,adjusted:true,rows:[0,30,60,120,240].map((m,i)=>({
+      time:at+m*60,price:100+i,low:100-2*i,high:100+2*i,up:31+i,down:28-i
+    }))};
+    renderOutlook(data);
+    const buttons=$('outlook-steps').children;
+    assert.equal(buttons.length,4);
+    assert.equal(buttons[3].getAttribute('aria-pressed'),'true');
+    assert.match($('outlook-at').textContent,/12.15 03:00/);
+    assert.equal($('outlook-change').textContent,'+4.00 (+4.00%)');
+    assert.equal($('outlook-range').textContent,'92.00–108.00');
+    buttons[0].listeners.click[0]();
+    assert.equal($('outlook-at').textContent,'23:30 · Сууриас');
+    assert.equal($('outlook-up').textContent,'↑ 32');
+    assert.equal($('outlook-down').textContent,'↓ 27');
+    assert.equal($('outlook-range').textContent,'98.00–102.00');
+    renderOutlook(null);
+    assert.equal($('chart-outlook').hidden,true);
+    data.rows.forEach(p=>p.time+=60);
+    renderOutlook(data);
+    assert.equal($('outlook-at').textContent,'23:31 · Сууриас');
+    renderOutlook({...data,tf:'H1',adjusted:false});
+    assert.equal(outlook.selected,4);
+    assert.equal($('outlook-counts').hidden,true);
+    console.log(true);
+    """
+    assert run_node(tmp_path, "outlook-time.cjs", script) is True
+
+
 def test_draws_nested_price_bands_and_median_and_restores_view(tmp_path):
     result = run_node(tmp_path, "cone-plot.cjs", FIXTURE +
-                      js_parts("rangeCone", "CONE_BANDS", "drawRangeCone", "plotRangeCone", "toChartTime", "noteViewWidth") + """
+                      js_parts("rangeCone", "CONE_BANDS", "coneCheckpoints", "drawRangeCone", "plotRangeCone", "toChartTime", "noteViewWidth") + """
       let view = {from:100, to:148}, slots = [];
       const scale = {getVisibleLogicalRange:() => view, setVisibleLogicalRange:r => {view=r;},
         timeToIndex:t => (t-chart.shift)/3600+48, width:() => 640, timeToCoordinate:t => (t-chart.shift)/3600};
@@ -59,16 +124,18 @@ def test_draws_nested_price_bands_and_median_and_restores_view(tmp_path):
       assert.deepEqual(fills.map(p=>[p[24],p[25]]),[
         [[124,76],[124,124]],[[124,88],[124,112]],[[124,94],[124,106]]
       ]);
-      assert.deepEqual(strokes[3][24],[124,100]);
+      assert.deepEqual(strokes[3],[[100,100],[103,100],[106,100],[112,100],[124,100]]);
       assert.deepEqual(dashes,[[4,3]]);
-      // The experimental median can be displayed alone without switching to M15.
-      const FORECAST_COLOR={line:'#a68aff'};
-      rangeCone.on=false; rangeCone.median=true;
+      // The experimental line can be displayed alone without switching to M15.
+      let dots;
+      const drawOutlookDots=(_,size,points)=>{dots=points;};
+      rangeCone.on=false; rangeCone.forecastOn=true;
       drawRangeCone({useMediaCoordinateSpace:fn=>fn({context:ctx})});
       assert.equal(fills.length,3);
       assert.equal(strokes.length,5);
-      assert.equal(ctx.strokeStyle,FORECAST_COLOR.line);
-      rangeCone.on=true; rangeCone.median=false;
+      assert.equal(ctx.strokeStyle,'#c3abff');
+      assert.deepEqual(dots.map(p=>p.step),[0,3,6,12,24]);
+      rangeCone.on=true; rangeCone.forecastOn=false;
       plotRangeCone(null);
       assert.deepEqual(slots,[]);
       assert.deepEqual(view,{from:100,to:148});
@@ -84,8 +151,9 @@ def test_draws_nested_price_bands_and_median_and_restores_view(tmp_path):
 
 
 def test_only_presents_fresh_forecasts_for_the_displayed_close(tmp_path):
-    result = run_node(tmp_path, "cone-status.cjs", FIXTURE + TIME_HELPERS + js_parts("rangeCone", "CONE_REASONS", "CONE_COVERED", "syncRangeCone") + r"""
-      let plotted, now = anchorTime;
+    result = run_node(tmp_path, "cone-status.cjs", FIXTURE + TIME_HELPERS + js_parts("rangeCone", "CONE_REASONS", "CONE_COVERED", "coneCheckpoints", "syncRangeCone") + r"""
+      let plotted, now = anchorTime, preview;
+      const FORECAST_TF='M15', renderOutlook=rows=>{preview=rows;};
       const plotRangeCone = d => {plotted=d;};
       const nodes={}, $=id=>nodes[id] ||= {setAttribute(){}};
       const show=(n,b)=>{n.shown=b;}, setText=(n,t)=>{n.text=t;};
@@ -93,9 +161,10 @@ def test_only_presents_fresh_forecasts_for_the_displayed_close(tmp_path):
       const tfSupported=()=>true, tzText=()=>'UTC';
       const closed={time:anchorTime-3600,close:100,closed:true};
       const chart={tf:'H1',loadedTf:'H1',bars:[closed,{time:anchorTime,close:140,closed:false}],info:data.feed};
-      rangeCone.on=true; rangeCone.job.data=data;
+      rangeCone.on=true; rangeCone.forecastOn=true; rangeCone.job.data=data;
       syncRangeCone();
       assert.equal(plotted,data);
+      assert.equal(preview.rows.at(-1).time,anchorTime+86400);
       assert.equal($('cone-range-80').text,'88–112');
       assert.match($('range-cone-targets').text,/22.5% \(9\/40\)/);
       assert.equal($('range-cone-check').shown,true);
@@ -106,6 +175,7 @@ def test_only_presents_fresh_forecasts_for_the_displayed_close(tmp_path):
         change();
         syncRangeCone();
         assert.equal(plotted,null);
+        assert.equal(preview,null);
         assert.equal($('range-cone-ranges').shown,false);
         assert.equal($('range-cone-check').shown,false);
         state.source.symbol=data.feed.symbol; closed.close=100; now=anchorTime; chart.tf='H1';

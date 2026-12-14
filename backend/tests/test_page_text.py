@@ -846,7 +846,7 @@ def test_the_interval_note_and_the_forecast_words_in_node(tmp_path):
     h1_positions, h1_signals, m15, m30, daily, hidden, other, unproven, proven, off = run_node(tmp_path, "tf_note.js", script)
     assert h1_positions == h1_signals == m15 == m30 == ["", True]
     assert daily == ["Дохионы интервал M15", False]
-    assert hidden == "Туршилтын таамаг нуугдсан" and other == "Туршилтын таамаг · Түүхэн хаалтын медиан"
+    assert hidden == "Туршилтын таамаг нуугдсан" and other == "Туршилтын таамаг · Нил ягаан цэг бүр тухайн хугацааны хаалтын тооцоо."
     assert unproven == "Туршилтын таамаг · давуу тал батлагдаагүй"  # the server's better_than_baseline is false
     # «туршилтын» once (in the name), not «Туршилтын таамаг · туршилтын · …» (2026-12-04 review).
     assert proven == "Туршилтын таамаг · баталгаа биш"

@@ -260,6 +260,21 @@
 </div>
 <div id="week-plot" hidden></div>
 </section>
+<div class="chart-main">
+<div id="chart-outlook" aria-label="Хаалтын үнийн туршилтын таамаг" role="group" hidden>
+<div class="outlook-strip">
+<div class="outlook-base"><span id="outlook-base-time"></span><strong id="outlook-base-price"></strong></div>
+<div id="outlook-steps" role="group" aria-label="Таамгийн хугацаа сонгох"></div>
+<div class="outlook-delta"><span id="outlook-at"></span><strong id="outlook-change"></strong></div>
+<div class="outlook-band"><span id="outlook-band-label"></span><strong id="outlook-range"></strong></div>
+<div class="outlook-counts" id="outlook-counts" hidden>
+<span id="outlook-sample"></span>
+<strong><b id="outlook-up"></b> · <b id="outlook-down"></b></strong>
+</div>
+<button type="button" id="outlook-help" aria-expanded="false" aria-controls="outlook-guide" aria-label="Таамгийг хэрхэн унших вэ?" title="Таамгийг хэрхэн унших вэ?">?</button>
+</div>
+<p id="outlook-guide" hidden><span id="outlook-method"></span> <span id="outlook-evidence"></span></p>
+</div>
 <div class="chart-box">
 <div id="chart-el" class="chart-el" role="img" aria-label="XAUUSD лааны график"></div>
 <div id="turn-detail" hidden></div>
@@ -268,6 +283,7 @@
 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h12"></path><path d="M12 6l6 6-6 6"></path><path d="M20 5v14"></path></svg>
 <span>Шууд ханш руу</span>
 </button>
+</div>
 </div>
 </div>
 <p class="chart-attr"><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" title="TradingView Lightweight Charts™ · Copyright (c) TradingView, Inc. · Apache License 2.0">График: TradingView Lightweight Charts™</a></p>
@@ -284,7 +300,7 @@
 <details class="cone-details">
 <summary>Хүрээг хэрхэн унших вэ?</summary>
 <p id="range-cone-targets" hidden></p>
-<p class="range-cone-guide">Өнгөт бүс сүүлийн хаалтаас эхэлнэ. Баруун зах нь сонгосон хугацааны эцэст үнэ хаагдаж болох хүрээг харуулна. Доторх ногоон бүс түүхэн хаалтуудын голын 50%-ийг, цэнхэр нь 80%-ийг, гаднах нь 95%-ийг хамарна. Тасархай шугам нь дундах үнэ буюу медиан. Бодит хаалт хүрээнээс гарч болно.</p>
+<p class="range-cone-guide">Өнгөт бүс сүүлийн хаалтаас эхэлнэ. Доторх ногоон бүс түүхэн хаалтуудын голын 50%-ийг, цэнхэр нь 80%-ийг, гаднах нь 95%-ийг хамарна. Цайвар тасархай шугам нь медианыг, нил ягаан цэгүүд нь сонгосон хугацааны хаалтын туршилтын тооцоог харуулна. Бодит хаалт хүрээнээс гарч болно.</p>
 <p id="range-cone-touch-guide" class="range-cone-guide" hidden>Хүрэлтийн хувьд дээд, доод түвшний аль нэгийг хугацааны дотор шүргээд буцсан хөдөлгөөн ч тоологдоно.</p>
 <p id="range-cone-check" hidden></p>
 </details>
