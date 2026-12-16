@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#070b14">
+<title>Дохионы үр дүн · TradePilot AI</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/styles.css">
+<script src="/static/results.js" defer></script>
+</head>
+<body>
+<main class="results-page">
+<header class="results-head">
+<div class="brand-text">
+<div class="brand-name">TradePilot AI</div>
+<div class="brand-sub">XAUUSD · дохионы үр дүн</div>
+</div>
+<h1 class="results-title">Дохионы үр дүн</h1>
+<p id="results-note" class="results-note">Ачаалж байна…</p>
+<p id="results-meta" class="small tone-muted"></p>
+</header>
+
+<section class="card panel" aria-labelledby="results-summary-title">
+<h2 id="results-summary-title" class="label">Хугацаа тус бүрээр</h2>
+<p class="small tone-muted">M15 нь сервер шууд зарласан дохио. M1, M5, M30 нь графикийн симуляцын данс («Симуляц»). Тэдгээрийг хооронд нь нэгтгэж нэг тоо болгохгүй.</p>
+<div id="results-summary" class="results-grid" role="status">Ачаалж байна…</div>
+</section>
+
+<section class="card panel" aria-labelledby="results-equity-title">
+<h2 id="results-equity-title" class="label">Хуримтлагдсан цэвэр R</h2>
+<p class="small tone-muted">Хаагдсан дохио бүрийн цэвэр R-ийг хаагдсан дарааллаар нь нэмсэн шугам, хугацаа тус бүрд тусдаа.</p>
+<div id="results-equity" class="results-equity"></div>
+</section>
+
+<section class="card panel" aria-labelledby="results-recent-title">
+<h2 id="results-recent-title" class="label">Сүүлийн 100 дуусгавар болсон дохио</h2>
+<p class="small tone-muted">Бүх мөр, алдагдал ч мөн адил. Цаг нь UTC.</p>
+<div class="results-table-wrap">
+<table class="results-table">
+<thead><tr><th scope="col">Цаг (UTC)</th><th scope="col">Хугацаа</th><th scope="col">Төрөл</th><th scope="col">Тал</th><th scope="col">Дүн</th><th scope="col">Цэвэр R</th></tr></thead>
+<tbody id="results-rows"></tbody>
+</table>
+</div>
+<p id="results-empty" class="empty" hidden>Одоогоор дуусгавар болсон дохио алга.</p>
+</section>
+
+<noscript><p class="results-note">Үр дүнг харахын тулд хөтөч дээр JavaScript асаалттай байх шаардлагатай.</p></noscript>
+</main>
+</body>
+</html>

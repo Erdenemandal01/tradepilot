@@ -253,6 +253,16 @@ class TimeframePositions:
             "rows": page, "next_before": jr.cursor_of(page[-1]) if more else None,
         }
 
+    def public_rows(self, timeframes: tuple[str, ...] = ANNOUNCED_TIMEFRAMES) -> list[dict[str, Any]]:
+        """Every stored paper position of this feed on ``timeframes``, read only (the public results page)."""
+        if not self.path.exists():
+            return []
+        marks = ",".join("?" for _ in timeframes)
+        with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            found = db.execute(f"SELECT body FROM positions WHERE source=? AND symbol=? AND tf IN ({marks}) "
+                               "ORDER BY signal_time, id", (*self.feed, *timeframes)).fetchall()
+        return [json.loads(body) for (body,) in found]
+
     def _save_checkpoint(self, db: sqlite3.Connection, checkpoint: dict[str, Any] | None) -> None:
         db.execute("INSERT INTO checkpoints VALUES (?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET "
                    "body=excluded.body", (*self.feed, json.dumps(checkpoint, allow_nan=False)))

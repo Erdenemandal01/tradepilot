@@ -15,7 +15,9 @@ Signals only. Full plan: docs/PLAN.md.
 - Signals use closed candles only.
 - The AI digest never creates or flips a signal; it only grades it.
 - Secrets live in .env on the server. Nothing secret in code or git.
-- All pages and API routes except /api/health require login.
+- All pages and API routes except /api/health require login. One explicit exception, the owner's choice
+  (2026-12-16): the public results page GET /results and GET /api/public/results (backend/app/public_results.py;
+  measured outcomes only, a strict field allow-list, cached 60 s). Nothing else may become public.
 
 ## Workflow
 - One phase from docs/PLAN.md at a time. Do not start the next phase unasked.

@@ -130,8 +130,37 @@ SameSite=Strict, 12 hours, and `Secure` when `TRADEPILOT_COOKIE_SECURE=true`
 (on behind Tailscale Funnel, docs/DEPLOY.md). Five wrong passwords from one
 client address start a growing pause for that address.
 Public: `GET /api/health`, `GET /login`, `POST /api/login`, `POST /api/logout`,
-and `/static/styles.css`, `/static/login.js`, `/static/favicon.svg`. Everything
-else answers 401 (API, static files) or redirects to `/login` (the page).
+`GET /results` and `GET /api/public/results` (the owner's explicit exception of 2026-12-16, see
+"Public results"), and `/static/styles.css`, `/static/login.js`, `/static/favicon.svg`,
+`/static/results.js`. Everything else answers 401 (API, static files) or redirects to `/login` (the page).
+
+### Public results (no login, 2026-12-16)
+
+The owner chose to show the measured results of the signals to anyone. `GET /results` is a page
+(frontend/results.html + static/results.js, Mongolian, «дохио»); `GET /api/public/results` is its answer.
+Both need no session; every other route stays behind login. The answer is worked out at most once per
+60 s (backend/app/public_results.py, `PublicResults`), whoever asks, so the route cannot be used to
+read the journal over and over. It carries only these fields (tested; nothing else ever: no alert,
+setting, digest text, e-mail field, build id, path, address or secret):
+
+```
+generated_at  UTC seconds        symbol "XAUUSD"     cost_usd 0.30 (round trip, the outcome cost)
+note          the fixed Mongolian note: simulation on the feed's candles, not broker fills, not advice,
+              past results do not guarantee future profit, the cost used
+min_closed    30
+timeframes    [M15 (kind "announced": the journal's live rows only, never late or replay),
+               M1, M5, M30 (kind "simulation": the chart paper account, «Симуляц»)], each:
+              {timeframe, kind, closed, wins, losses, breakeven, open, expired, enough, few_note,
+               win_rate, win_rate_ci [low, high] (95 % Wilson), break_even_win_rate (at the median
+               TP/SL ratio and cost in R of the closed rows), avg_net_r, avg_net_r_ci [low, high]
+               (95 %, normal), total_net_r, first_signal, last_signal, equity [[time, cumulative R], ...]}
+              Below 30 closed: enough false, the percentages and averages null, few_note says so.
+recent        the newest 100 finished signals of all timeframes, every one (losses and expiries too),
+              newest first: {time, timeframe, kind, side, outcome: tp | sl | time | expired, net_r}
+```
+
+Timeframes and origins are never added up into one number. The page links back to nothing behind
+login; «Дохионы түүх» links to it.
 
 How the login behaves:
 

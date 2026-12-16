@@ -187,9 +187,10 @@ def test_only_plain_paths_of_served_kinds_inside_the_folder_are_in_the_snapshot(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     build = main.read_frontend(frontend, frontend / "static")
-    assert sorted(build.files) == ["app.js", "favicon.svg", "login.js", "notes.txt", "styles.css", "vendor/chart.js"]
+    assert sorted(build.files) == ["app.js", "favicon.svg", "login.js", "notes.txt", "results.js", "styles.css",
+                                   "vendor/chart.js"]
     assert build.files["favicon.svg"][1] == "image/svg+xml" and build.files["app.js"][1] == "text/javascript; charset=utf-8"
-    assert sorted(build.pages) == ["index.html", "login.html"]
+    assert sorted(build.pages) == ["index.html", "login.html", "results.html"]
     nothing = main.read_frontend(tmp_path / "none", tmp_path / "none" / "static")
     assert nothing.files == {} and nothing.pages == {} and re.fullmatch(r"[0-9a-f]{12}", nothing.build)
 

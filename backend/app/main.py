@@ -1,7 +1,8 @@
 """FastAPI application: login, the dashboard pages, the API and the live stream.
 
 Everything except ``/api/health``, the login page and what that page needs
-to render requires a valid session cookie. The interactive API docs stay
+to render, and the public results (``/results``, ``/api/public/results``: the owner's explicit
+exception of 2026-12-16, backend/app/public_results.py) requires a valid session cookie. The interactive API docs stay
 switched off. There is no route that sends, changes or closes an order.
 
 The pages and their static files are read once, when the app is made, and
@@ -52,12 +53,13 @@ from backend.app.news.filter import NewsFilter
 from backend.app.news.headlines import HeadlineService, HeadlineStore, make_sources
 from backend.app.panels import BacktestView, SwingView, backtest_status, stats_backtest
 from backend.app.position_cutover import legacy_position
+from backend.app.public_results import PublicResults
 from backend.app.timeframe_positions import TimeframePositions
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 STATIC_DIR = FRONTEND_DIR / "static"
 # What the login page needs before anyone has logged in. Nothing else is public.
-PUBLIC_STATIC = {"styles.css", "login.js", "favicon.svg"}
+PUBLIC_STATIC = {"styles.css", "login.js", "favicon.svg", "results.js"}  # results.js: the public results page
 MEDIA_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -86,7 +88,7 @@ MT5_REFUSED_WAIT = 900.0  # seconds without a check after a refusal that named n
 MT5_REFUSED_MAX = 3600.0
 # One build for the pages and their files (docs/WEB.md "One build"): the served frontend is read
 # into memory once, when the app is made, and hashed into a build id.
-PAGES = ("index.html", "login.html")
+PAGES = ("index.html", "login.html", "results.html")
 BUILD_META = "tp-build"  # <meta name="tp-build" content="<build>"> in both pages; /api/state "build"
 BUILD_LENGTH = 12  # hex characters of the build id
 # A /static link in a page: src="/static/<path>" or href='/static/<path>' (no query, no fragment yet).
@@ -587,6 +589,12 @@ def create_app(
     app.state.headlines = headlines
     app.state.analysis = analysis
     app.state.timeframe_positions = timeframe_positions
+    # The public results (no login, the owner's exception): measured outcomes only, allow-listed, cached 60 s.
+    public_results = PublicResults(
+        lambda: journal.rows(origins=[jr.ORIGIN_LIVE]), timeframe_positions.public_rows,
+        symbol=settings.symbol, cost_usd=settings.outcome_cost_usd, announced=settings.signal_timeframe,
+    )
+    app.state.public_results = public_results
     app.state.build = frontend.build
 
     @app.exception_handler(RequestValidationError)
@@ -613,6 +621,20 @@ def create_app(
     def health() -> dict[str, Any]:
         """Liveness check: the only API route that needs no login."""
         return {"status": "ok", "version": __version__, "symbol": settings.symbol, **feed.health()}
+
+    @app.get("/api/public/results")
+    def results_api() -> dict[str, Any]:
+        """The public results (no login): allow-listed fields only, worked out at most once a minute."""
+        try:
+            return public_results.answer()
+        except Exception:  # noqa: BLE001 - a broken journal must not show a stack or a path
+            log.exception("public results failed")
+            raise HTTPException(status_code=503, detail="results unavailable") from None
+
+    @app.get("/results")
+    def results_page() -> Response:
+        """The public results page (no login)."""
+        return page("results.html")
 
     @app.post("/api/login")
     def login(body: LoginBody, request: Request) -> Response:

@@ -5425,3 +5425,87 @@ html.chart-max body {
 .quality-body.is-stale .quality-callouts {
   opacity: 0.7;
 }
+
+/* The public results page (/results, no login; 2026-12-16). */
+.results-page {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+  display: grid;
+  gap: 16px;
+}
+.results-title {
+  margin: 8px 0 4px;
+  font-size: 1.6rem;
+}
+.results-note {
+  margin: 0;
+  max-width: 70ch;
+}
+.results-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+.results-card {
+  border: 1px solid rgba(143, 176, 255, 0.18);
+  border-radius: 10px;
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+}
+.results-card-title {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+.results-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.9rem;
+}
+.results-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.results-few {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.results-svg {
+  width: 100%;
+  height: auto;
+}
+.results-zero {
+  stroke: rgba(255, 255, 255, 0.25);
+  stroke-dasharray: 4 4;
+}
+.results-axis {
+  fill: rgba(255, 255, 255, 0.6);
+  font-size: 11px;
+}
+.results-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 0.85rem;
+}
+.results-legend-item {
+  border-left: 3px solid;
+  padding-left: 6px;
+}
+.results-table-wrap {
+  overflow-x: auto;
+}
+.results-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+.results-table th,
+.results-table td {
+  text-align: left;
+  padding: 4px 8px;
+  border-bottom: 1px solid rgba(143, 176, 255, 0.1);
+}

@@ -48,15 +48,20 @@ SECRET = "session-secret-for-the-web-tests-0123456789"
 FRIDAY, SATURDAY = 1324, 1400
 
 # docs/WEB.md, "Login": what answers without a session. Everything else must not.
-PUBLIC_ROUTES = {("GET", "/api/health"), ("GET", "/login"), ("POST", "/api/login"), ("POST", "/api/logout")}
-PUBLIC_FILES = {"styles.css": "text/css", "login.js": "text/javascript", "favicon.svg": "image/svg+xml"}
+PUBLIC_ROUTES = {("GET", "/api/health"), ("GET", "/login"), ("POST", "/api/login"), ("POST", "/api/logout"),
+                 # The owner's explicit exception (2026-12-16): the public results page and its answer.
+                 ("GET", "/results"), ("GET", "/api/public/results")}
+PUBLIC_FILES = {"styles.css": "text/css", "login.js": "text/javascript", "favicon.svg": "image/svg+xml",
+                "results.js": "text/javascript"}
 
 FILES = {
     "index.html": "<!doctype html><title>dashboard stand-in</title>",
     "login.html": "<!doctype html><title>login stand-in</title>",
+    "results.html": "<!doctype html><title>results stand-in</title>",
     "secret.txt": "a file next to the static folder, not inside it",
     "static/styles.css": "body { color: black }",
     "static/login.js": "// login stand-in",
+    "static/results.js": "// public results stand-in",
     "static/favicon.svg": "<svg xmlns='http://www.w3.org/2000/svg'/>",
     "static/app.js": "// dashboard stand-in",
     "static/notes.txt": "notes stand-in",
@@ -312,7 +317,7 @@ def test_the_pages_send_people_where_they_belong(site):
 # --- static files ------------------------------------------------------------------------
 
 
-def test_only_the_three_files_the_login_page_needs_are_public(site):
+def test_only_the_files_the_login_and_results_pages_need_are_public(site):
     visitor = site().visitor()
     assert main.PUBLIC_STATIC == set(PUBLIC_FILES)
     for name, media in PUBLIC_FILES.items():
