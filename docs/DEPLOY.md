@@ -161,6 +161,45 @@ then changes the file in one transaction; the log says so (`journal: schema 1 fo
 was written ...`). Later starts change nothing. Keep the copy until the dashboard's outcomes look
 right; the older program cannot read the migrated file.
 
+## Backups of the data (2026-12-16)
+
+The records in `data\` cannot be downloaded again: the signal journal (with the E1 and S1 experiments),
+the chart paper account, the level predictions, the news audit and digests, the hand-typed MT5 readings.
+`.gitignore` keeps them out of git, so `git clean -fdx`, a deleted folder or a disk fault would end them.
+
+**The server makes the backups itself** when `TRADEPILOT_BACKUP_DIR` names a folder (empty: off). One
+minute after start-up, and then whenever the newest whole backup is a day old (`TRADEPILOT_BACKUP_HOURS`),
+it writes `<folder>\<YYYYMMDDTHHMMSSZ>\` (UTC) with:
+
+- every database (`*.db`, `*.sqlite3`) and JSON file at the top of `data\`, and every file a setting
+  names (the MT5 readings CSV among them). Databases are copied with SQLite's backup function from a
+  read-only connection, so the live files are never written; each copy must pass `PRAGMA quick_check`;
+- `manifest.json`: each file with its source, size, SHA-256, check and schema version, and `"ok"`.
+
+Not copied: `.env` (keep your password somewhere else; `set_password` writes a new one), the price
+histories (downloaded again), the logs, the journal's migration copies, anything in a subfolder.
+Kept: the newest backup of each of the last 14 days and 8 weeks (`TRADEPILOT_BACKUP_KEEP_DAILY`,
+`TRADEPILOT_BACKUP_KEEP_WEEKLY`); nothing else in the folder is touched. A day's backup is about 4 MB.
+A failed backup is a system alert on the page (and an e-mail with SMTP set up), tried again an hour later.
+«Тохиргоо» → «Өгөгдлийн төлөв» → «Нөөц хуулбар» shows the last whole backup and the folder.
+
+On the owner's PC the release launcher sets the folder (`..\start_release.ps1`:
+`TRADEPILOT_BACKUP_DIR=..\tradepilot-backups`, outside both checkouts). That still sits on the same
+disk: once a month, copy the newest backup folder to a USB stick, or point the folder at a synced
+cloud folder if you want the copies to leave the PC.
+
+By hand, with the server running or not (`--list` shows the backups):
+
+    .venv\Scripts\python.exe -m backend.scripts.backup_data --dest E:\tradepilot-copy
+
+**Restoring** a file (the journal, say):
+
+1. Stop the server.
+2. Rename the damaged file (`data\signals.db` → `data\signals.db.broken`), never delete it first.
+3. Copy the file from the backup folder into `data\`. Take every file you restore from the same backup
+   folder: they were copied within seconds of each other.
+4. Start the server and check the dashboard's history.
+
 ## Turning the AI digest on (Phase 8)
 
 The digest starts **disabled** (`TRADEPILOT_DIGEST_ENABLED=false`): no headline is read, no request

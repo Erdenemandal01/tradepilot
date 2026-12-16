@@ -1875,7 +1875,7 @@ def data_status_script() -> str:
         FAKE_DOM
         + js_parts("MINUS", "DASH", "REQUEST_TIMEOUT_MS", "SNAPSHOT_FAILS_SHOWN", "SOURCE_NAMES", "LIVE_WORDS",
                    "NEWS_PROVIDERS", "NEWS_SOURCE_NAMES", "NEWS_SOURCE_ERRORS", "NEWS_SOURCE_WAITING", "NEWS_MODE_BADGES",
-                   "DIGEST_STATUS_WORDS", "DIGEST_PROVIDERS", "CALENDAR_STATUS_WORDS")
+                   "DIGEST_STATUS_WORDS", "DIGEST_PROVIDERS", "CALENDAR_STATUS_WORDS", "BACKUP_ERRORS")
         + "const state = { offset: 8, snap: null, tick: null, lost: false, reconnecting: false, symbol: 'XAUUSD', timeframe: 'M15',\n"
         "  source: { name: '', symbol: '' } };\n"
         + "const NOW_S = 1795189800;\n"
@@ -1886,9 +1886,9 @@ def data_status_script() -> str:
         + "let seen = { kind: 'live', at: null }; function liveState() { return seen; }\n"
         + "let PAGE_BUILD = 'abc123def456';\n"
         + "const panels = { news: { data: null, error: null, okServer: null } };\n"
-        + js_parts("pad2", "shifted", "fmtClock", "fmtDay", "dayIndex", "fmtStamp", "agoText", "sourceName", "sourceFull",
-                   "panelErrorText", "staleWords", "newsSourceError", "newsSourcesLine", "snapshotFailing", "buildDiffers",
-                   "feedStatusWords", "dataStatusRows")
+        + js_parts("pad2", "shifted", "fmtClock", "fmtDay", "fmtDateTime", "dayIndex", "fmtStamp", "agoText", "sourceName",
+                   "sourceFull", "panelErrorText", "staleWords", "newsSourceError", "newsSourcesLine", "snapshotFailing",
+                   "buildDiffers", "feedStatusWords", "backupWords", "dataStatusRows")
     )
 
 
@@ -1913,8 +1913,12 @@ def test_the_data_status_card_says_only_what_the_server_sent_in_node(tmp_path):
         "process.stdout.write(JSON.stringify(out));\n"
     )
     got = run_node(tmp_path, "data_status.js", script)
-    labels = ["Эх үүсвэр", "Ханшийн урсгал", "Графикийн урсгал", "И-мэйл", "Календарь", "Мэдээний шүүлтүүр", "AI нэгтгэл", "Хувилбар"]
+    # Changed on purpose (2026-12-16): the row «Нөөц хуулбар» (the data backups) before «Хувилбар».
+    labels = ["Эх үүсвэр", "Ханшийн урсгал", "Графикийн урсгал", "И-мэйл", "Календарь", "Мэдээний шүүлтүүр", "AI нэгтгэл",
+              "Нөөц хуулбар", "Хувилбар"]
     assert [row[0] for row in got["snap"]] == labels
+    assert dict(got["snap"])["Нөөц хуулбар"] == "—"  # a server without the field: nothing is guessed
+    assert dict(got["none"])["Нөөц хуулбар"] == "Ачаалж байна" and dict(got["failed"])["Нөөц хуулбар"] == "Серверээс авч чадсангүй"
     assert dict(got["none"])["Эх үүсвэр"] == "Ачаалж байна" and dict(got["failed"])["Эх үүсвэр"] == "Серверээс авч чадсангүй"
     assert dict(got["failed"])["И-мэйл"] == "Серверээс авч чадсангүй"
     first = dict(got["snap"])
@@ -1932,6 +1936,36 @@ def test_the_data_status_card_says_only_what_the_server_sent_in_node(tmp_path):
     assert second["Графикийн урсгал"] == "Шууд урсгалтай эх үүсвэр · H1: асуулгаар шинэчилж байна"
     assert second["Хувилбар"] == "хуудас abc123def456 · сервер fff000fff000 · өөр: хуудсыг дахин ачаална уу"
     assert dict(got["newsStale"])["Календарь"].startswith("Хуучирсан · сүүлд амжилттай 23:40 · Албан ёсны хуваарь")
+
+
+def test_the_backup_row_says_only_what_the_server_reports_in_node(tmp_path):
+    # 2026-12-16: GET /api/state "backup" (backend/app/backup.py). NOW_S is 2026-11-20 15:50 UTC = 23:50 at UTC+8.
+    cases = [
+        {"enabled": False, "folder": None, "every_hours": 24, "last_ok": None, "last_attempt": None, "error": None, "kept": 0},
+        {"enabled": True, "folder": "C:\\copies", "every_hours": 24, "last_ok": None, "last_attempt": None, "error": None, "kept": 0},
+        {"enabled": True, "folder": "C:\\copies", "every_hours": 24, "last_ok": 1795189800 - 3600, "last_attempt": 1795189800 - 3600,
+         "error": None, "kept": 5},
+        {"enabled": True, "folder": "C:\\copies", "every_hours": 24, "last_ok": 1795189800 - 86400, "last_attempt": 1795189800,
+         "error": "disk_full", "kept": 5},
+        {"enabled": True, "folder": "C:\\copies", "every_hours": 24, "last_ok": None, "last_attempt": 1795189800,
+         "error": "__proto__", "kept": 0},
+        {"enabled": "yes"},
+        {"enabled": True, "folder": "C:\\" + "d" * 150 + "\\backups", "last_ok": None, "error": None, "kept": 0},
+    ]
+    script = data_status_script() + (
+        f"const cases = {json.dumps(cases)};\n"
+        "process.stdout.write(JSON.stringify(cases.map(function (b) { return backupWords({ backup: b }); })));\n"
+    )
+    off, waiting, ok, failed, odd, bad, long_path = run_node(tmp_path, "backup_words.js", script)
+    assert long_path.endswith("d\\backups") and "…" in long_path and len(long_path.split(" · ")[-1]) == 120
+    assert off == "Унтраалттай: хадгалах хавтас (TRADEPILOT_BACKUP_DIR) тохируулаагүй"
+    assert waiting == "Эхний хуулбарыг хүлээж байна · 0 хуулбар хадгалсан · C:\\copies"
+    assert ok == "Сүүлийн хуулбар 2026.11.20 22:50 · 5 хуулбар хадгалсан · C:\\copies"
+    assert failed == ("Сүүлийн оролдлого амжилтгүй: дискэнд зай хүрэлцэхгүй · сүүлийн бүтэн хуулбар 2026.11.19 23:50"
+                      " · 5 хуулбар хадгалсан · C:\\copies")
+    assert odd == "Сүүлийн оролдлого амжилтгүй: __proto__ · бүтэн хуулбар хараахан алга · 0 хуулбар хадгалсан · C:\\copies"
+    assert bad == "\u2014"
+    assert "backupWords(snap)" in js_part("dataStatusRows") and "innerHTML" not in js_part("backupWords")
 
 
 def test_the_display_zone_change_during_an_interval_load_starts_the_view_afresh_and_redraws_the_panels():

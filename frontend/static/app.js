@@ -2314,6 +2314,48 @@
     error: 'татаж чадаагүй',
   };
 
+  /* Why the last data backup failed (GET /api/state "backup.error", backend/app/backup.py REASONS). */
+  const BACKUP_ERRORS = {
+    disk_full: 'дискэнд зай хүрэлцэхгүй',
+    folder: 'хадгалах хавтас руу бичиж чадсангүй',
+    copy_failed: 'файлыг хуулж чадсангүй',
+    check_failed: 'хуулбарын шалгалт тэнцсэнгүй',
+    invalid_json: 'JSON файл бүтэн биш байсан',
+    unexpected: 'гэнэтийн алдаа',
+  };
+
+  /* The data backups in words, for «Өгөгдлийн төлөв» (2026-12-16): only what the server reports. */
+  function backupWords(snap) {
+    if (!snap) {
+      return snapshotFailing() ? 'Серверээс авч чадсангүй' : 'Ачаалж байна';
+    }
+    const b = snap.backup;
+    if (!b || typeof b !== 'object' || typeof b.enabled !== 'boolean') {
+      return DASH; // a server older than the backups
+    }
+    if (!b.enabled) {
+      return 'Унтраалттай: хадгалах хавтас (TRADEPILOT_BACKUP_DIR) тохируулаагүй';
+    }
+    const parts = [];
+    if (typeof b.error === 'string' && b.error) {
+      parts.push('Сүүлийн оролдлого амжилтгүй: ' + (pick(BACKUP_ERRORS, b.error) || b.error.slice(0, 40)));
+    }
+    if (isNum(b.last_ok)) {
+      parts.push((parts.length ? 'сүүлийн бүтэн хуулбар ' : 'Сүүлийн хуулбар ') + fmtDateTime(b.last_ok));
+    } else if (!parts.length) {
+      parts.push('Эхний хуулбарыг хүлээж байна');
+    } else {
+      parts.push('бүтэн хуулбар хараахан алга');
+    }
+    if (isNum(b.kept)) {
+      parts.push(b.kept + ' хуулбар хадгалсан');
+    }
+    if (typeof b.folder === 'string' && b.folder) {
+      parts.push(b.folder.length > 120 ? '…' + b.folder.slice(-119) : b.folder); // the folder's own name stays
+    }
+    return parts.join(' · ');
+  }
+
   /* The feed's state in words, as the status pill says it (renderStatus), for «Өгөгдлийн төлөв». */
   function feedStatusWords() {
     const tick = state.tick;
@@ -2403,6 +2445,7 @@
       }
     }
     rows.push(['AI нэгтгэл', digestText]);
+    rows.push(['Нөөц хуулбар', backupWords(snap)]);
     const server = snap && typeof snap.build === 'string' && snap.build ? snap.build : null;
     rows.push([
       'Хувилбар',

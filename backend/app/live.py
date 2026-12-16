@@ -898,6 +898,18 @@ class LiveFeed:
             self._email(*self._alert_email(code, **values))
         return self._alert_id
 
+    def report(self, level: str, code: str, email: bool = False, **values: object) -> None:
+        """A system alert from another part of the server (the data backup): listed on the page with the feed's
+        own alerts, and e-mailed like them when `email` is true."""
+        with self._lock:
+            self._alert(level, code, email=email, **values)
+
+    def touch(self) -> None:
+        """Another part of the server changed what GET /api/state shows (the data backup): a new version, so
+        that open pages fetch the snapshot again."""
+        with self._lock:
+            self._version += 1
+
     def _restate(self, alert_id: int, code: str, **values: object) -> None:
         """Give an alert still in the list a new code and text (a new dict: a page may be reading the old one)."""
         for index, alert in enumerate(self._alerts):

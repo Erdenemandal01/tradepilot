@@ -71,6 +71,15 @@ class Settings(BaseSettings):
     # MT5 price checks typed on the page are added here, in compare_prices' format.
     price_compare_path: str = "data/price_compare.csv"
 
+    # Backups of the data files that cannot be rebuilt (backend/app/backup.py, docs/DEPLOY.md "Backups of the
+    # data"). Empty: off, no copy is made. A folder (best outside the repository, for example next to it): the
+    # server copies the databases and JSON files there every backup_hours, keeping the newest backup of each of
+    # the last backup_keep_daily days and backup_keep_weekly weeks.
+    backup_dir: str = ""
+    backup_hours: float = 24.0
+    backup_keep_daily: int = 14
+    backup_keep_weekly: int = 8
+
     # Economic calendar and the news window filter (Phase 5, backend/app/news, docs/WEB.md "News").
     # off (default: no file, no network; the page says the calendar is off), csv (a file kept by hand
     # or a test fixture), tradingeconomics (needs the owner's key and its Enterprise plan; frugal: see the
