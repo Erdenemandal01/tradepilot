@@ -1,6 +1,6 @@
 """The live feed against a fake price source, a fake clock and a stopwatch moved by hand.
 
-No test touches the network, sleeps or sends email. The candles come from
+No test touches the network or sleeps; nothing is emailed (the notifier was removed 2026-12-16). The candles come from
 ``trend`` in test_filters, on which the rule sends BUY signals in waves (SELL
 with a falling slope). A test that needs "the next signal" walks the fake
 source forward one candle at a time instead of relying on a candle number
@@ -35,20 +35,20 @@ HISTORY = 1300  # candles kept in memory here: enough closed H1 candles for the 
 REPLAY = 12  # candles judged again on a (re)load in most tests: the real 192 cost half a second each time
 REAL_REPLAY = live.REPLAY
 PC_AHEAD = 7777.0  # the PC clock is wrong by more than two hours in every test
-SIGNAL_CODES = ("signal", "signal_pending", "signal_emailed", "signal_email_failed")  # one alert per signal
-ALERT_SUBJECT = notify.alert_message("", "", 0, 0)[0]  # how every system alert's subject starts
+SIGNAL_CODES = ("signal",)  # one alert per signal
 
 # Changed on purpose (second page review): "poll_seconds" moved from the snapshot's own keys into
 # the tick. The page's "server lost" limit follows it, and a page whose /api/state fails must
 # still know it. The snapshot starts with a tick, so it carries the key as before.
-TICK_KEYS = {"v", "now", "feed", "age", "price", "bid", "ask", "market_closed", "bars", "card", "poll_seconds"}
+TICK_KEYS = {"v", "now", "feed", "age", "price", "bid", "ask", "market_closed", "bars", "card", "poll_seconds",
+             "timeframe_signal"}  # the newest M1/M5/M30 signal (2026-12-16), null when none is fresh
 SNAPSHOT_KEYS = TICK_KEYS | {
-    "symbol", "timeframe", "source", "reasons", "log", "today", "alerts", "email", "utc_offset_hours", "rules",
+    "symbol", "timeframe", "source", "reasons", "log", "today", "alerts", "utc_offset_hours", "rules",
     "alert_after_seconds", "news", "digest",
 }  # fmt: skip
 ROW_KEYS = {
     "time", "side", "entry", "zone_low", "zone_high", "sl", "tp", "sl_distance", "tp_distance",
-    "expires_at", "valid_seconds", "grade", "grade_reason", "digest_id", "run", "score", "h1_score", "email", "news",
+    "expires_at", "valid_seconds", "grade", "grade_reason", "digest_id", "run", "score", "h1_score", "news",
 }  # fmt: skip
 
 
@@ -160,9 +160,18 @@ class World:
 
     def __init__(
         self, feed: LiveFeed, source: FakeSource, clock: FakeClock, pc: FakeClock, timer: FakeClock,
-        notifier: notify.Notifier,
     ) -> None:  # fmt: skip
-        self.feed, self.source, self.notifier = feed, source, notifier
+        self.feed, self.source = feed, source
+        # Each signal the feed announced, oldest first, as (side and entry text, signal time).
+        self.announced: list[tuple[str, int]] = []
+        announce = feed._announce
+
+        def recording(decision: Any) -> None:
+            self.announced.append((f" {decision.result.signal} {decision.result.levels.entry:.2f}",
+                                   int(decision.result.signal_time)))
+            announce(decision)
+
+        feed._announce = recording
         self.clock = clock  # the source's clock: right
         self.pc = pc  # the PC's clock: wrong by PC_AHEAD
         self.timer = timer  # the stopwatch the feed measures silence with
@@ -203,8 +212,9 @@ class World:
         last = newest_signal(self.feed.snapshot())
         return self.until(lambda snap: newest_signal(snap) != last)
 
-    def signal_emails(self) -> list[tuple[str, str]]:
-        return [mail for mail in self.notifier.sent if not mail[0].startswith(ALERT_SUBJECT)]
+    def signal_emails(self) -> list[tuple[str, int]]:
+        """The signals announced so far (no email exists any more: the name is kept for the many callers)."""
+        return list(self.announced)
 
 
 def make_settings(**values: Any) -> Settings:
@@ -235,10 +245,8 @@ def make_world(monkeypatch):
         cursor: int = 1400,
         *,
         candles: pd.DataFrame = UP,
-        notifier: notify.Notifier | None = None,
         replay: int = REPLAY,
         closed_hours: Callable[[float], bool] = lambda t: False,
-        executor: Any = None,
         **settings: Any,
     ) -> World:
         monkeypatch.setattr(live, "REPLAY", replay)
@@ -246,13 +254,9 @@ def make_world(monkeypatch):
         pc = FakeClock(clock.now + PC_AHEAD)
         timer = FakeClock(5000.0)
         source = FakeSource(candles, cursor, clock)
-        notifier = notify.MemoryNotifier() if notifier is None else notifier
-        feed = LiveFeed(
-            source, make_settings(**settings), notifier, clock=pc, timer=timer, closed_hours=closed_hours,
-            executor=executor,
-        )  # fmt: skip
+        feed = LiveFeed(source, make_settings(**settings), clock=pc, timer=timer, closed_hours=closed_hours)
         feeds.append(feed)
-        return World(feed, source, clock, pc, timer, notifier)
+        return World(feed, source, clock, pc, timer)
 
     yield make
     for feed in feeds:
@@ -275,9 +279,6 @@ def log_times(snap: dict[str, Any]) -> list[int]:
 def newest_signal(snap: dict[str, Any]) -> int:
     return max((alert["id"] for alert in snap["alerts"] if alert["code"] in SIGNAL_CODES), default=0)
 
-
-def alert_subject(code: str, **values: object) -> str:
-    return ALERT_SUBJECT + notify.alert_text(code, **values)
 
 
 def bar(row: Any) -> dict[str, float | int | None]:
@@ -354,7 +355,7 @@ def test_before_the_first_answer_the_feed_is_starting_and_shows_no_price(make_wo
     assert snap["bars"] == {} and snap["log"] == [] and snap["alerts"] == [] and snap["reasons"] is None
     assert snap["today"] == {"total": 0, "buy": 0, "sell": 0}
     assert world.feed.candles("M15", 10) == []
-    assert world.source.calls == [] and world.notifier.sent == []
+    assert world.source.calls == [] and world.signal_emails() == []
     assert strict_json(snap) == snap
 
 
@@ -371,9 +372,8 @@ def test_the_first_load_replays_history_and_announces_nothing_from_it(make_world
     window_start = opens_at(world.source.cursor - REAL_REPLAY)
     assert len(times) > 30 and window_start <= min(times) < window_start + 6 * 3600
     assert max(times) == newest_close
-    # Exactly the "started" alert, and its email is the only one.
+    # Exactly the "started" alert.
     assert codes(snap) == ["started"]
-    assert [subject for subject, _ in world.notifier.sent] == [alert_subject("started")]
     assert world.signal_emails() == []
     assert world.source.calls == [1500]  # one request for the whole history
 
@@ -405,7 +405,7 @@ def test_the_poll_interval_is_never_shorter_than_half_a_second(make_world):
     assert world.poll() == 0.5
 
 
-def test_a_newly_closed_candle_with_a_signal_gives_one_alert_and_one_email(make_world):
+def test_a_newly_closed_candle_with_a_signal_gives_one_alert_and_one_announcement(make_world):
     world = make_world()
     world.poll()
     snap = world.until_signal()
@@ -421,23 +421,18 @@ def test_a_newly_closed_candle_with_a_signal_gives_one_alert_and_one_email(make_
     # This feed has no digest: the grade fixed for the signal is B "disabled" (Phase 8), never a guess.
     assert (row["grade"], row["grade_reason"], row["digest_id"]) == ("B", "disabled", None)
     assert row["outcome"] == {"kind": "valid"}
-    # Emailed: the fake mail server took it (the send returned), so "sent", stamped by the source's clock.
-    assert row["email"] == {"status": "sent", "reason": None, "at": world.clock.now}
+    assert "email" not in row  # nothing is emailed any more
 
     alert = snap["alerts"][0]
-    assert (alert["code"], alert["level"]) == ("signal_emailed", "ok")
+    assert (alert["code"], alert["level"]) == ("signal", "ok")
     assert "BUY" in alert["text"] and alert["time"] == world.clock.now  # stamped by the source's clock
     assert len([code for code in codes(snap) if code in SIGNAL_CODES]) == 1
 
-    ((subject, body),) = world.signal_emails()
-    assert "XAUUSD" in subject and " BUY " in subject and f"{row['entry']:.2f}" in subject
-    stop, target = (next(text for text in body.split("\n") if text.startswith(name)) for name in ("SL:", "TP:"))
-    assert f"−{row['sl_distance']:.2f}" in stop and f"{row['sl']:.2f}" in stop
-    assert f"+{row['tp_distance']:.2f}" in target and f"{row['tp']:.2f}" in target
-    assert notify.clock_text(row["expires_at"], 8) in body and "fake" in body
+    ((subject, at),) = world.signal_emails()
+    assert " BUY " in subject and f"{row['entry']:.2f}" in subject and at == row["time"]
 
 
-def test_a_sell_signal_email_has_the_signs_the_other_way_round(make_world):
+def test_a_sell_signal_has_the_signs_the_other_way_round(make_world):
     world = make_world(candles=DOWN)
     world.poll()
     snap = world.until_signal()
@@ -446,10 +441,8 @@ def test_a_sell_signal_email_has_the_signs_the_other_way_round(make_world):
     assert row["side"] == "SELL" and row["tp"] < row["zone_low"] < row["entry"] < row["zone_high"] < row["sl"]
     assert row["sl_distance"] == pytest.approx(row["sl"] - row["entry"])
     assert row["tp_distance"] == pytest.approx(row["entry"] - row["tp"])
-    ((subject, body),) = world.signal_emails()
+    ((subject, _),) = world.signal_emails()
     assert " SELL " in subject and "BUY" not in subject
-    stop, target = (next(text for text in body.split("\n") if text.startswith(name)) for name in ("SL:", "TP:"))
-    assert f"+{row['sl_distance']:.2f}" in stop and f"−{row['tp_distance']:.2f}" in target
     assert snap["today"]["sell"] >= 1 and snap["today"]["buy"] == 0
     assert "SELL" in snap["alerts"][0]["text"]
 
@@ -480,7 +473,7 @@ def test_polling_again_without_a_new_candle_decides_nothing(make_world, monkeypa
     assert after["now"] == before["now"] + 10  # only the clock and the price moved on
 
 
-def test_over_a_wave_every_sent_signal_is_emailed_exactly_once_and_nothing_else_is(make_world):
+def test_over_a_wave_every_sent_signal_is_announced_exactly_once_and_nothing_else_is(make_world):
     world = make_world()
     world.poll()
     loaded_at = world.clock.now
@@ -500,13 +493,15 @@ def test_over_a_wave_every_sent_signal_is_emailed_exactly_once_and_nothing_else_
     assert [row["run"] for row in new_rows][:3] == [new_rows[0]["run"] + i for i in range(3)]
 
 
-def test_without_email_a_signal_is_still_announced_in_the_page(make_world):
-    world = make_world(notifier=notify.NullNotifier())
+def test_there_is_no_email_path_and_a_signal_is_announced_in_the_page(make_world):
+    world = make_world()
+    for name in ("_email", "_deliver", "send_test_email", "_note_email", "_notifier", "_executor"):
+        assert not hasattr(world.feed, name)
+    assert not hasattr(notify, "SmtpNotifier") and not hasattr(notify, "make_notifier")
     world.poll()
     snap = world.until_signal()
-    assert snap["email"] is False
-    assert snap["alerts"][0]["code"] == "signal" and "signal_emailed" not in codes(snap)
-    assert snap["card"]["kind"] == "signal"
+    assert "email" not in snap and not any("email" in code for code in codes(snap))
+    assert snap["alerts"][0]["code"] == "signal" and snap["card"]["kind"] == "signal"
 
 
 def test_two_candles_closed_between_cycles_are_both_decided_without_a_reload(make_world):
@@ -575,7 +570,7 @@ def test_a_failed_fetch_keeps_the_last_real_price_and_the_feed_goes_late_then_do
     tick = world.feed.tick()
     assert tick["feed"] == "down" and tick["bars"] == {}
     assert (tick["price"], tick["bid"], tick["ask"]) == (good["price"], good["bid"], good["ask"])
-    assert tick["card"] == {"kind": "feed_down", "last_price": good["price"], "last_time": quote_time, "age": 60.0, "emailed": False}
+    assert tick["card"] == {"kind": "feed_down", "last_price": good["price"], "last_time": quote_time, "age": 60.0}
     assert tick["now"] == quote_time + 60  # the source's time carried on by the stopwatch, not the PC's
     assert strict_json(tick) == tick
 
@@ -587,27 +582,8 @@ def test_a_failed_fetch_keeps_the_last_real_price_and_the_feed_goes_late_then_do
     assert snap["alerts"][0]["level"] == "down" and "60" in snap["alerts"][0]["text"]
 
 
-def test_the_feed_down_email_waits_for_alert_after_seconds_and_goes_out_once(make_world):
-    world = make_world()
-    world.poll()
-    start = world.timer.now
-    world.source.error = DataSourceError("no route to host")
-    sent = world.notifier.sent
-
-    for seconds in (60, 120, 299.5):
-        world.timer.now = start + seconds
-        world.poll()
-    assert world.feed.tick()["feed"] == "down" and len(sent) == 1  # only the "started" email so far
-
-    for seconds in (300, 305, 600):
-        world.timer.now = start + seconds
-        world.poll()
-    assert [subject for subject, _ in sent] == [alert_subject("started"), alert_subject("feed_down", seconds=300)]
-    assert codes(world.feed.snapshot()) == ["feed_down", "started"]
-
-
-@pytest.mark.parametrize(("outage", "emailed"), [(100, False), (400, True)])
-def test_recovery_is_announced_and_emailed_only_if_the_down_email_went_out(make_world, outage, emailed):
+@pytest.mark.parametrize("outage", [100, 400])
+def test_recovery_is_announced_on_the_page(make_world, outage):
     world = make_world()
     world.poll()
     world.source.error = DataSourceError("no route to host")
@@ -621,13 +597,6 @@ def test_recovery_is_announced_and_emailed_only_if_the_down_email_went_out(make_
     snap = world.feed.snapshot()
     assert snap["feed"] == "ok" and snap["age"] == 0 and snap["bars"] and snap["card"]["kind"] != "feed_down"
     assert codes(snap) == ["feed_back", "feed_down", "started"] and snap["alerts"][0]["level"] == "ok"
-    subjects = [subject for subject, _ in world.notifier.sent]
-    if emailed:
-        assert subjects == [
-            alert_subject("started"), alert_subject("feed_down", seconds=outage), alert_subject("feed_back"),
-        ]  # fmt: skip
-    else:
-        assert subjects == [alert_subject("started")]
 
 
 def test_a_second_outage_is_announced_again(make_world):
@@ -641,7 +610,6 @@ def test_a_second_outage_is_announced_again(make_world):
         world.pass_seconds(2)
         world.poll()
     assert codes(world.feed.snapshot()) == ["feed_back", "feed_down", "feed_back", "feed_down", "started"]
-    assert len(world.notifier.sent) == 5  # started, and down and back for each outage
 
 
 def test_a_source_that_keeps_repeating_the_identical_answer_goes_down_too(make_world):
@@ -691,10 +659,10 @@ def test_a_source_that_never_answers_goes_from_starting_to_down_without_a_price(
         world.poll()
         assert world.feed.tick()["feed"] == status
     tick = world.feed.tick()
-    assert tick["card"] == {"kind": "feed_down", "last_price": None, "last_time": None, "age": 60.0, "emailed": False}
+    assert tick["card"] == {"kind": "feed_down", "last_price": None, "last_time": None, "age": 60.0}
     assert (tick["price"], tick["bid"], tick["ask"], tick["bars"]) == (None, None, None, {})
     assert tick["now"] == world.pc.now  # no time from the source yet: the PC clock is all there is
-    assert strict_json(world.feed.snapshot())["log"] == [] and world.notifier.sent == []
+    assert strict_json(world.feed.snapshot())["log"] == [] and world.signal_emails() == []
 
     world.source.error = None
     world.poll()
@@ -727,7 +695,7 @@ def test_no_signal_is_decided_while_the_feed_is_down_and_a_still_valid_one_is_an
     world.poll()
     back = world.feed.snapshot()
     assert back["log"][0]["time"] == opens_at(target - 1) and back["card"]["kind"] == "signal"
-    assert codes(back)[:3] == ["signal_emailed", "feed_back", "feed_down"]
+    assert codes(back)[:3] == ["signal", "feed_back", "feed_down"]
     assert len(world.signal_emails()) == emails + 1
 
 
@@ -850,9 +818,7 @@ def test_the_started_alert_is_stamped_by_the_sources_clock_like_every_other(make
     world = make_world()
     world.poll()
     (started,) = world.feed.snapshot()["alerts"]
-    ((_, body),) = world.notifier.sent
     assert started["time"] == world.clock.now
-    assert notify.clock_text(world.clock.now, 8) in body
 
 
 # --- market hours and the H1 filter ----------------------------------------------------------
@@ -910,7 +876,7 @@ def test_a_sell_against_the_h1_trend_is_blocked_with_htf_conflict_and_not_sent(m
     assert card["score"] <= -3 and card["h1_score"] > -1  # M15 says sell, H1 does not agree
     assert snap["reasons"]["blocked"] == "HTF_CONFLICT" and snap["reasons"]["h1_score"] == card["h1_score"]
     assert card["candle_close"] == opens_at(world.source.cursor - 1)
-    # The blocked candle is not in the log, and no email went out beyond those of the signals that were sent.
+    # The blocked candle is not in the log, and nothing was announced beyond the signals that were sent.
     sent_since_load = [row for row in snap["log"] if row["time"] > loaded_at]
     assert all(row["time"] < card["candle_close"] for row in snap["log"])
     assert len(world.signal_emails()) == len(sent_since_load)
@@ -996,7 +962,7 @@ def test_a_gap_reloads_the_history_and_only_the_newest_signal_is_announced(make_
     world.poll()
     snap = world.feed.snapshot()
     assert world.source.calls[-2:] == [live.TAIL, HISTORY]  # the tail was tried, then everything asked again
-    assert codes(snap)[:2] == ["signal_emailed", "reloaded"] and snap["alerts"][1]["level"] == "warn"
+    assert codes(snap)[:2] == ["signal", "reloaded"] and snap["alerts"][1]["level"] == "warn"
     missed = [row for row in snap["log"] if row["time"] > before["log"][0]["time"]]
     assert len(missed) == 2 and missed[0]["time"] == opens_at(target - 1)  # two signals came in the gap
     new_emails = world.signal_emails()[emails:]
@@ -1018,7 +984,7 @@ def test_after_a_gap_a_signal_from_the_candle_before_the_newest_is_announced_whi
     # it is on the card, and it is announced exactly as it would be without the reload.
     assert snap["card"]["kind"] == "signal" and snap["card"]["time"] == snap["log"][0]["time"]
     assert snap["card"]["expires_at"] - world.clock.now > 800
-    assert codes(snap)[:2] == ["signal_emailed", "reloaded"] and newest_signal(snap) != newest_signal(before)
+    assert codes(snap)[:2] == ["signal", "reloaded"] and newest_signal(snap) != newest_signal(before)
     new_emails = world.signal_emails()[emails:]
     assert len(new_emails) == 1 and f"{snap['card']['entry']:.2f}" in new_emails[0][0]
     # Older signals from the gap have run out: they are in the log, and nobody is told about them now.
@@ -1058,7 +1024,7 @@ def test_snapshot_and_tick_have_the_shape_docs_web_md_promises(make_world):
     assert {key: snap[key] for key in TICK_KEYS} == tick
     assert (snap["symbol"], snap["timeframe"]) == ("XAUUSD", "M15")
     assert snap["source"] == {"name": "fake", "symbol": "XAUTEST"}
-    assert snap["email"] is True and snap["utc_offset_hours"] == 8
+    assert "email" not in snap and snap["utc_offset_hours"] == 8
     assert tick["poll_seconds"] == snap["poll_seconds"] == 2.0
     # Plan: every signal is "experimental" until a backtest exists, and the news filter is not applied yet.
     assert snap["rules"] == {
@@ -1224,82 +1190,6 @@ def test_todays_counts_follow_the_configured_offset(make_world):
     midnight = int(snap["now"]) // 86400 * 86400
     expected = sum(row["time"] >= midnight for row in snap["log"])
     assert snap["utc_offset_hours"] == 0 and snap["today"]["total"] == expected > 5
-
-
-# --- email that fails or is slow ----------------------------------------------------------------------
-
-
-def test_a_failing_notifier_gives_the_email_failed_alert_and_never_an_exception_out_of_poll(make_world):
-    world = make_world(notifier=notify.MemoryNotifier(fail=True))
-    assert world.poll() == 2.0  # the "started" email failed; the cycle did not
-    snap = world.feed.snapshot()
-    assert codes(snap) == ["email_failed", "started"] and snap["alerts"][0]["level"] == "warn"
-
-    snap = world.until_signal()
-    # The signal is on the page, and the page says its email did not go out (never "emailed").
-    assert codes(snap)[:2] == ["email_failed", "signal_email_failed"]
-    assert snap["feed"] == "ok" and snap["card"]["kind"] == "signal" and world.notifier.sent == []
-    assert snap["card"]["email"]["status"] == "failed" and snap["card"]["email"]["reason"] == "NotifyError"
-
-    world.source.error = DataSourceError("gone")
-    world.pass_seconds(400)
-    assert world.poll() == 2.0  # the feed-down email fails as well, quietly
-    assert codes(world.feed.snapshot())[:2] == ["email_failed", "feed_down"]
-
-
-class HeldExecutor:
-    """Keeps what is submitted until the test runs it, like a mail thread that is busy."""
-
-    def __init__(self) -> None:
-        self.held: list[tuple[Callable[..., Any], tuple[Any, ...]]] = []
-
-    def submit(self, function: Callable[..., Any], *args: Any) -> None:
-        self.held.append((function, args))
-
-    def run_all(self) -> None:
-        while self.held:
-            function, args = self.held.pop(0)
-            function(*args)
-
-
-def test_with_an_executor_a_cycle_hands_its_email_over_and_does_not_wait_for_the_mail_server(make_world):
-    executor = HeldExecutor()
-    world = make_world(executor=executor)
-    world.poll()
-    snap = world.until_signal()
-    assert world.notifier.sent == [] and len(executor.held) == 2  # "started" and the signal are queued
-    # Not sent yet: announced on the page, the email still on its way.
-    assert codes(snap)[0] == "signal_pending" and snap["card"]["email"]["status"] == "pending"
-
-    executor.run_all()
-    assert [subject.startswith(ALERT_SUBJECT) for subject, _ in world.notifier.sent] == [True, False]
-    snap = world.feed.snapshot()
-    assert codes(snap)[0] == "signal_emailed" and snap["card"]["email"]["status"] == "sent"
-    assert len([code for code in codes(snap) if code in SIGNAL_CODES]) == 1
-
-
-def test_an_email_that_fails_later_on_the_executor_still_raises_the_alert(make_world):
-    executor = HeldExecutor()
-    world = make_world(executor=executor, notifier=notify.MemoryNotifier(fail=True))
-    world.poll()
-    assert codes(world.feed.snapshot()) == ["started"]
-    executor.run_all()
-    assert codes(world.feed.snapshot()) == ["email_failed", "started"]
-    assert "NotifyError" in world.feed.snapshot()["alerts"][0]["text"]  # the kind of failure, never the reply
-
-
-def test_the_test_email_reports_whether_it_went_out(make_world):
-    working = make_world()
-    assert working.feed.send_test_email() is True
-    assert working.notifier.sent[-1][0] == alert_subject("email_test")
-    assert codes(working.feed.snapshot()) == ["email_test"]
-
-    failing = make_world(notifier=notify.MemoryNotifier(fail=True))
-    assert failing.feed.send_test_email() is False
-    assert codes(failing.feed.snapshot()) == ["email_failed"]
-
-    without = make_world(notifier=notify.NullNotifier())
-    assert without.feed.send_test_email() is False and without.feed.snapshot()["alerts"] == []
 
 
 # --- health and the loop ---------------------------------------------------------------------------------
@@ -1522,18 +1412,6 @@ def test_a_price_that_is_repeated_unchanged_takes_the_feed_down_although_candles
     assert len(world.signal_emails()) == emails  # a signal held back is not sent late
 
 
-def test_any_error_out_of_the_notifier_gives_the_email_failed_alert(make_world):
-    class Broken(notify.MemoryNotifier):
-        def send(self, subject: str, body: str) -> None:
-            raise UnicodeEncodeError("ascii", "нууц", 0, 4, "ordinal not in range(128)")
-
-    world = make_world(notifier=Broken())
-    world.poll()  # the "started" email fails in a way no NotifyError describes
-    assert codes(world.feed.snapshot())[0] == "email_failed"
-    assert world.feed.send_test_email() is False
-    assert codes(world.feed.snapshot())[:2] == ["email_failed", "email_failed"]
-
-
 # --- findings of the independent review ----------------------------------------------------------------
 
 
@@ -1557,8 +1435,8 @@ def test_a_hole_in_the_sources_own_history_is_said_once_and_does_not_reload_ever
 def test_a_reload_while_the_feed_is_down_does_not_rewrite_a_signal_that_was_already_sent(make_world):
     world = make_world()
     world.poll()
-    world.walk_to(1402)  # a BUY is decided, announced and emailed
-    assert codes(world.feed.snapshot())[0] == "signal_emailed"
+    world.walk_to(1402)  # a BUY is decided and announced
+    assert codes(world.feed.snapshot())[0] == "signal"
     sent = world.feed.snapshot()["log"][0]
     emails = len(world.signal_emails())
     world.close_candles()  # the next candle proposes the same side: a duplicate, nothing is sent
@@ -1613,10 +1491,10 @@ def test_an_error_between_two_cycles_does_not_end_the_loop(make_world, caplog):
 
 
 def sent_then_duplicate(world: World) -> tuple[dict[str, Any], int]:
-    """A BUY decided, announced and emailed on row 1400; row 1401 after it is a DUPLICATE."""
+    """A BUY decided and announced on row 1400; row 1401 after it is a DUPLICATE."""
     world.poll()
     world.walk_to(1402)
-    assert codes(world.feed.snapshot())[0] == "signal_emailed"
+    assert codes(world.feed.snapshot())[0] == "signal"
     sent = world.feed.snapshot()["log"][0]
     assert sent["time"] == opens_at(1401)
     world.close_candles()
@@ -2141,7 +2019,7 @@ def test_a_first_answer_without_candles_is_a_failed_cycle_and_the_feed_starts_wi
     assert world.poll() == 2.0  # a failed cycle, not an exception out of the loop
     snap = world.feed.snapshot()
     assert snap["feed"] == "starting" and snap["card"] == {"kind": "starting"} and snap["price"] is None
-    assert world.feed.frame() is None and snap["alerts"] == [] and world.notifier.sent == []
+    assert world.feed.frame() is None and snap["alerts"] == [] and world.signal_emails() == []
 
     world.source.no_candles = None
     world.pass_seconds(2)
@@ -2282,9 +2160,8 @@ def test_without_a_news_filter_every_journal_row_carries_an_unknown_news_context
     pc, timer = FakeClock(clock.now + PC_AHEAD), FakeClock(5000.0)
     source = FakeSource(UP, 1400, clock)
     spy = SpyJournal()
-    feed = LiveFeed(source, make_settings(), notify.MemoryNotifier(), clock=pc, timer=timer,
-                    closed_hours=lambda t: False, journal=spy)  # fmt: skip
-    world = World(feed, source, clock, pc, timer, feed._notifier)
+    feed = LiveFeed(source, make_settings(), clock=pc, timer=timer, closed_hours=lambda t: False, journal=spy)
+    world = World(feed, source, clock, pc, timer)
     try:
         world.poll()
         world.until_signal()
@@ -2297,8 +2174,6 @@ def test_without_a_news_filter_every_journal_row_carries_an_unknown_news_context
         for row in by_origin["live"]:  # decided now, with no filter and no calendar in this process
             assert row[3] == {**unknown, "news_mode": "off", "news_calendar": "off"}
         # The context is an extra: the announced signals are exactly the journaled live rows.
-        assert [row[0].result.signal_time for row in by_origin["live"]] == [
-            alert_row["time"] for alert_row in feed.snapshot()["log"] if alert_row["email"] is not None
-        ]
+        assert [row[0].result.signal_time for row in by_origin["live"]] == [at for _, at in world.announced]
     finally:
         feed.close()

@@ -228,9 +228,8 @@ def test_e1_never_reaches_notifications_the_card_or_the_markers(tmp_path, monkey
     clock = FakeClock(opens_at(cursor - 1) + 3)
     source = FakeSource(UP, cursor, clock)
     t = jr.Tracker(jr.Journal(tmp_path / "signals.db"), source, cost_usd=0.30, sleep=lambda s: None, clock=lambda: 0.0)
-    notifier = live.notify.MemoryNotifier()
     feed = LiveFeed(
-        source, make_settings(history_candles=1300), notifier, clock=FakeClock(clock.now),
+        source, make_settings(history_candles=1300), clock=FakeClock(clock.now),
         timer=FakeClock(5000.0), closed_hours=lambda t: False, journal=t,
     )  # fmt: skip
     feed.poll()
@@ -246,9 +245,9 @@ def test_e1_never_reaches_notifications_the_card_or_the_markers(tmp_path, monkey
     counted = t.journal.shadow_rows("E1")
     assert counted and all(r["origin"] == jr.ORIGIN_LIVE for r in counted)  # E1 was worked out on live signals
     assert all(r["sh_state"] is not None for r in counted)
-    assert notifier.sent  # the live signals were announced, as always
-    for subject, body in notifier.sent:
-        assert "E1" not in subject + body and "3.0 ATR" not in subject + body
+    alerts = [a["text"] for a in feed.snapshot()["alerts"] if a["code"] == "signal"]
+    assert alerts  # the live signals were announced, as always
+    assert not any("E1" in text or "3.0 ATR" in text for text in alerts)
     for text in snapshots:  # the card, the log and the markers come from the snapshot
         assert not any(mark in text for mark in E1_MARKS)
     # The announced levels are the live rule's: TP 2.0 x ATR, never 3.0.

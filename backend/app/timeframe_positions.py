@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 COLUMNS = ["time", "open", "high", "low", "close"]
 HISTORY = 1500  # Six bounded indicator windows. Accepted positions and their checkpoint are durable.
 DISPLAY_ROWS = 200
+ANNOUNCED_TIMEFRAMES = ("M1", "M5", "M30")  # announced beside the live M15 rule (2026-12-16)
 PUBLISH_GRACE = 15  # The final flag of some larger exchange candles arrives after the minute candle.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS candles (
@@ -88,6 +89,7 @@ class TimeframePositions:
         feed: tuple[str, str], *, cost_usd: float, news: NewsFilter,
         feed_status: Callable[[], str], model_path: str | Path | None = None,
         selective_only: bool = False, on_selected: Callable[[dict[str, Any]], None] | None = None,
+        on_position: Callable[[dict[str, Any]], None] | None = None,
         fetch_history: Callable[[str, int, int], pd.DataFrame] | None = None,
     ) -> None:
         self.chart, self.now, self.feed = chart, now, feed
@@ -96,6 +98,8 @@ class TimeframePositions:
         self.projection_history = ProjectionHistory(fetch_history, feed, journal.with_suffix(".projection.sqlite3"))
         self.cost_usd, self.news, self.feed_status = cost_usd, news, feed_status
         self.selective_only, self.on_selected = selective_only, on_selected
+        # The usual mode (not selective-only): each new M1/M5/M30 plan of this account is announced through it.
+        self.on_position = on_position
         self._model = selective.load_model(model_path, *feed) if model_path is not None else None
         self._worker = threading.Lock()
         self._lock = threading.Lock()
@@ -508,6 +512,25 @@ class TimeframePositions:
                             self.on_selected({**row, "source": self.feed[0], "source_symbol": self.feed[1]})
                         except Exception:
                             log.exception("could not notify the admitted selective signal")
+            elif self.on_position:
+                self._announce_new(rows)
+
+    def _announce_new(self, rows: list[dict[str, Any]]) -> None:
+        """Hand each plan proposed in this refresh on an announced interval (M1, M5, M30) to ``on_position``.
+
+        Only plans of candles that closed after this process started and less than 60 s ago, while the
+        feed is ok; the receiver drops repeats. M15 is announced by the live feed's own rule."""
+        now = self.now()
+        for row in rows:
+            at = row.get("signal_time")
+            if (row.get("timeframe") not in ANNOUNCED_TIMEFRAMES or at is None or self._started is None
+                    or at < self._started
+                    or not 0 <= now - at < 60 or self.feed_status() != "ok"):
+                continue
+            try:
+                self.on_position({**row, "source": self.feed[0], "source_symbol": self.feed[1]})
+            except Exception:
+                log.exception("could not announce the new paper plan")
 
     @staticmethod
     def _forecast(tf: str, bars: pd.DataFrame, now: int, *, four_hour: bool = False) -> dict[str, Any]:

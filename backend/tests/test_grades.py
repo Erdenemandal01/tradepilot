@@ -2,7 +2,7 @@
 
 - journal schema 4: a backup first, one transaction, legacy rows B 'before_phase8', idempotent;
 - a stored grade is never changed by a later digest or a second write;
-- the live feed's card, log, alert, email, the journal row and /api/outcomes carry the same value;
+- the live feed's card, log, alert, the journal row and /api/outcomes carry the same value;
 - after a restart the replayed log shows the stored grade, not a new one;
 - the grade never changes anything else (decisions with and without a digest are identical);
 - the Gemini key (a sentinel) never appears in any answer of the web app.
@@ -21,7 +21,7 @@ import pytest
 from pydantic import SecretStr
 
 from backend.app import journal as jr
-from backend.app import live, notify
+from backend.app import live
 from backend.app.config import Settings
 from backend.app.core.signal import BUY, SELL
 from backend.app.live import LiveFeed
@@ -211,22 +211,21 @@ class FakeDigest:
                 "error_reason": None, "id": "dg-test"}  # fmt: skip
 
 
-def world(tmp_path, monkeypatch, digest: Any, *, cursor: int = 1400, notifier=None, name: str = "signals.db"):
+def world(tmp_path, monkeypatch, digest: Any, *, cursor: int = 1400, name: str = "signals.db"):
     monkeypatch.setattr(live, "REPLAY", 60)
     clock = FakeClock(opens_at(cursor - 1) + 3)
     pc = FakeClock(clock.now + PC_AHEAD)
     timer = FakeClock(5000.0)
     source = FakeSource(UP, cursor, clock)
     t = jr.Tracker(jr.Journal(tmp_path / name), source, cost_usd=0.30, sleep=lambda s: None)
-    notifier = notifier or notify.MemoryNotifier()
     feed = LiveFeed(
-        source, make_settings(history_candles=1300), notifier, clock=pc, timer=timer, closed_hours=lambda t: False,
+        source, make_settings(history_candles=1300), clock=pc, timer=timer, closed_hours=lambda t: False,
         journal=t, digest=digest,
     )  # fmt: skip
-    return World(feed, source, clock, pc, timer, notifier), t
+    return World(feed, source, clock, pc, timer), t
 
 
-def test_the_card_log_alert_email_journal_and_outcomes_carry_the_same_stored_grade(tmp_path, monkeypatch):
+def test_the_card_log_alert_journal_and_outcomes_carry_the_same_stored_grade(tmp_path, monkeypatch):
     calls: list = []
     w, t = world(tmp_path, monkeypatch, FakeDigest("bullish", calls))
     w.poll()
@@ -236,8 +235,6 @@ def test_the_card_log_alert_email_journal_and_outcomes_carry_the_same_stored_gra
     assert (card["grade"], card["grade_reason"], card["digest_id"]) == ("A", "agrees", "dg-test")
     assert (row["grade"], row["grade_reason"]) == ("A", "agrees")
     assert "A зэрэглэл" in snap["alerts"][0]["text"]
-    (subject, body), = [m for m in w.notifier.sent if "зэрэглэл" in m[0]]
-    assert " · A зэрэглэл · " in subject and "Зэрэглэл A: AI мэдээний чиглэл дохиотой нийцсэн." in body
     stored = [r for r in t.journal.rows() if r["origin"] == jr.ORIGIN_LIVE][-1]
     assert (stored["grade"], stored["grade_reason"], stored["digest_id"]) == ("A", "agrees", "dg-test")
     assert stored["graded_at"] == calls[-1][1]  # graded once, at the moment it was decided

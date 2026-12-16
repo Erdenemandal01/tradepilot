@@ -17,6 +17,11 @@ broker connection.
 Signal quality is not promised. It is measured, by backtest and by the live
 signal log.
 
+> **2026-12-16, the owner's request:** e-mail was removed (no SMTP notifier, settings, test route or
+> button). Signals and system alerts reach the owner on the page and as browser notifications. Each
+> new M1 / M5 / M30 plan of the chart paper account is announced the same way beside the M15 rule.
+> The e-mail lines below are history.
+
 ## 2. Scope of v1
 
 In:

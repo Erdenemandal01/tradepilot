@@ -519,7 +519,7 @@ def feed_with_journal(path, cursor: int = 1400) -> tuple[LiveFeed, FakeSource, F
     source = FakeSource(UP, cursor, clock)
     t = jr.Tracker(jr.Journal(path), source, cost_usd=0.30, sleep=lambda s: None)
     feed = LiveFeed(
-        source, make_settings(history_candles=1300), live.notify.MemoryNotifier(), clock=FakeClock(clock.now),
+        source, make_settings(history_candles=1300), clock=FakeClock(clock.now),
         timer=FakeClock(5000.0), closed_hours=lambda t: False, journal=t,
     )  # fmt: skip
     return feed, source, clock, t

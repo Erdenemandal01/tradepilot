@@ -13,7 +13,9 @@ price source --every 2 s--> LiveFeed (backend/app/live.py, one thread)
    newest 3 candles + quote, asked for in parallel
    -> laid over the 1500 M15 candles kept in memory (core/candles.merge)
    -> when a candle has closed: rule (core/signal) + filters (core/filters), once
-   -> new signal: alert in the page, browser notification, email if SMTP is set
+   -> new signal: alert in the page and a browser notification (no e-mail since 2026-12-16)
+   -> chart paper account (backend/app/timeframe_positions.py): a new M1 / M5 / M30 plan is
+      announced the same way (alert `timeframe_signal`, tick `timeframe_signal`)
    -> every cycle: one `tick` pushed to every open page (server-sent events)
 ```
 
@@ -39,8 +41,8 @@ the feed is down when either half stands still: a live price over candles
 that stopped coming, or candles that keep closing under a price that is
 repeated unchanged. While down the page shows the feed-down card; a candle
 that closes then is decided but stopped as `STALE_FEED`, and is not sent
-later. After 5 minutes (`TRADEPILOT_ALERT_AFTER_SECONDS`) an email alert goes
-out, and one more when the feed is back.
+later. The page lists `feed_down`, and `feed_back` when the feed is back. Nothing is
+e-mailed: the SMTP notifier was removed on 2026-12-16 at the owner's request.
 
 A candle is decided once. If candles were missed the whole history is
 reloaded, but only the candles that were not decided before are decided
@@ -247,7 +249,6 @@ no server than a half-read build); a missing page answers 404.
 | `GET /api/quote`, `/api/signal/latest`, `/api/signals?limit=` | parts of the snapshot |
 | `GET /api/news` | the economic calendar's snapshot, the news filter's recent decisions and the AI digest (Phase 8), see "News" |
 | `GET /api/stats` | the live rule's backtest rows and the live simulated outcomes of the announced signals and the same by grade (Phase 8), see "Statistics" |
-| `POST /api/notify/test` | sends a test email; 409 when SMTP is not configured |
 | `GET /api/outcomes?period=today\|7d\|30d\|all&side=BUY\|SELL\|all&origin=announced\|all&limit=1..200&before=<signal_time>:<id>` | the signal journal's simulated outcomes, see "Signal outcomes"; 422 for another period, side, origin or limit (`origin` defaults to `all`; no `limit`: every row, as before 2026-12-04); 400 `{"detail": {"code": "bad_cursor"}}` for a `before` that is not `<signal_time>:<id>` (see "Pages of rows") |
 | `GET /api/positions` | Long / Short paper positions for the current feed. Only BUY with score +5 or SELL with score −5 can reserve the single slot. The five checks are close vs EMA 200, EMA 20 vs EMA 50, MACD vs its signal line, MACD vs zero, and RSI (14) in the directional zone. An unfilled entry expires. A filled position reserves the slot until a TP or SL touch is confirmed from closed candles. Signals received while occupied are skipped. |
 | `GET /api/timeframe-positions?tf=<interval>` | Six-timeframe chart simulation. `overview` contains the six closed-candle studies. `analysis` contains the selected interval's five votes, direction and EMA points. `observed_at` is the processed M1 close. `current` identifies the shared occupied slot. `signals` contains the selected interval's most recent confirmations, newest first. `latest_signals` maps each of the six intervals to its latest event or null. M1/M5/M15/M30 can return paper position `rows`. H1/H4 return direction signals and empty position rows. |
@@ -282,8 +283,8 @@ poll_seconds   2.0   how often ticks come; the page calls the server lost after
                /api/state fails still has it.
 card           the signal card, one of:
   {kind: "starting"}
-  {kind: "feed_down", last_price, last_time, age, emailed}
-     last_time: the last price's own time; emailed: the feed-down email has gone out
+  {kind: "feed_down", last_price, last_time, age}
+     last_time: the last price's own time
   {kind: "signal", state: "valid" | "outside_zone", ...signal row}
   {kind: "hold" | "expired", candle_close, next_check, score, side, h1_score}
   {kind: "blocked", code, candle_close, next_check, score, side, h1_score, news}
@@ -296,7 +297,7 @@ Signal row: `time` (the candle's close), `side` (BUY / SELL), `entry`,
 `zone_low`, `zone_high`, `sl`, `tp`, `sl_distance`, `tp_distance` (positive
 amounts), `expires_at`, `valid_seconds`, `grade` ("A" | "B" | "C"), `grade_reason`,
 `digest_id` (the grade fixed when the signal was decided; see "The grade" under "News"),
-`run` (1 = first of a run of back-to-back signals of one side), `score`, `h1_score`, `email`, `news`.
+`run` (1 = first of a run of back-to-back signals of one side), `score`, `h1_score`, `news`.
 
 `news` is null unless the news filter touched the signal: `{mode, action, code,
 checked, event_id, event_name, revision, event_ids, window_start, window_end,
@@ -304,16 +305,13 @@ decided_at, dispatched_at}`. On a sent signal `action` is `"would_block"`
 (shadow mode, inside a window) or `"unavailable_allowed"` (enforce mode, the
 calendar unavailable, policy allow); on a blocked card `"blocked"` or `"held"`.
 
-`email` is `null` for a signal this server run did not announce (history
-replay, late), else `{status, reason, at}`: `status` `"pending"` while the
-message is on its way to the mail server, `"sent"` only after the SMTP send
-returned without an error (`at` = that moment by the source's clock),
-`"failed"` with `reason` = the kind of failure (an exception's class name such
-as `TimeoutError` or `SMTPAuthenticationError`; never an address, a password
-or the server's reply), `"not_configured"` without SMTP. The same status is
-kept in the journal (`email_status`, `email_reason`, `email_at`) and shown on
-the signal card («И-мэйл илгээгдсэн / илгээж байна / илгээгдсэнгүй /
-тохируулаагүй»).
+E-mail was removed on 2026-12-16: the row has no `email` field any more. The journal keeps its
+`email_status`, `email_reason` and `email_at` columns for the rows written before; new rows leave them empty.
+
+`timeframe_signal` (tick, not in selective-only mode): the newest M1 / M5 / M30 plan of the chart's
+paper account that was announced in this run and is still fresh (under 60 s old, not expired, feed ok),
+else null: `{timeframe, side, zone_low, zone_high, sl_distance, tp_distance, expires_at, time, selected: false}`.
+The page shows one browser notification per plan («XAUUSD · M5 · BUY дохио»). M15 keeps its own rule and card.
 
 ### Snapshot (`GET /api/state`): the tick plus
 
@@ -326,19 +324,15 @@ log       sent signals, newest first (up to 60): signal row + outcome
           (first level the feed's price reached, measured from the reference entry)
 today     {total, buy, sell}   signals since midnight of the display zone
 alerts    newest first: {id, time, level: "ok" | "warn" | "down", code, text}
-          codes: started, feed_down, feed_back, reloaded, history_gaps, email_failed,
-          email_test, signal (no SMTP), signal_pending (email on its way), signal_emailed
-          (the mail server took it), signal_email_failed, selected_signal (a verified paper plan
-          accepted on an entry timeframe), news_blocked (enforce: blocked in a
+          codes: started, feed_down, feed_back, reloaded, history_gaps, signal (a new M15 signal),
+          timeframe_signal (a new M1 / M5 / M30 paper plan, 2026-12-16), selected_signal (a verified
+          paper plan accepted on an entry timeframe, selective-only mode), news_blocked (enforce: blocked in a
           window, names the event), news_held (enforce, calendar unavailable, policy hold),
           news_unavailable (enforce, calendar unavailable, policy allow: sent with a warning),
-          news_shadow (shadow: inside a window, sent, recorded). A signal has ONE alert: its code and
-          text change from signal_pending to signal_emailed or signal_email_failed when the
-          send returns (same id). email_failed names the kind of failure. `text` is Mongolian,
-          ready to show.
-email     bool   whether SMTP is configured
+          news_shadow (shadow: inside a window, sent, recorded). A signal has ONE alert. `text` is
+          Mongolian, ready to show.
 utc_offset_hours  8
-alert_after_seconds  300   how long the feed is down before the email alert
+alert_after_seconds  300   kept for the page; nothing is e-mailed any more
 news      {mode: "off" | "shadow" | "enforce", unavailable_policy: "allow" | "hold",
            calendar: "disabled" | "loading" | "ready" | "stale" | "error", provider,
            unavailable: bool, active_window: null | {start, end, events: [...]},
@@ -2673,7 +2667,7 @@ words; a horizontal scrolling row under 860 px) links the screens:
 | `#history` | «Дохионы түүх» | the journal's simulated outcomes, the row dialog, the reference log fold |
 | `#research` | «Судалгаа» | backtest, E1, grades, the forecast's record, «Дохионы чанар» (S1, 2026-12-10) |
 | `#calendar` | «Календарь» | the economic calendar, the event dialog, the AI digest fold |
-| `#settings` | «Тохиргоо» | notifications and sound, MT5 Bid/Ask check, data status, alerts, test e-mail |
+| `#settings` | «Тохиргоо» | notifications and sound, MT5 Bid/Ask check, data status, alerts |
 
 Each screen is a `section[data-screen]` whose id is `screen-<name>` (never the
 hash itself, so the browser does not jump), with one h1 (`tabindex="-1"`) that
@@ -2794,12 +2788,10 @@ browser), «MT5 ханш тулгах» (the same form and `mt5-*` ids; the list
 readings loads when the screen opens; no MT5 or broker connection),
 «Өгөгдлийн төлөв» (from `/api/state` and `/api/news` only: the source and symbol
 with the signal and filter timeframes, the feed's state, the chart's candle
-stream, whether e-mail is configured, the calendar's provider, state and
+stream, the calendar's provider, state and
 sources, the news filter's mode, the AI digest's state, provider and model, and
 the build of the page and of the server; drawn while the screen shows),
-«Системийн мэдэгдэл» and «Бодит туршилтын и-мэйл илгээх» (visible only with SMTP
-configured; its label, title and a line under it say it sends a REAL e-mail;
-checks and tests never press it).
+«Системийн мэдэгдэл» (the test e-mail button was removed with e-mail on 2026-12-16).
 
 Requests. The panels ask the server themselves, from the page's one-second
 watchdog (no timer of their own, nothing while the page is hidden), each with a
@@ -2831,9 +2823,7 @@ Every answer is checked before anything is drawn from it (the snapshot, the
 candles, each outcomes page, the swing view, the backtest, the stats, the news,
 the marker groups, the MT5 list); one of another shape is a failure. The failed
 request is asked again after the server's `Retry-After` (5 s to 5 min) or 30 s.
-The test e-mail goes through the shared POST helper with the same 15 s limit; a
-200 whose body cannot be read, a time-out or a lost connection say that it is
-not known whether the e-mail went out. When the display zone changes, the chart
+When the display zone changes, the chart
 reloads (a load that was to start the view afresh and is still on its way is
 replaced by one that also starts afresh) and every panel with times is drawn
 again at once.

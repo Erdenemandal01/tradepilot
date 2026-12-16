@@ -1,6 +1,7 @@
 # TradePilot AI
 
-24/7 XAUUSD signal service: price feed -> signal engine -> email + web dashboard.
+24/7 XAUUSD signal service: price feed -> signal engine -> web dashboard and browser notifications.
+No e-mail: the SMTP notifier was removed on 2026-12-16 at the owner's request.
 Signals only. Full plan: docs/PLAN.md.
 
 ## Hard rules
@@ -74,13 +75,14 @@ Signals only. Full plan: docs/PLAN.md.
 - Times are UTC Unix seconds everywhere.
 - Lightweight Charts v5 API: chart.addSeries(CandlestickSeries, ...), createSeriesMarkers(...).
 - Chart selection (M1 to MN12, backend/app/chart.py) changes the view. Announced signals use M15
-  with the H1 filter. The chart paper account evaluates M1/M5/M15/M30 for entries with one slot per feed.
+  with the H1 filter; since 2026-12-16 each new M1 / M5 / M30 plan of the chart paper account is announced
+  too (page alert `timeframe_signal`, browser notification; never e-mailed, never an order). The chart paper account evaluates M1/M5/M15/M30 for entries with one slot per feed.
   M30/H1/H4 confirm the faster entries, and H1/H4 confirm M30. Longer candles require real shorter
   candles across the full bucket. A forecast is drawn only for a real prediction output.
 - The forecast (core/forecast.py, backend/app/forecast.py) is shown beside the signals and never
   creates, flips, blocks or grades one. It is shown only from a fitted model file and always with
   its measured walk-forward record; when that record is no better than the baseline, say so.
-- Web UI text is Mongolian (Cyrillic); the term is «дохио», never «сигнал» on the page or in the server's alert and e-mail texts (backend/app/notify.py). Look and layout:
+- Web UI text is Mongolian (Cyrillic); the term is «дохио», never «сигнал» on the page or in the server's alert texts (backend/app/notify.py). Look and layout:
   docs/PLAN.md section 11 «Five screens» (the owner's UI map, 2026-12-04; navy and blue since 2026-12-14) and docs/WEB.md
   «The page's layout and panels». Screens: #live «Шууд самбар» (default), #history «Дохионы түүх», #research
   «Судалгаа», #calendar «Календарь», #settings «Тохиргоо»; a section id is never its hash name. One chart, whose
@@ -106,7 +108,7 @@ Signals only. Full plan: docs/PLAN.md.
 - A failed request is never shown as empty or 0: with earlier data «Хуучирсан · сүүлд амжилттай HH:MM» plus
   «Дахин оролдох»; without data an error line plus «Дахин оролдох»; «Хоосон» only after a successful 0-row answer;
   answers are shape-checked; no interval is shown that the API does not give.
-- Tests and checks never press #email-test and never call /api/notify/test (it sends a real e-mail).
+- There is no e-mail path (removed 2026-12-16): no SMTP settings, no /api/notify/test, no #email-test.
 - The pages load nothing from other hosts (strict content security policy). Third-party
   browser code is kept in frontend/static/vendor with its licence. No inline scripts.
 - Server strings never go into innerHTML.

@@ -24,7 +24,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app import __version__, auth, live, main, notify
+from backend.app import __version__, auth, live, main
 from backend.app.config import Settings
 from backend.scripts import set_password
 from backend.tests.test_live import (
@@ -79,8 +79,8 @@ class FakeTime:
 
 
 class Site:
-    def __init__(self, app: Any, source: FakeSource, notifier: notify.Notifier, clock: FakeTime, frontend: Any) -> None:
-        self.app, self.source, self.notifier, self.clock, self.frontend = app, source, notifier, clock, frontend
+    def __init__(self, app: Any, source: FakeSource, clock: FakeTime, frontend: Any) -> None:
+        self.app, self.source, self.clock, self.frontend = app, source, clock, frontend
         self.feed = app.state.feed
         self.loaded = False
 
@@ -120,7 +120,7 @@ def site(tmp_path, monkeypatch):
     sites: list[Site] = []
 
     def make(
-        notifier: notify.Notifier | None = None, settings: Settings | None = None, cursor: int = FRIDAY, **values: Any
+        settings: Settings | None = None, cursor: int = FRIDAY, **values: Any
     ) -> Site:
         if settings is None:
             base = {
@@ -143,15 +143,14 @@ def site(tmp_path, monkeypatch):
             }
             settings = Settings(_env_file=None, **{**base, **values})
         source = FakeSource(UP, cursor, FakeClock(opens_at(cursor - 1) + 3))
-        notifier = notify.MemoryNotifier() if notifier is None else notifier
-        app = main.create_app(settings, source=source, notifier=notifier, run_feed=False)
-        sites.append(Site(app, source, notifier, clock, frontend))
+        app = main.create_app(settings, source=source, run_feed=False)
+        sites.append(Site(app, source, clock, frontend))
         return sites[-1]
 
     yield make
     for made in sites:
         if made.loaded:
-            with TestClient(made.app):  # start-up and shutdown: ends the app's email and quote threads
+            with TestClient(made.app):  # start-up and shutdown: ends the app's quote threads
                 pass
         made.feed.close()
 
@@ -219,7 +218,8 @@ def test_every_route_needs_a_session_except_the_documented_public_ones(site, mon
     listed = {(method.upper(), path) for path, item in s.app.openapi()["paths"].items() for method in item}
     assert listed <= {(method, re.sub(r":\w+\}", "}", path)) for method, path in routes}
     assert PUBLIC_ROUTES <= routes
-    assert {("GET", "/"), ("GET", "/api/state"), ("GET", "/api/stream"), ("POST", "/api/notify/test")} <= routes
+    assert {("GET", "/"), ("GET", "/api/state"), ("GET", "/api/stream"), ("POST", "/api/mt5-check")} <= routes
+    assert ("POST", "/api/notify/test") not in routes  # no e-mail any more (2026-12-16)
 
     for method, path in sorted(routes - PUBLIC_ROUTES):
         response = visitor.request(method, fill(path), follow_redirects=False)
@@ -229,7 +229,6 @@ def test_every_route_needs_a_session_except_the_documented_public_ones(site, mon
         else:
             assert response.status_code == 401, f"{method} {path} answered {response.status_code} without a session"
             assert method == "HEAD" or response.json() == {"detail": "login required"}
-    assert s.notifier.sent == []  # and nothing was done on the way
 
 
 def test_a_session_opens_every_route_that_was_closed(site):
@@ -262,7 +261,7 @@ def test_the_public_routes_answer_without_a_session(site):
     assert login(visitor, "wrong").json() == {"detail": "wrong password"}  # reached, and refused for the password
 
 
-def test_nothing_can_be_posted_but_login_logout_and_the_test_email(site):
+def test_nothing_can_be_posted_but_login_logout_and_the_mt5_check(site):
     # Signals only: no route sends, changes or closes an order, and none stores anything.
     reading = ("GET", "HEAD", "OPTIONS")
     changing = {(method, path) for method, path, _ in walk(site().app.routes) if method not in reading}
@@ -270,7 +269,6 @@ def test_nothing_can_be_posted_but_login_logout_and_the_test_email(site):
     assert changing == {
         ("POST", "/api/login"),
         ("POST", "/api/logout"),
-        ("POST", "/api/notify/test"),
         ("POST", "/api/mt5-check"),
     }
 
@@ -754,7 +752,7 @@ def test_state_is_the_feeds_snapshot_and_the_smaller_routes_are_parts_of_it(site
         "trained_at": None,
     }  # fmt: skip
     assert state["price"] == float(UP["open"].iloc[FRIDAY - 1])
-    assert state["source"] == {"name": "fake", "symbol": "XAUTEST"} and state["email"] is True
+    assert state["source"] == {"name": "fake", "symbol": "XAUTEST"} and "email" not in state
     assert 0 <= state["now"] - s.source.clock.now < 60  # the source's clock, carried on for the moments since
     assert state["card"]["kind"] == "signal" and len(state["log"]) >= 2 and state["market_closed"] is False
 
@@ -860,24 +858,6 @@ def test_candles_come_oldest_first_in_the_timeframe_and_number_asked_for(site):
     assert built["built_from"] == "M15" and built["gaps"] == 0 and len(built["bars"]) == 4
     assert [item["time"] % 2700 for item in built["bars"]] == [0, 0, 0, 0]
     assert [item["closed"] for item in built["bars"]][:3] == [True, True, True]
-
-
-def test_the_test_email_needs_smtp_and_says_whether_it_went_out(site):
-    without = site(notifier=notify.NullNotifier())
-    response = without.member().post("/api/notify/test")
-    assert response.status_code == 409 and without.member().get("/api/state").json()["email"] is False
-
-    working = site()
-    assert working.visitor().post("/api/notify/test").status_code == 401 and working.notifier.sent == []
-    assert working.member().post("/api/notify/test").json() == {"ok": True}
-    ((subject, _),) = working.notifier.sent
-    assert subject.endswith(notify.alert_text("email_test"))
-    assert working.member().get("/api/state").json()["alerts"][0]["code"] == "email_test"
-
-    failing = site(notifier=notify.MemoryNotifier(fail=True))
-    response = failing.member().post("/api/notify/test")
-    assert response.status_code == 200 and response.json() == {"ok": False}
-    assert failing.member().get("/api/state").json()["alerts"][0]["code"] == "email_failed"
 
 
 # --- the stream, part by part ----------------------------------------------------------------------

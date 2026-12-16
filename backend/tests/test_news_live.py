@@ -1,7 +1,7 @@
 """The news window in the live feed and on the site (Phase 5).
 
 Enforce mode: a signal inside a window gives no card, no browser
-notification, no email and no journal row as sent. Shadow mode: it is sent
+notification and no journal row as sent. Shadow mode: it is sent
 exactly as before and recorded. A late dispatch is checked at its own moment.
 The restart replay keeps what the live filter did and never uses a revision
 observed later. The calendar key never reaches a page, an answer or a log.
@@ -21,7 +21,7 @@ import pytest
 from pydantic import SecretStr
 
 from backend.app import journal as jr
-from backend.app import live, notify
+from backend.app import live
 from backend.app.core import filters as fl
 from backend.app.core import newswindow as nw
 from backend.app.datasource import http
@@ -49,7 +49,7 @@ START_CURSOR = 1400
 
 
 def build(tmp_path: Path, monkeypatch, *, mode: str = nw.OFF, policy: str = nw.ALLOW, events=(), name: str = "w",
-          notifier: notify.Notifier | None = None, cursor: int = START_CURSOR, calendar_at: float | None = None,
+          cursor: int = START_CURSOR, calendar_at: float | None = None,
           provider: FakeCalendar | None = None, refresh: bool = True):  # fmt: skip
     """A feed with journal, calendar (fake provider) and audit log, all in tmp_path / name."""
     monkeypatch.setattr(live, "REPLAY", 60)
@@ -71,12 +71,11 @@ def build(tmp_path: Path, monkeypatch, *, mode: str = nw.OFF, policy: str = nw.A
         calendar._clock = clock  # observed at calendar_at; from now on it runs with the source
     audit = NewsAudit(folder / "news.db", (source.name, source.symbol, "M15"))
     tracker = jr.Tracker(jr.Journal(folder / "signals.db"), source, cost_usd=0.30, sleep=lambda s: None)
-    notifier = notify.MemoryNotifier() if notifier is None else notifier
     feed = LiveFeed(
-        source, make_settings(history_candles=1300), notifier, clock=pc, timer=timer, closed_hours=lambda t: False,
+        source, make_settings(history_candles=1300), clock=pc, timer=timer, closed_hours=lambda t: False,
         journal=tracker, news=NewsFilter(calendar, mode, policy, audit),
     )  # fmt: skip
-    world = World(feed, source, clock, pc, timer, notifier)
+    world = World(feed, source, clock, pc, timer)
     world.tracker, world.audit, world.calendar = tracker, audit, calendar
     return world
 
@@ -115,7 +114,7 @@ def test_enforce_blocks_without_card_push_email_or_journal_row(tmp_path, monkeyp
     world.poll()
     world.walk_to(cursor)
     snap = world.feed.snapshot()
-    assert world.signal_emails() == []  # no email
+    assert world.signal_emails() == []  # not announced
     assert all(row["time"] != at for row in snap["log"])  # no signal row, so no browser notification
     assert snap["card"]["kind"] == "blocked" and snap["card"]["code"] == fl.NEWS_WINDOW
     assert snap["card"]["news"]["event_id"] == "NFP-1" and snap["card"]["news"]["action"] == "blocked"
@@ -138,8 +137,6 @@ def test_shadow_records_but_sends_exactly_as_before(tmp_path, monkeypatch, basel
     snap = world.feed.snapshot()
     (mail,) = world.signal_emails()
     assert mail[0] == subject  # the same signal, the same subject
-    assert "мэдээний цонхонд байна (Nonfarm Payrolls); shadow горим тул хаагаагүй" in mail[1]
-    assert "Мэдээний шүүлтүүр: shadow горим" in mail[1] and "Календарь: бэлэн" in mail[1]
     assert snap["card"]["kind"] == "signal" and snap["card"]["time"] == at
     assert snap["card"]["news"]["action"] == "would_block" and snap["card"]["news"]["revision"] == 1
     assert [row["signal_time"] for row in live_rows(world)] == [at]
@@ -228,7 +225,7 @@ def test_enforce_with_the_calendar_unavailable_follows_the_policy(tmp_path, monk
     assert snap["news"]["unavailable"] is True and snap["rules"]["calendar"] == "error"
     if sent:
         (mail,) = world.signal_emails()
-        assert mail[0] == subject and "мэдээний календарь бэлэн биш байсан; allow бодлогоор илгээв" in mail[1]
+        assert mail[0] == subject
         assert snap["card"]["news"]["action"] == "unavailable_allowed"
         assert "news_unavailable" in [a["code"] for a in snap["alerts"]]
         assert [r["signal_time"] for r in live_rows(world)] == [at]

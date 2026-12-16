@@ -261,7 +261,7 @@ def test_quality_body_has_the_documented_shape(site):  # noqa: F811
     assert isinstance(body["started_at"], float)  # written by the tracker on its first run with schema 5
 
 
-def test_state_stats_alerts_and_emails_never_carry_s1(site):  # noqa: F811
+def test_state_stats_and_alerts_never_carry_s1(site):  # noqa: F811
     s = site()
     s.load()
     journal: jr.Journal = s.app.state.journal
@@ -277,8 +277,6 @@ def test_state_stats_alerts_and_emails_never_carry_s1(site):  # noqa: F811
     assert not keys_of(outcomes) & {"s1", "S1", "selection", "swing_rep_index"}  # outcomes rows carry no S1 mark
     snap = s.feed.snapshot()
     assert not any(word in alert["text"] for alert in snap["alerts"] for word in S1_WORDS)
-    for subject, text in s.notifier.sent:
-        assert not any(word in subject or word in text for word in S1_WORDS)
 
 
 # --- the news context the feed journals ----------------------------------------------------------------

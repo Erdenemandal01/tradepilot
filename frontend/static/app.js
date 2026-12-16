@@ -81,6 +81,7 @@
     notify: 'tradepilot.notify',
     sound: 'tradepilot.sound',
     signal: 'tradepilot.lastSignal',
+    plan: 'tradepilot.lastPlan', // the newest M1/M5/M30 signal announced in any tab (tick.timeframe_signal)
     broken: 'tradepilot.notifyBroken', // '1': this browser granted notifications and could not show one
     tf: 'tradepilot.chart.timeframe',
     favorites: 'tradepilot.chart.favorites',
@@ -327,6 +328,7 @@
     interacted: false,
     baseline: false,
     lastSignal: 0,
+    lastPlan: 0, // the newest M1/M5/M30 signal seen (tick.timeframe_signal), apart from the M15 log
     lastAlert: 0,
     audio: null,
     titleBase: document.title,
@@ -903,7 +905,6 @@
     safe(renderAlerts);
     safe(renderReasons);
     safe(renderRules);
-    safe(renderEmail);
     safe(renderForecastEval);
     safe(renderDataStatus);
   }
@@ -1436,42 +1437,6 @@
 
   // -------------------------------------------------------------- signal card
 
-  /* Why an email did not go out, from the kind of failure the server kept (never an address). */
-  function emailReasonText(reason) {
-    if (typeof reason !== 'string' || reason === '') {
-      return 'шалтгаан тодорхойгүй';
-    }
-    if (/timeout/i.test(reason)) {
-      return 'мэйл сервер хугацаандаа хариу өгсөнгүй';
-    }
-    if (reason === 'SMTPAuthenticationError') {
-      return 'мэйл сервер нэвтрэлтийг хүлээж авсангүй (хэрэглэгч, нууц үгийг шалгана уу)';
-    }
-    if (/^SMTP/.test(reason)) {
-      return 'мэйл сервер татгалзсан (' + reason + ')';
-    }
-    return 'алдаа: ' + reason;
-  }
-
-  /* The signal card's email chip: sent only after the mail server took it (docs/WEB.md). */
-  function emailChip(email) {
-    if (!email || typeof email !== 'object') {
-      return null;
-    }
-    switch (email.status) {
-      case 'sent':
-        return chipNode('И-мэйл илгээгдсэн', '', 'check', 'Мэйл сервер хүлээн авсан.');
-      case 'pending':
-        return chipNode('И-мэйл илгээж байна', '', 'clock', 'Мэйл сервер хариу өгөхийг хүлээж байна.');
-      case 'failed':
-        return chipNode('И-мэйл илгээгдсэнгүй', 'warn', 'warn', emailReasonText(email.reason));
-      case 'not_configured':
-        return chipNode('И-мэйл тохируулаагүй', '', null, 'Дохио зөвхөн энэ хуудсанд, хөтчийн мэдэгдлээр гарна.');
-      default:
-        return null;
-    }
-  }
-
   function chipNode(text, variant, iconName, title) {
     const chip = el('div', variant ? 'chip chip-' + variant : 'chip');
     if (iconName) {
@@ -1598,10 +1563,6 @@
       chips.appendChild(gradeChip(card));
       if (experimental()) {
         chips.appendChild(chipNode('Туршилтын дохио', 'warn'));
-      }
-      const mail = emailChip(card.email);
-      if (mail) {
-        chips.appendChild(mail);
       }
       if (isNum(card.run) && card.run > 1) {
         chips.appendChild(
@@ -1809,11 +1770,6 @@
       ]),
       row,
     ];
-    if (state.snap && state.snap.email === true) {
-      const seconds = Number(state.snap.alert_after_seconds);
-      const minutes = Number.isFinite(seconds) && seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : 5;
-      nodes.push(footNode([minutes + ' минут ханш ирэхгүй бол и-мэйлээр мэдэгдэнэ.']));
-    }
     return {
       nodes: nodes,
       chip: chipNode('Зогссон', 'down', 'warn'),
@@ -1885,7 +1841,7 @@
         .concat([
           card.state, card.side, card.time, card.zone_low, card.zone_high, card.sl, card.tp,
           card.sl_distance, card.tp_distance, card.expires_at, card.valid_seconds, card.grade, card.run,
-          experimental() ? 1 : 0, card.email && typeof card.email === 'object' ? card.email.status + ':' + card.email.reason : '',
+          experimental() ? 1 : 0,
         ])
         .join('|');
     }
@@ -1898,7 +1854,7 @@
         .join('|');
     }
     if (card.kind === 'feed_down') {
-      return common.concat([state.snap && state.snap.email === true ? 1 : 0]).join('|');
+      return common.join('|');
     }
     return common.join('|');
   }
@@ -2046,7 +2002,6 @@
     safe(renderReasons);
     safe(renderLog);
     safe(renderAlerts);
-    safe(renderEmail);
     safe(updateMarkers);
     safe(renderBuild);
   }
@@ -2286,26 +2241,6 @@
     show(empty, alerts.length === 0);
   }
 
-  function renderEmail() {
-    const snap = state.snap;
-    if (!snap) {
-      setText($('email-note'), snapshotFailing() ? 'И-мэйлийн тохиргоог серверээс авч чадсангүй.' : '');
-      return;
-    }
-    const on = snap.email === true;
-    setText(
-      $('email-note'),
-      on
-        ? 'Шинэ дохио бүр, мөн ханш удаан тасарсан үед и-мэйл давхар очно.'
-        : 'И-мэйл тохируулаагүй. Мэдэгдэл зөвхөн энэ хуудсанд гарна.'
-    );
-    show($('email-test'), on);
-    show($('email-test-note'), on); // the line about the button only while the button is there
-    if (!on) {
-      setResult('', '');
-    }
-  }
-
   const CALENDAR_STATUS_WORDS = {
     disabled: 'унтраалттай',
     loading: 'анх удаа татаж байна',
@@ -2361,14 +2296,6 @@
       'Графикийн урсгал',
       (stream ? (stream.available === true ? 'Шууд урсгалтай эх үүсвэр' : 'Шууд урсгалгүй: асуулгаар') + ' · ' : '') +
         chart.tf + ': ' + LIVE_WORDS[seen.kind],
-    ]);
-    rows.push([
-      'И-мэйл',
-      !snap
-        ? snapshotFailing() ? 'Серверээс авч чадсангүй' : 'Ачаалж байна'
-        : snap.email === true
-          ? 'Тохируулсан: шинэ дохио бүр, ханш удаан тасарвал и-мэйл давхар очно'
-          : 'Тохируулаагүй: мэдэгдэл зөвхөн энэ хуудсанд',
     ]);
     const news = panels.news;
     const cal = news.data && news.data.calendar ? news.data.calendar : null;
@@ -2429,12 +2356,6 @@
       nodes.push(el('dt', null, row[0]), el('dd', null, row[1]));
     }
     host.replaceChildren.apply(host, nodes);
-  }
-
-  function setResult(text, kind) {
-    const node = $('email-result');
-    node.className = kind ? 'result is-' + kind : 'result';
-    setText(node, text);
   }
 
   // -------------------------------------------------------------------- chart
@@ -6808,7 +6729,7 @@
   const EXIT_WORDS = { tp: 'TP', sl: 'SL', time: '24 цаг өнгөрсөн' };
   // The row's origin as a small badge: [word, tag class, explanation].
   const ORIGIN_BADGES = {
-    live: ['Зарласан', 'tag-info', 'Сервер ажиллаж байхад хаагдсан лаан дээр гарч, тэр даруй зарлагдсан (хуудас, хөтчийн мэдэгдэл, и-мэйл).'],
+    live: ['Зарласан', 'tag-info', 'Сервер ажиллаж байхад хаагдсан лаан дээр гарч, тэр даруй зарлагдсан (хуудас, хөтчийн мэдэгдэл).'],
     late: ['Хоцорсон', 'tag-warn', 'Сервер шийдэх үед хүчинтэй хугацаа нь аль хэдийн дууссан: зарлаагүй.'],
     replay: ['Дахин тооцсон', 'tag-neutral', 'Сервер асах үед түүхээс дахин тооцсон: энэ удаа зарлаагүй, өмнөх ажиллалтад зарлагдсан байж магадгүй.'],
   };
@@ -14678,7 +14599,8 @@
       if (now === null || now >= signal.until) {
         notif.signalFlag = null;
       } else if ((tick.selective_only && tick.selected_signal && tick.selected_signal.time === signal.time) ||
-                 (!tick.selective_only && tick.card && tick.card.kind === 'signal' && tick.card.time === signal.time)) {
+                 (!tick.selective_only && tick.card && tick.card.kind === 'signal' && tick.card.time === signal.time) ||
+                 (!tick.selective_only && tick.timeframe_signal && tick.timeframe_signal.time === signal.time)) {
         text = signal.text;
       }
     }
@@ -14710,6 +14632,20 @@
     }
   }
 
+  /* One M1/M5/M30 signal (tick.timeframe_signal, docs/WEB.md): announced once across tabs, only while it is fresh. */
+  function notePlan(row, now) {
+    if (!notif.baseline || state.lost || !row || row.selected !== false || !isNum(row.time) || row.time <= notif.lastPlan ||
+        !isNum(now) || now < row.time || now - row.time >= 60) {
+      return;
+    }
+    const stored = Number(readStore(STORE.plan));
+    notif.lastPlan = row.time;
+    writeStore(STORE.plan, row.time);
+    if ((row.side === 'BUY' || row.side === 'SELL') && isNum(row.expires_at) && row.expires_at > now) {
+      signalNotice(row, now, !(Number.isFinite(stored) && stored >= row.time));
+    }
+  }
+
   /*
    * While /api/state fails, the ticks still carry the signal card. A signal newer than the
    * last one seen is announced from that card, so a failing snapshot costs the log and the
@@ -14724,6 +14660,9 @@
         noteSignal(row, tick.now);
       }
       return;
+    }
+    if (tick && tick.feed === 'ok') {
+      notePlan(tick.timeframe_signal, tick.now);
     }
     const card = tick && tick.card;
     if (!notif.baseline || snapshotJob.fails === 0 || state.lost || !card || card.kind !== 'signal') {
@@ -14757,6 +14696,7 @@
 
     if (!notif.baseline) {
       notif.baseline = true;
+      notif.lastPlan = snap.timeframe_signal && isNum(snap.timeframe_signal.time) ? snap.timeframe_signal.time : 0;
       notif.lastSignal = newest ? newest.time : 0;
       notif.lastAlert = newestAlert;
       writeStore(STORE.signal, notif.lastSignal);
@@ -14765,6 +14705,9 @@
 
     if (newest && newest.time > notif.lastSignal) {
       noteSignal(newest, isNum(snap.now) ? snap.now : estimatedNow());
+    }
+    if (!snap.selective_only && snap.feed === 'ok') {
+      notePlan(snap.timeframe_signal, isNum(snap.now) ? snap.now : estimatedNow());
     }
 
     if (!snap.selective_only && newestAlert > notif.lastAlert) {
@@ -14818,6 +14761,17 @@
       flagSignal(title, row);
       return;
     }
+    if (row.selected === false && typeof row.timeframe === 'string') {
+      // An M1/M5/M30 signal of the chart's paper account (announced beside the M15 rule since 2026-12-16).
+      const title = state.symbol + ' · ' + row.timeframe + ' · ' + row.side + ' дохио';
+      const body = 'Симуляцын орох бүс ' + fmtPrice(row.zone_low) + '–' + fmtPrice(row.zone_high) +
+        '\nОрсон үнээс SL ' + fmtSigned(-dir * row.sl_distance) + ' · TP ' + fmtSigned(dir * row.tp_distance) +
+        '\n' + fmtClock(row.expires_at) + ' хүртэл хүчинтэй';
+      if (withPopup) pushNotice(title, body, 'tradepilot-plan-' + row.timeframe + '-' + row.time, (row.expires_at - now) * 1000);
+      beep('signal');
+      flagSignal(title, row);
+      return;
+    }
     // The grade the server stored for this signal; none is made up here.
     const grade = gradeTitle(row);
     const title = state.symbol + ' ' + row.side + ' · ' + (gradeLetter(row) || DASH) + ' зэрэглэл';
@@ -14836,59 +14790,6 @@
   }
 
   // ---------------------------------------------------------------- UI wiring
-
-  /*
-   * What the test e-mail's answer means, in words: [text, kind]. `answer` is postJSON's {status, data} or null,
-   * `error` what it threw. A 200 whose body cannot be read, a time-out or a lost connection leave it unknown whether
-   * the e-mail went out: said so, never "not sent".
-   */
-  function emailTestWords(answer, error) {
-    if (error) {
-      if (error.message === 'timeout') {
-        return ['Сервер ' + Math.round(REQUEST_TIMEOUT_MS / 1000) + ' секундэд хариу өгсөнгүй: и-мэйл илгээгдсэн эсэх тодорхойгүй.', 'bad'];
-      }
-      return ['Сервертэй холбогдож чадсангүй: и-мэйл илгээгдсэн эсэх тодорхойгүй.', 'bad'];
-    }
-    if (!answer || !isNum(answer.status)) {
-      return ['Хариуг уншиж чадсангүй: и-мэйл илгээгдсэн эсэх тодорхойгүй.', 'bad'];
-    }
-    if (answer.status === 409) {
-      return ['И-мэйл тохируулаагүй байна.', 'bad'];
-    }
-    if (answer.status !== 200) {
-      return ['Илгээж чадсангүй (алдааны код ' + answer.status + ').', 'bad'];
-    }
-    const data = answer.data;
-    if (!data || typeof data !== 'object' || typeof data.ok !== 'boolean') {
-      return ['Хариуг уншиж чадсангүй: и-мэйл илгээгдсэн эсэх тодорхойгүй.', 'bad'];
-    }
-    return data.ok ? ['Туршилтын бодит и-мэйл илгээгдлээ.', 'ok'] : ['И-мэйл илгээж чадсангүй. SMTP тохиргоог шалгана уу.', 'bad'];
-  }
-
-  /* «Бодит туршилтын и-мэйл илгээх»: sends a REAL e-mail to the configured address (POST /api/notify/test), through
-     the shared POST helper with its time limit. Only the reader's own click sends it; no test or check presses it. */
-  async function onEmailTest() {
-    const button = $('email-test');
-    if (button.disabled) {
-      return;
-    }
-    button.disabled = true;
-    setResult('Илгээж байна', '');
-    let answer = null;
-    let failure = null;
-    try {
-      answer = await postJSON('/api/notify/test');
-    } catch (error) {
-      if (error instanceof AuthError) {
-        button.disabled = false;
-        return;
-      }
-      failure = error || new Error('network');
-    }
-    const words = emailTestWords(answer, failure);
-    setResult(words[0], words[1]);
-    button.disabled = false;
-  }
 
   async function onLogout() {
     const button = $('logout-btn');
@@ -15235,7 +15136,6 @@
       on('sound-btn', 'click', onSoundClick);
       on('bgnet-btn', 'click', onBgNetClick);
       on('logout-btn', 'click', onLogout);
-      on('email-test', 'click', onEmailTest); // sends a real e-mail: only the reader's own click
       on('chart-follow', 'click', onFollowClick);
       on('build-reload', 'click', function () {
         window.location.reload();

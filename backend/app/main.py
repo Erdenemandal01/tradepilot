@@ -23,7 +23,6 @@ import signal
 import sqlite3
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,7 +50,6 @@ from backend.app.news.audit import NewsAudit
 from backend.app.news.digest import EVENT_LOOKBACK, RISK_AHEAD, SLOT_SECONDS, make_digest
 from backend.app.news.filter import NewsFilter
 from backend.app.news.headlines import HeadlineService, HeadlineStore, make_sources
-from backend.app.notify import Notifier, make_notifier
 from backend.app.panels import BacktestView, SwingView, backtest_status, stats_backtest
 from backend.app.position_cutover import legacy_position
 from backend.app.timeframe_positions import TimeframePositions
@@ -397,7 +395,6 @@ def create_app(
     settings: Settings | None = None,
     *,
     source: DataSource | None = None,
-    notifier: Notifier | None = None,
     run_feed: bool | None = None,
     run_calendar: bool | None = None,
     run_digest: bool | None = None,
@@ -406,7 +403,6 @@ def create_app(
     # The pages and their files, read once (one build); every later request is served from memory.
     frontend = read_frontend(FRONTEND_DIR, STATIC_DIR)
     log.info("frontend build %s: %d pages, %d static files", frontend.build, len(frontend.pages), len(frontend.files))
-    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="email")
     price_source = source or make_source(settings)
     # The signal journal: opened on first use (never at import), written on its own thread. Every row
     # and every query belongs to this feed (source, symbol, signal timeframe).
@@ -449,8 +445,6 @@ def create_app(
     feed = LiveFeed(
         price_source,
         settings,
-        notifier if notifier is not None else make_notifier(settings),
-        executor=executor,
         # The fitted forecast model, when the training script has written one.
         # Only a model fitted on this very source and instrument is used.
         forecaster=Forecaster.from_file(
@@ -474,6 +468,7 @@ def create_app(
         chart, feed.now, settings.journal_path, (price_source.name, price_source.symbol),
         cost_usd=settings.outcome_cost_usd, news=news_filter, feed_status=lambda: feed.health()["feed"],
         model_path=settings.selective_model_path, selective_only=settings.selective_only, on_selected=feed.announce_selected,
+        on_position=feed.announce_position,
         fetch_history=getattr(price_source, "fetch_history", None),
     )
     # The «Зах зээлийн шинжилгээ» panel: worked out on its own thread from the chart's candle stores, never
@@ -572,7 +567,6 @@ def create_app(
             headline_store.close()
             if digest.store is not None:
                 digest.store.close()
-            executor.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(
         title="TradePilot AI",
@@ -1082,13 +1076,6 @@ def create_app(
             return {"readings": checks.recent(), "progress": checks.progress()}
         except mt5check.ReadingsUnavailable:
             raise readings_unavailable() from None
-
-    @api.post("/notify/test")
-    def notify_test() -> dict[str, Any]:
-        snap = feed.snapshot()
-        if not snap["email"]:
-            raise HTTPException(status_code=409, detail="email is not configured")
-        return {"ok": feed.send_test_email()}
 
     @api.get("/stream")
     async def stream(request: Request) -> StreamingResponse:

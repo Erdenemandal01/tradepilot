@@ -805,7 +805,7 @@ def feed_with_journal(path, cursor: int = 1400) -> tuple[LiveFeed, FakeSource, F
     source = FakeSource(UP, cursor, clock)
     t = jr.Tracker(jr.Journal(path), source, cost_usd=0.30, sleep=lambda s: None, clock=lambda: float(clock.now))
     feed = LiveFeed(
-        source, make_settings(history_candles=1300), live.notify.MemoryNotifier(), clock=FakeClock(clock.now),
+        source, make_settings(history_candles=1300), clock=FakeClock(clock.now),
         timer=FakeClock(5000.0), closed_hours=lambda t: False, journal=t,
     )  # fmt: skip
     return feed, source, clock, t
@@ -862,9 +862,8 @@ def test_the_feed_never_announces_s1(tmp_path, monkeypatch):
         step(feed, source, clock)
     assert all_diagnostics(t.journal.path)  # S1 is being kept ...
     text = json.dumps([feed.snapshot(), feed.tick()], default=str)
-    messages = json.dumps([vars(m) if hasattr(m, "__dict__") else m for m in feed._notifier.sent], default=str)
     for mark in ('"s1"', "S1", "swing_rep_index", "signal_diagnostics", "Swing-ийн эхний"):
-        assert mark not in text and mark not in messages  # ... and never shown on the card, log, alerts or mails
+        assert mark not in text  # ... and never shown on the card, log or alerts
     feed.close()
 
 

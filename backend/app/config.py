@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     csv_timeframe: str = "M15"
 
     # Live feed (the web app's own loop): how often the source is asked, how
-    # many candles are kept in memory, and when a silent feed is emailed about.
+    # many candles are kept in memory, and when a silent feed is reported.
     live_enabled: bool = True
     poll_seconds: float = 2.0
     history_candles: int = 1500
@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     # The chart's live candle stream (Binance's public kline WebSocket). Off: the chart is
     # refreshed by polling only. Signals never depend on it either way.
     chart_stream: bool = True
-    # Times in emails are shown in this zone (UTC+8 is Ulaanbaatar).
+    # Times on the page's alerts are shown in this zone (UTC+8 is Ulaanbaatar).
     display_utc_offset_hours: int = 8
 
     # The forecast model written by `python -m backend.scripts.train_forecast`.
@@ -133,13 +133,6 @@ class Settings(BaseSettings):
     # login brake, but only when the direct peer is a loopback address. Never on without such a proxy.
     trust_proxy_headers: bool = False
 
-    # Email (SMTP). Empty host or recipients: no email is sent.
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_user: str = ""
-    smtp_password: SecretStr = SecretStr("")
-    email_from: str = ""
-    email_to: str = ""  # comma-separated addresses
 
     @field_validator("signal_timeframe", mode="before")
     @classmethod

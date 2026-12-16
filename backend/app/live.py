@@ -25,14 +25,14 @@ Rules kept here:
 - The forecast (backend/app/forecast.py) is made after the signals of a cycle
   are decided and announced. It never changes them, and an error in it costs
   the forecast only.
-- A signal counts as emailed only after the mail server accepted it: its
-  email status is "pending" until the send returns, then "sent", or "failed"
-  with the kind of failure (never an address or the server's reply), or
-  "not_configured" without SMTP. The page, the API and the journal show it.
+- Nothing is emailed (removed 2026-12-16 at the owner's request): signals and
+  system alerts are announced on the page and as browser notifications only.
+- The M1, M5 and M30 paper plans of the chart account are announced too
+  (``announce_position``): one alert and one notice per new plan, live only.
 - The news window (Phase 5, backend/app/news): each newly closed candle is
   checked against the windows known at its close and, when the feed decides it
   late, at the moment it is decided (the dispatch). Shadow mode sends and
-  records; enforce mode blocks (no card, no notification, no email, no
+  records; enforce mode blocks (no card, no notification, no
   journal row as sent). Every live decision the filter touched goes to the
   audit log, and the history replay after a restart keeps what was recorded
   there, so it never re-decides old candles with today's calendar.
@@ -41,7 +41,7 @@ Rules kept here:
   that moment; announced and late signals at the dispatch moment, a replayed one
   from the journal when it is there, else at its candle's close). The value is
   kept by signal id, handed to the journal with the row and never worked out
-  again: the card, the log, the notification text and the email all show it. The
+  again: the card, the log and the notification text all show it. The
   grade is only a label: it never changes a side, a level, the validity, a filter
   or the news window.
 - The news context (2026-12-10, signal quality diagnostics): each sent row goes to
@@ -58,7 +58,7 @@ import math
 import threading
 import time
 from collections import deque
-from concurrent.futures import Executor, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import replace
 from typing import Any, Callable
@@ -94,6 +94,8 @@ BEHIND_QUIET = 60.0  # seconds of nothing but answers that end before the stored
 CLOCK_PERIOD = 3600.0  # seconds in which no quote was ahead of the clock before the clock is set back
 REFUSED = (418, 429)
 HIGHER = fl.HIGHER_TIMEFRAME
+# The chart account's entry timeframes announced beside the M15 rule (M15 is the rule's own).
+ANNOUNCED_PLAN_TIMEFRAMES = ("M1", "M5", "M30")
 # The news context journaled with each sent row (``_news_context``; descriptive only, never a decision).
 NEWS_IN_WINDOW, NEWS_CLEAR, NEWS_UNKNOWN = "in_window", "clear", "unknown"
 CALENDAR_OK, CALENDAR_UNAVAILABLE, CALENDAR_OFF = "ok", "unavailable", "off"
@@ -120,12 +122,10 @@ class LiveFeed:
         self,
         source: DataSource,
         settings: Settings,
-        notifier: notify.Notifier,
         *,
         clock: Callable[[], float] = time.time,
         timer: Callable[[], float] = time.monotonic,
         closed_hours: Callable[[float], bool] = probably_closed,
-        executor: Executor | None = None,
         forecaster: fcast.Forecaster | None = None,
         journal: Any = None,
         journal_worker: Any = None,
@@ -141,7 +141,7 @@ class LiveFeed:
         # The news filter (backend/app/news/filter.py: mode, policy, calendar, audit log). None: off.
         self._news = news
         self._news_seen: tuple | None = None
-        # What the Phase 4 backtest found (panels.backtest_status), for the signal email and the page.
+        # What the Phase 4 backtest found (panels.backtest_status), for the page.
         self._backtest_status = backtest_status
         # The signal journal (backend/app/journal.py): sent signals and their simulated outcomes,
         # written on its own thread (``journal_worker``; None: at once, as in the tests). An error in
@@ -149,13 +149,13 @@ class LiveFeed:
         self._journal = journal
         self._journal_worker = journal_worker
         self._forecaster = forecaster  # None: no forecast is made or shown
-        self._notifier = notifier
         self._selective_only = settings.selective_only
         self._selected_notice: dict[str, Any] | None = None
+        # The newest announced M1/M5/M30 paper plan per interval (announce_position); the tick shows the newest.
+        self._timeframe_notices: dict[str, dict[str, Any]] = {}
         self._clock = clock
         self._timer = timer
         self._closed_hours = closed_hours
-        self._executor = executor  # emails leave on it so a slow mail server never delays the feed
         self._side_request = ThreadPoolExecutor(max_workers=1, thread_name_prefix="quote")
 
         self.symbol = settings.symbol
@@ -179,8 +179,6 @@ class LiveFeed:
         self._decided = 0  # close time of the newest candle that has been decided: it is never decided again
         self._announced = 0  # signal time of the newest decision that needs no announcement any more
         self._outcomes: dict[int, tuple[str, int]] = {}
-        # Email status of each signal this run announced, by signal time: {status, reason, at}.
-        self._emails: dict[int, dict[str, Any]] = {}
         # Places where the stored history lacks candles, as (open time before, open time after).
         self._holes: set[tuple[int, int]] = set()
         self._hole_said: dict[tuple[int, int], float] = {}  # when each hole was last there (the feed's stopwatch)
@@ -205,7 +203,6 @@ class LiveFeed:
         self._status = "starting"
         self._age = 0.0
         self._down = False
-        self._down_emailed = False
         self._failures = 0
         self._refusals = 0
         self._alerts: deque[dict[str, Any]] = deque(maxlen=30)
@@ -483,7 +480,7 @@ class LiveFeed:
             # came from a copy of the source that is behind: the clock sets the line as well.
             boundary = int(cd.opens(pd.Series([int(self.now())]), self.timeframe).iloc[0])
             self._announced = max(newest, boundary)
-            self._alert("ok", "started", email=True)
+            self._alert("ok", "started")
             self._version += 1
         else:
             if reload:
@@ -566,10 +563,9 @@ class LiveFeed:
             self._to_news(news_rows)
         if candle_closed:
             self._to_journal(frame, journal_rows, now)
-        if len(self._outcomes) > KEEP_DECISIONS or len(self._emails) > KEEP_DECISIONS:
+        if len(self._outcomes) > KEEP_DECISIONS:
             kept = {d.result.signal_time for d in self._decisions}
             self._outcomes = {key: value for key, value in self._outcomes.items() if key in kept}
-            self._emails = {key: value for key, value in self._emails.items() if key in kept}
         if len(self._grades) > KEEP_DECISIONS:
             kept_ids = {self._id(d) for d in self._decisions if d.sent}
             self._grades = {key: value for key, value in self._grades.items() if key in kept_ids}
@@ -620,7 +616,7 @@ class LiveFeed:
                 self._grades[key] = self._grade(decision, float(decision.result.signal_time or 0))
 
     def _digest_summary(self, now: float) -> dict[str, Any]:
-        """{status, slot, gold_bias, ...} of the digest for the snapshot and the email, judged by the digest's
+        """{status, slot, gold_bias, ...} of the digest for the snapshot, judged by the digest's
         own clock (the same as GET /api/news). Never raises."""
         if self._digest is None:
             return {"status": "disabled", "slot": None, "gold_bias": None, "generated_at": None, "expires_at": None,
@@ -728,17 +724,6 @@ class LiveFeed:
             news.record(rows)
         except Exception:  # the audit log is kept apart: it must never cost a cycle
             log.exception("live feed: the news audit log could not be written")
-
-    def _news_state(self) -> dict[str, Any]:
-        """{mode, calendar} for the email's status line."""
-        news = self._news
-        if news is None:
-            return {"mode": nw.OFF, "calendar": "disabled"}
-        try:
-            return {"mode": news.mode, "calendar": news.calendar.status()}
-        except Exception:  # noqa: BLE001
-            log.exception("live feed: the calendar status failed")
-            return {"mode": news.mode, "calendar": "error"}
 
     def _news_summary(self, now: float) -> dict[str, Any]:
         news = self._news
@@ -864,25 +849,17 @@ class LiveFeed:
         if status == "down" and not self._down:
             self._down = True
             self._alert("down", "feed_down", seconds=int(self._stale_after))
-        if self._down and status == "down" and not self._down_emailed and age >= self._alert_after and not self._selective_only:
-            self._down_emailed = True
-            self._email(*self._alert_email("feed_down", seconds=int(age)))
         if self._down and status == "ok":
             self._down = False
-            self._alert("ok", "feed_back", email=self._down_emailed)
-            self._down_emailed = False
+            self._alert("ok", "feed_back")
         if status != self._status:
             self._version += 1
         self._status = status
         self._age = age
 
-    # --- alerts and email -------------------------------------------------------
+    # --- alerts ---------------------------------------------------------------------
 
-    def _alert_email(self, code: str, **values: object) -> tuple[str, str]:
-        text = notify.alert_text(code, **values)
-        return notify.alert_message(text, self.symbol, self.now(), self._offset_hours)
-
-    def _alert(self, level: str, code: str, email: bool = False, **values: object) -> int:
+    def _alert(self, level: str, code: str, **values: object) -> int:
         self._alert_id += 1
         self._alerts.appendleft(
             {
@@ -894,17 +871,18 @@ class LiveFeed:
             }
         )
         self._version += 1
-        if email and not self._selective_only:
-            self._email(*self._alert_email(code, **values))
         return self._alert_id
 
-    def _restate(self, alert_id: int, code: str, **values: object) -> None:
-        """Give an alert still in the list a new code and text (a new dict: a page may be reading the old one)."""
-        for index, alert in enumerate(self._alerts):
-            if alert["id"] == alert_id:
-                self._alerts[index] = {**alert, "code": code, "text": notify.alert_text(code, **values)}
-                self._version += 1
-                return
+    def report(self, level: str, code: str, **values: object) -> None:
+        """A system alert from another part of the server: listed on the page with the feed's own alerts."""
+        with self._lock:
+            self._alert(level, code, **values)
+
+    def touch(self) -> None:
+        """Another part of the server changed what GET /api/state shows: a new version, so
+        that open pages fetch the snapshot again."""
+        with self._lock:
+            self._version += 1
 
     def backtest(self) -> dict[str, Any] | None:
         """What the Phase 4 backtest found, or None; never raises."""
@@ -916,102 +894,47 @@ class LiveFeed:
             log.exception("live feed: the backtest status failed")
             return None
 
+    def _plan_ok(self, position: dict[str, Any], now: float, notice: dict[str, Any] | None) -> bool:
+        """A newly committed paper plan of this feed that can still be acted on, newer than the last notice."""
+        at = position["signal_time"]
+        return ((position.get("source"), position.get("source_symbol")) == (self._source.name, self._source.symbol)
+                and self._status == "ok" and not self._closed_hours(now) and 0 <= now - at < 60
+                and position["expires_at"] > now and not (notice and at <= notice["time"]))
+
+    @staticmethod
+    def _plan_details(position: dict[str, Any]) -> dict[str, Any]:
+        return {k: position[k] for k in ("timeframe", "side", "zone_low", "zone_high",
+                                         "sl_distance", "tp_distance", "expires_at")}
+
     def announce_selected(self, position: dict[str, Any]) -> None:
-        """Publish one newly committed paper plan to the browser and the configured notifier."""
+        """Publish one newly committed selective paper plan to the browser (selective-only mode)."""
         with self._lock:
             now = self.now()
-            at = position["signal_time"]
-            if (not self._selective_only or position.get("selective_qualified") is not True or
-                    (position.get("source"), position.get("source_symbol")) != (self._source.name, self._source.symbol)
-                    or self._status != "ok" or self._closed_hours(now) or not 0 <= now - at < 60
-                    or position["expires_at"] <= now or (self._selected_notice and at <= self._selected_notice["time"])):
+            if (not self._selective_only or position.get("selective_qualified") is not True
+                    or not self._plan_ok(position, now, self._selected_notice)):
                 return
-            details = {k: position[k] for k in ("timeframe", "side", "zone_low", "zone_high",
-                                                  "sl_distance", "tp_distance", "expires_at")}
-            self._selected_notice = {**details, "time": at, "selected": True}
+            details = self._plan_details(position)
+            self._selected_notice = {**details, "time": position["signal_time"], "selected": True}
             self._alert("ok", "selected_signal", timeframe=details["timeframe"], side=details["side"])
-            subject, body = notify.selected_message(self._source.symbol, details, self._offset_hours)
-            self._email(subject, body)
+
+    def announce_position(self, position: dict[str, Any]) -> None:
+        """Publish one newly committed M1/M5/M30 paper plan to the browser (the usual mode, not selective-only).
+
+        M15 is announced by the feed's own rule (``_announce``) and is never announced here a second time."""
+        with self._lock:
+            now = self.now()
+            if (self._selective_only or position.get("timeframe") not in ANNOUNCED_PLAN_TIMEFRAMES
+                    or position.get("side") not in ("BUY", "SELL")
+                    or not self._plan_ok(position, now, self._timeframe_notices.get(position["timeframe"]))):
+                return
+            details = self._plan_details(position)
+            self._timeframe_notices[details["timeframe"]] = {**details, "time": int(position["signal_time"]),
+                                                             "selected": False}
+            self._alert("ok", "timeframe_signal", timeframe=details["timeframe"], side=details["side"])
 
     def _announce(self, decision: fl.Decision) -> None:
-        at = int(decision.result.signal_time or 0)
         grade = self._grade_of(decision)
-        words = {"side": decision.result.signal, "grade": grade["grade"]}
-        if not self._notifier.enabled:
-            self._alert("ok", "signal", **words)
-            self._note_email(decision, "not_configured", None)
-            return
-        # Announced on the page at once; "emailed" only once the mail server has taken it.
-        alert_id = self._alert("ok", "signal_pending", **words)
-        self._note_email(decision, "pending", None)
-        message = notify.signal_message(
-            decision, self.symbol, self.timeframe, self._source.name, self._offset_hours, self.backtest(),
-            self._news_state(), grade=grade, digest=self._digest_summary(self.now()),
-        )
-
-        def done(reason: str | None) -> None:
-            with self._lock:
-                if reason is None:
-                    self._restate(alert_id, "signal_emailed", **words)
-                    self._note_email(decision, "sent", None)
-                else:
-                    self._restate(alert_id, "signal_email_failed", reason=reason, **words)
-                    self._note_email(decision, "failed", reason)
-            log.info("live feed: signal email of %s: %s", at, "sent" if reason is None else reason)
-
-        self._email(*message, done=done)
-
-    def _note_email(self, decision: fl.Decision, status: str, reason: str | None) -> None:
-        """Keep a signal's email status for the page and hand it to the journal."""
-        at = int(decision.result.signal_time or 0)
-        stamp = self.now() if status in ("sent", "failed") else None
-        self._emails[at] = {"status": status, "reason": reason, "at": stamp}
-        self._version += 1
-        tracker = self._journal
-        if tracker is None or not hasattr(tracker, "email_result"):
-            return
-        if self._journal_worker is not None:
-            self._journal_worker.submit(tracker.email_result, decision, status, reason, stamp)
-            return
-        try:
-            tracker.email_result(decision, status, reason, stamp)
-        except Exception:  # the journal is an extra: it must never cost a cycle
-            log.exception("live feed: the journal could not keep an email status")
-
-    def _email(self, subject: str, body: str, done: Callable[[str | None], None] | None = None) -> None:
-        if not self._notifier.enabled:
-            return
-        if self._executor is None:
-            self._deliver(subject, body, done)
-        else:
-            self._executor.submit(self._deliver, subject, body, done)
-
-    def _deliver(self, subject: str, body: str, done: Callable[[str | None], None] | None = None) -> bool:
-        """Send one message. ``done`` hears None after the mail server took it, or the kind of failure."""
-        try:
-            self._notifier.send(subject, body)
-        except Exception as error:  # whatever the reason, a lost email must show on the page
-            # Only the kind of failure: a server's reply can quote addresses.
-            reason = notify.failure_kind(error)
-            log.warning("live feed: email not sent: %s", reason)
-            with self._lock:
-                self._alert("warn", "email_failed", reason=reason)
-            if done is not None:
-                done(reason)
-            return False
-        if done is not None:
-            done(None)
-        return True
-
-    def send_test_email(self) -> bool:
-        """Send one test message now. False when email is not configured or it failed."""
-        if not self._notifier.enabled:
-            return False
-        if not self._deliver(*self._alert_email("email_test")):
-            return False
-        with self._lock:
-            self._alert("ok", "email_test")
-        return True
+        self._alert("ok", "signal", side=decision.result.signal, grade=grade["grade"])
 
     # --- what the site reads ------------------------------------------------------
 
@@ -1039,8 +962,6 @@ class LiveFeed:
             "run": decision.run,
             "score": result.score,
             "h1_score": decision.h1_score,
-            # {status: "pending" | "sent" | "failed" | "not_configured", reason, at}; null: not announced by this run
-            "email": self._emails.get(int(result.signal_time)),
             # What the news filter did (shadow: would_block; enforce + allow: unavailable_allowed); null: nothing
             "news": hit_dict(decision.news),
         }
@@ -1053,7 +974,6 @@ class LiveFeed:
                 "last_price": None if quote is None else quote.price,
                 "last_time": None if quote is None else self._price_time(quote, now),
                 "age": self._age,
-                "emailed": self._down_emailed,
             }
         latest = self._decisions[-1] if self._decisions else None
         if self._candles is None or latest is None:
@@ -1129,6 +1049,10 @@ class LiveFeed:
             notice = self._selected_notice
             fresh = (notice is not None and 0 <= now - notice["time"] < 60 and now < notice["expires_at"])
             tick.update(selective_only=True, selected_signal=notice if live and self._status == "ok" and fresh else None)
+        else:
+            notice = max(self._timeframe_notices.values(), key=lambda n: n["time"], default=None)
+            fresh = (notice is not None and 0 <= now - notice["time"] < 60 and now < notice["expires_at"])
+            tick["timeframe_signal"] = notice if live and self._status == "ok" and fresh else None
         return tick
 
     def tick(self) -> dict[str, Any]:
@@ -1191,7 +1115,6 @@ class LiveFeed:
                     "sell": sum(d.result.signal == "SELL" for d in today),
                 },
                 "alerts": list(self._alerts),
-                "email": self._notifier.enabled,
                 "utc_offset_hours": self._offset_hours,
                 "alert_after_seconds": self._alert_after,
                 # The news filter and the calendar (Phase 5): mode, policy, state, window now, next event.

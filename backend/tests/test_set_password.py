@@ -97,7 +97,8 @@ def test_other_lines_of_an_existing_file_stay_and_old_values_are_replaced(tmp_pa
     assert "old-hash" not in env.read_text(encoding="utf-8") and "old-secret" not in env.read_text(encoding="utf-8")
     assert auth.verify_password(PASSWORD, values(env)[HASH_KEY])
     loaded = Settings(_env_file=env)
-    assert loaded.smtp_password.get_secret_value() == "p=ss=word" and loaded.email_to == "owner@example.com"
+    # Old SMTP lines (e-mail was removed 2026-12-16) stay in the file untouched and are ignored when it is read.
+    assert loaded.symbol == "XAUUSD" and not hasattr(loaded, "smtp_password") and not hasattr(loaded, "email_to")
 
 
 def test_a_copy_of_the_example_file_keeps_every_other_setting(tmp_path):

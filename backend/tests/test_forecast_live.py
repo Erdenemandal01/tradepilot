@@ -293,7 +293,7 @@ def test_the_forecast_changes_nothing_about_the_signals(make_world, stored):
     assert world.feed.prediction()["available"] is True
     for key in ("card", "log", "reasons", "today", "alerts", "feed", "price"):
         assert one[key] == two[key], key
-    assert plain.notifier.sent == world.notifier.sent and world.notifier.sent
+    assert plain.signal_emails() == world.signal_emails() and world.signal_emails()
 
 
 def test_while_the_feed_is_down_no_forecast_is_shown(make_world, stored):
@@ -339,7 +339,7 @@ def test_an_error_inside_the_forecast_costs_the_forecast_only(make_world, stored
     one, two = plain.feed.snapshot(), world.feed.snapshot()
     for key in ("card", "log", "reasons", "alerts", "feed"):
         assert one[key] == two[key], key
-    assert plain.notifier.sent == world.notifier.sent and world.notifier.sent
+    assert plain.signal_emails() == world.signal_emails() and world.signal_emails()
     # Not available, and none of the reason codes is claimed for it.
     assert world.feed.prediction() == {**EMPTY, "reason": None, "skill": SKILL, "trained_at": TRAINED_AT}
 

@@ -19,7 +19,7 @@ import pandas as pd
 import pytest
 from fastapi import HTTPException
 
-from backend.app import auth, live, main, notify
+from backend.app import auth, live, main
 from backend.app import chart as ch
 from backend.app.core import candles as cd
 from backend.app.datasource import binance_source as bs
@@ -953,8 +953,7 @@ def decide(with_stream: bool, monkeypatch) -> tuple[list[tuple], list[dict], lis
     clock = FakeClock(opens_at(1399) + 3)
     pc, timer = FakeClock(clock.now + PC_AHEAD), FakeClock(5000.0)
     source = (StreamingFeedSource if with_stream else FakeSource)(UP, 1400, clock)
-    notifier = notify.MemoryNotifier()
-    feed = LiveFeed(source, make_settings(), notifier, clock=pc, timer=timer, closed_hours=lambda t: False)
+    feed = LiveFeed(source, make_settings(), clock=pc, timer=timer, closed_hours=lambda t: False)
     chart = ch.ChartCandles(source, feed, stream=with_stream, stream_options=FAST)
     streamed = False
     try:
@@ -971,7 +970,7 @@ def decide(with_stream: bool, monkeypatch) -> tuple[list[tuple], list[dict], lis
         decisions = [
             (d.result.signal_time, d.result.signal, d.result.score, d.blocked, d.sent, d.run) for d in feed._decisions
         ]
-        return decisions, feed.snapshot()["log"], [subject for subject, _ in notifier.sent], streamed
+        return decisions, feed.snapshot()["log"], [a["text"] for a in feed.snapshot()["alerts"] if a["code"] == "signal"], streamed
     finally:
         chart.close()
         feed.close()

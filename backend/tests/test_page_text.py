@@ -450,7 +450,7 @@ def test_every_section_sits_on_its_screen_with_its_ids_kept():
         "research": ["out-shadow", "research-e1", "out-grades", "bt", "bt-body"],
         "calendar": ["news", "news-mode", "news-list", "news-currency", "news-log", "digest", "digest-body"],
         "settings": ["notify-btn", "sound-btn", "mt5-pop", "mt5-form", "mt5-bid", "mt5-ask", "mt5-list", "mt5-progress",
-                     "alerts", "alerts-list", "email-note", "email-test", "email-result"],
+                     "alerts", "alerts-list"],
     }
     for screen, ids in where.items():
         for ident in ids:
@@ -611,12 +611,6 @@ def test_the_page_says_when_the_server_runs_another_build_and_never_reloads_by_i
     )
     # Only two known, different builds call the page out of date: a page or a server without one never does.
     assert run_node(tmp_path, "build.js", script) == [False, True, False, False, False, False, False, False]
-
-
-def test_the_email_test_button_says_it_sends_a_real_email():
-    button = TREE.by_id("email-test")
-    assert "Бодит" in button["text"] and "бодит и-мэйл" in button["attrs"]["title"]
-    assert "on('email-test', 'click', onEmailTest);" in APP  # only the reader's own click sends it
 
 
 # ---------------------------------------------------------------- «Шууд самбар» (stage 2 of the UI map)
@@ -1416,8 +1410,7 @@ def test_the_research_calendar_and_settings_screens_have_their_parts():
         assert TREE.by_id(fold_id) not in node["parents"] and not any(n["tag"] == "summary" for n in node["parents"]), heading
     assert not re.search(r"<summary[^>]*>(?:(?!</summary>).)*<h[1-6]", PAGE, re.S)
     # «Тохиргоо»: the data status card and the parts drawn from /api/state with «Дахин оролдох».
-    for ident in ("data-status", "data-status-list", "data-status-snap", "data-status-retry", "alerts-status", "alerts-retry",
-                  "email-test-note"):
+    for ident in ("data-status", "data-status-list", "data-status-snap", "data-status-retry", "alerts-status", "alerts-retry"):
         assert TREE.screen_of(ident) == "settings", ident
     assert TREE.by_id("data-status-list")["tag"] == "dl" and "Өгөгдлийн төлөв" in TREE.by_id("data-status")["text"]
     for box, retry in (("data-status-snap", "data-status-retry"), ("alerts-status", "alerts-retry"),
@@ -1425,9 +1418,11 @@ def test_the_research_calendar_and_settings_screens_have_their_parts():
         assert "hidden" in TREE.by_id(box)["attrs"] and TREE.by_id(retry)["text"].strip() == "Дахин оролдох", box
     assert TREE.screen_of("reasons-status") == "live" and TREE.by_id("reasons-fold") in TREE.by_id("reasons-status")["parents"]
     assert TREE.screen_of("rules-stale") == "live" and TREE.by_id("rules-tile") in TREE.by_id("rules-stale")["parents"]
-    # The real e-mail button says so on the button, in its title and in a line it is described by.
-    button = TREE.by_id("email-test")
-    assert button["attrs"]["aria-describedby"] == "email-test-note" and "бодит и-мэйл" in TREE.by_id("email-test-note")["text"]
+    # No e-mail: its note, test button and result line are gone with the notifier (2026-12-16).
+    for gone in ("email-note", "email-test", "email-test-note", "email-result"):
+        assert gone not in PAGE, gone
+    for gone in ("onEmailTest", "renderEmail", "emailChip", "/api/notify/test", "И-мэйл"):
+        assert gone not in APP, gone
     # Wiring through on(); leaving «Календарь» closes the event dialog; «Тохиргоо» draws its data status at once.
     for wiring in ("on('news-list', 'click', onNewsRowPick);", "on('news-dialog', 'close', onNewsDialogClose);",
                    "on('news-dialog-close', 'click',", "on('digest-fold', 'toggle',",
@@ -1439,34 +1434,6 @@ def test_the_research_calendar_and_settings_screens_have_their_parts():
     # Nothing from the map's demo.
     for word in ("Демо", "демо", "scenario", "selftest", "Deposit", "NFT"):
         assert word not in PAGE and word not in APP, word
-
-
-def test_the_email_test_goes_through_the_shared_post_helper_and_says_when_the_result_is_unknown_in_node(tmp_path):
-    handler = js_part("onEmailTest")
-    # The shared POST helper with its time limit; no direct request() or fetch; only the reader's click calls it.
-    assert "await postJSON('/api/notify/test');" in handler and "request(" not in handler and "fetch(" not in handler
-    assert APP.count("onEmailTest") == 2  # its definition and on('email-test', 'click', onEmailTest)
-    post = js_part("postJSON")
-    assert "REQUEST_TIMEOUT_MS" in post and "if (body !== undefined) {" in post
-    # The words of each answer, run in node (nothing is sent: the function only reads an answer).
-    script = (
-        "function isNum(value) { return typeof value === 'number' && Number.isFinite(value); }\n"
-        + js_parts("REQUEST_TIMEOUT_MS", "emailTestWords")
-        + "const cases = [\n"
-        "  [{ status: 200, data: { ok: true } }, null], [{ status: 200, data: { ok: false } }, null],\n"
-        "  [{ status: 200, data: null }, null], [{ status: 200, data: {} }, null], [{ status: 409, data: null }, null],\n"
-        "  [{ status: 500, data: null }, null], [null, new Error('timeout')], [null, new TypeError('Failed to fetch')],\n"
-        "];\n"
-        "process.stdout.write(JSON.stringify(cases.map(function (c) { return emailTestWords(c[0], c[1]); })));\n"
-    )
-    got = run_node(tmp_path, "email.js", script)
-    assert got[0] == ["Туршилтын бодит и-мэйл илгээгдлээ.", "ok"]
-    assert got[1] == ["И-мэйл илгээж чадсангүй. SMTP тохиргоог шалгана уу.", "bad"]
-    # A 200 that cannot be read, a time-out or a lost connection: it is not known whether the e-mail went out.
-    for words in (got[2], got[3], got[6], got[7]):
-        assert words[1] == "bad" and "и-мэйл илгээгдсэн эсэх тодорхойгүй" in words[0], words
-    assert got[6][0].startswith("Сервер 15 секундэд хариу өгсөнгүй")
-    assert got[4] == ["И-мэйл тохируулаагүй байна.", "bad"] and got[5] == ["Илгээж чадсангүй (алдааны код 500).", "bad"]
 
 
 def mt5_script() -> str:
@@ -1702,17 +1669,17 @@ def snapshot_script() -> str:
         + "function checkTickSignal() {} function renderCardNotes() {} function renderForecastEval() {} function renderDataStatus() {}\n"
         + "function backtestNote() { return 'bt'; } function metaText() { return ''; } function condNode() { return el('span'); }\n"
         + "function markFocusedRows() {} function gradeCell() { return el('td'); } function sideWord() { return el('span'); }\n"
-        + "function outcomeNode() { return el('span'); } function fmtPrice(v) { return String(v); } function setResult() {}\n"
+        + "function outcomeNode() { return el('span'); } function fmtPrice(v) { return String(v); }\n"
         + "let applied = 0; function applySnapshot(snap) { applied += 1; state.snap = snap; }\n"
         + js_parts("pad2", "shifted", "fmtClock", "fmtDay", "dayIndex", "fmtStamp", "fmtScore", "toneOf", "el", "icon", "cell",
                    "snapshotShape", "snapshotFailing", "snapshotStatusText", "renderSnapBox", "renderSnapStatus",
-                   "renderLogStatus", "renderAlerts", "renderReasons", "renderRules", "renderEmail", "refreshSnapshot")
+                   "renderLogStatus", "renderAlerts", "renderReasons", "renderRules", "refreshSnapshot")
         + "let answers = [];\n"
         "function getJSON() { const next = answers.shift(); return next instanceof Error ? Promise.reject(next) : Promise.resolve(next); }\n"
         "function parts() { return { alertsEmpty: $('alerts-empty').textContent, alertsBox: $('alerts-status').hidden,\n"
         "  alertsText: $('alerts-status-text').textContent, reasons: $('reasons-body').textContent, reasonsBox: $('reasons-status').hidden,\n"
         "  rulesNote: $('rules-note').textContent, rulesStale: $('rules-stale').hidden, rulesText: $('rules-stale-text').textContent,\n"
-        "  log: $('log-empty').textContent, logBox: $('log-status').hidden, email: $('email-note').textContent,\n"
+        "  log: $('log-empty').textContent, logBox: $('log-status').hidden,\n"
         "  staleClass: $('alerts').classList.contains('is-stale') }; }\n"
     )
 
@@ -1731,7 +1698,7 @@ def test_the_snapshot_parts_say_when_api_state_fails_and_a_wrong_shape_is_a_fail
         "  const failure = new Error('HTTP 503'); failure.status = 503;\n"
         "  answers = [failure]; await refreshSnapshot(); out.firstFail = parts(); out.fails1 = snapshotJob.fails;\n"
         "  answers = [{ v: 2 }]; await refreshSnapshot(); out.shapeFail = snapshotJob.fails; out.applied = applied;\n"
-        "  answers = [{ v: 3, log: [], alerts: [{ time: NOW_S - 60, level: 'ok', text: 'Систем аслаа.' }], reasons: null, rules: null, email: false }];\n"
+        "  answers = [{ v: 3, log: [], alerts: [{ time: NOW_S - 60, level: 'ok', text: 'Систем аслаа.' }], reasons: null, rules: null }];\n"
         "  await refreshSnapshot(); renderSnapStatus(); out.ok = parts(); out.okFails = snapshotJob.fails;\n"
         "  snapshotJob.okServer = NOW_S - 600;\n"
         "  answers = [failure, failure]; await refreshSnapshot(); await refreshSnapshot(); out.twice = parts();\n"
@@ -1748,7 +1715,7 @@ def test_the_snapshot_parts_say_when_api_state_fails_and_a_wrong_shape_is_a_fail
     assert got["fails1"] == 1 and first["alertsBox"] is False and first["reasonsBox"] is False and first["logBox"] is False
     assert first["alertsText"] == "Серверийн төлөвийг (/api/state) авч чадсангүй. Автоматаар дахин оролдоно."
     assert first["alertsEmpty"] == "Серверээс мэдэгдлийг авч чадсангүй." and first["reasons"] == "Серверээс үндэслэлийг авч чадсангүй."
-    assert first["log"] == "Серверээс бүртгэлийг авч чадсангүй." and first["email"] == "И-мэйлийн тохиргоог серверээс авч чадсангүй."
+    assert first["log"] == "Серверээс бүртгэлийг авч чадсангүй."
     assert first["rulesStale"] is False and first["rulesText"] == "Серверээс авч чадсангүй." and first["rulesNote"] == "—"
     # A 200 that is not a snapshot is a failure too: nothing is drawn from it.
     assert got["shapeFail"] == 2 and got["applied"] == 0
@@ -1893,7 +1860,7 @@ def data_status_script() -> str:
 
 
 def test_the_data_status_card_says_only_what_the_server_sent_in_node(tmp_path):
-    snap = {"email": False, "build": "abc123def456", "chart": {"stream": {"available": True}},
+    snap = {"build": "abc123def456", "chart": {"stream": {"available": True}},
             "news": {"mode": "shadow", "calendar": "ready", "provider": "official"},
             "digest": {"status": "disabled"}}
     news = {"calendar": {"status": "stale", "provider": "official", "filter_mode": "enforce",
@@ -1913,15 +1880,13 @@ def test_the_data_status_card_says_only_what_the_server_sent_in_node(tmp_path):
         "process.stdout.write(JSON.stringify(out));\n"
     )
     got = run_node(tmp_path, "data_status.js", script)
-    labels = ["Эх үүсвэр", "Ханшийн урсгал", "Графикийн урсгал", "И-мэйл", "Календарь", "Мэдээний шүүлтүүр", "AI нэгтгэл", "Хувилбар"]
+    labels = ["Эх үүсвэр", "Ханшийн урсгал", "Графикийн урсгал", "Календарь", "Мэдээний шүүлтүүр", "AI нэгтгэл", "Хувилбар"]
     assert [row[0] for row in got["snap"]] == labels
     assert dict(got["none"])["Эх үүсвэр"] == "Ачаалж байна" and dict(got["failed"])["Эх үүсвэр"] == "Серверээс авч чадсангүй"
-    assert dict(got["failed"])["И-мэйл"] == "Серверээс авч чадсангүй"
     first = dict(got["snap"])
     assert first["Эх үүсвэр"] == "Binance XAUUSDT · XAUUSD (дохио M15 дүрмээр, шүүлтүүр H1)"
     assert first["Ханшийн урсгал"] == "Хэвийн · ханш 3 сек өмнө"
     assert first["Графикийн урсгал"] == "Шууд урсгалтай эх үүсвэр · H1: шууд урсгал"
-    assert first["И-мэйл"] == "Тохируулаагүй: мэдэгдэл зөвхөн энэ хуудсанд"
     assert first["Календарь"] == "Албан ёсны хуваарь (BEA, Fed, NY Fed) + Forex Factory · бэлэн"  # the snapshot's summary
     assert first["Мэдээний шүүлтүүр"] == "Ажиглалтын горим · дохиог хаахгүй" and first["AI нэгтгэл"] == "AI нэгтгэл унтраалттай"
     assert first["Хувилбар"] == "хуудас abc123def456 · сервер abc123def456"
@@ -2228,8 +2193,6 @@ def test_the_jump_to_the_newest_candle_honours_reduced_motion_in_node(tmp_path):
 
 
 def test_the_notes_name_the_screen_they_mean_and_speak_plainly():
-    # The e-mail note shows only with its button (no sentence about a button that is not there).
-    assert "show($('email-test-note'), on);" in js_part("renderEmail") and "hidden" in TREE.by_id("email-test-note")["attrs"]
     # Blocks moved to «Судалгаа»: their notes name «Дохионы түүх» instead of pointing «above».
     assert "Дээрх хугацаа" not in APP and "Дээрх «Симуляц»" not in APP
     assert "«Дохионы түүх» дэлгэцийн хугацаа, BUY / SELL, гарлын шүүлтүүр энд хамаарахгүй" in js_part("renderGrades")
