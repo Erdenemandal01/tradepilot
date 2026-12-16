@@ -332,7 +332,9 @@ alerts    newest first: {id, time, level: "ok" | "warn" | "down", code, text}
           accepted on an entry timeframe), news_blocked (enforce: blocked in a
           window, names the event), news_held (enforce, calendar unavailable, policy hold),
           news_unavailable (enforce, calendar unavailable, policy allow: sent with a warning),
-          news_shadow (shadow: inside a window, sent, recorded). A signal has ONE alert: its code and
+          news_shadow (shadow: inside a window, sent, recorded), backup_failed (no whole data
+          backup; names the cause; e-mailed; once per run of failures), backup_back (a whole backup
+          again after backup_failed). A signal has ONE alert: its code and
           text change from signal_pending to signal_emailed or signal_email_failed when the
           send returns (same id). email_failed names the kind of failure. `text` is Mongolian,
           ready to show.
@@ -374,6 +376,13 @@ chart     {timeframes: [...], signal_timeframe: "M15", filter_timeframe: "H1",
             still works, from polling ("mode": "poll")
           stream.timeframes: the chart timeframes the live stream moves (their origin streams)
 prediction  the forecast of the next 4 M15 closes (60 minutes); see "The forecast" below
+backup    {enabled, folder, every_hours, last_ok, last_attempt, error, kept} (2026-12-16): the data
+          backups (backend/app/backup.py, docs/DEPLOY.md "Backups of the data"). enabled false and
+          folder null: TRADEPILOT_BACKUP_DIR is empty, no copy is made. last_ok: UTC time of the newest
+          whole backup (also one found in the folder at start-up), or null. error: null or the cause
+          of the last attempt's failure: disk_full | folder | copy_failed | check_failed |
+          invalid_json | unexpected. kept: the backups in the folder. The «Тохиргоо» screen's
+          «Өгөгдлийн төлөв» card shows it in the row «Нөөц хуулбар».
 build     "3f9c0a1b2d4e"   the build id of the pages and files this server serves (12 lower-case hex
           characters, see "One build"); the page compares it with its <meta name="tp-build">
 ```

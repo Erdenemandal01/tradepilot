@@ -67,6 +67,10 @@ Signals only. Full plan: docs/PLAN.md.
   "smc" / "kill_zones" fields of GET /api/analysis (core/smc.py, pure; the service drops objects from broker-closed
   hours). Never part of the signal rule; research docs/reports/2026-12-08-smc-research.md (K1 / K2 / K3: none passed).
   core/smc.py's default definitions are the ones the research froze; new options stay off by default.
+- Data backups (2026-12-16, backend/app/backup.py): the server copies data/'s databases and JSON files once a day into
+  TRADEPILOT_BACKUP_DIR (empty: off; read-only connections, quick_check, 14 days + 8 weeks kept; a failure is a
+  system alert). By hand: python -m backend.scripts.backup_data [--dest DIR] [--list]. Restoring: docs/DEPLOY.md.
+  Tests never back up or plan from the real data folder: every data path in their settings points into tmp_path.
 - Worker: python -m backend.app.worker (from Phase 6)
 
 ## Conventions

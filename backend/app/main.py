@@ -39,6 +39,7 @@ from backend.app import __version__, auth
 from backend.app import journal as jr
 from backend.app import mt5check
 from backend.app.analysis import WINDOW_SECONDS, AnalysisService, level_window
+from backend.app.backup import BackupService, plan_from_settings
 from backend.app.chart import ChartCandles, ChartUnavailable
 from backend.app.config import Settings, get_settings
 from backend.app.core import quality as qual
@@ -401,6 +402,7 @@ def create_app(
     run_feed: bool | None = None,
     run_calendar: bool | None = None,
     run_digest: bool | None = None,
+    run_backup: bool | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     # The pages and their files, read once (one build); every later request is served from memory.
@@ -490,6 +492,17 @@ def create_app(
         # The M15 candles the levels come from (the feed keeps history_candles): a model fitted on another window is refused.
         level_window=level_window(settings.history_candles),
     )
+    # Backups of the data files that cannot be rebuilt, on their own thread (TRADEPILOT_BACKUP_DIR; empty: off).
+    # A failed backup is a system alert of the feed: on the page and, with SMTP set up, by e-mail.
+    backup = BackupService(
+        lambda: plan_from_settings(settings),
+        settings.backup_dir.strip() or None,
+        every_hours=settings.backup_hours,
+        keep_daily=settings.backup_keep_daily,
+        keep_weekly=settings.backup_keep_weekly,
+        report=feed.report,
+        changed=feed.touch,
+    )
     throttle = auth.Throttle()
     login_lock = threading.Lock()
     secret = settings.session_secret.get_secret_value()
@@ -548,12 +561,18 @@ def create_app(
             thread.start()
             analysis_thread = threading.Thread(target=analysis.run, args=(stop,), name="analysis", daemon=True)
             analysis_thread.start()
+        backup_thread = None
+        if backup.enabled and run_backup is not False:
+            backup_thread = threading.Thread(target=backup.run, args=(stop,), name="backup", daemon=True)
+            backup_thread.start()
         undo = end_streams_on_exit(feed, chart)
         try:
             yield
         finally:
             undo()
             stop.set()
+            if backup_thread is not None:
+                backup_thread.join(timeout=2)  # a copy in progress finishes on its own (daemon thread)
             timeframe_positions.projection_history.close()
             chart.close(timeout=0.5)  # a stream thread stuck in a connect does not hold Ctrl-C up
             feed.close()
@@ -593,6 +612,7 @@ def create_app(
     app.state.headlines = headlines
     app.state.analysis = analysis
     app.state.timeframe_positions = timeframe_positions
+    app.state.backup = backup
     app.state.build = frontend.build
 
     @app.exception_handler(RequestValidationError)
@@ -747,6 +767,8 @@ def create_app(
             },
             # The forecast of the next four M15 closes with its measured record, or why there is none.
             "prediction": feed.prediction(),
+            # The data backups (docs/WEB.md): {enabled, folder, every_hours, last_ok, last_attempt, error, kept}.
+            "backup": backup.status(),
             # The build of the pages and files this server serves (the page compares it with its
             # <meta name="tp-build">: another value means a newer build is live, reload).
             "build": frontend.build,
