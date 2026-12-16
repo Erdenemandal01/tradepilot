@@ -55,6 +55,7 @@ from backend.app.news.headlines import HeadlineService, HeadlineStore, make_sour
 from backend.app.notify import Notifier, make_notifier
 from backend.app.panels import BacktestView, SwingView, backtest_status, stats_backtest
 from backend.app.position_cutover import legacy_position
+from backend.app.runlog import BEAT_SECONDS, RunLog, gap_words
 from backend.app.timeframe_positions import TimeframePositions
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -105,6 +106,34 @@ READINGS_RETRY_SECONDS = 10  # the same when the readings CSV is (Excel on Windo
 _monotonic = time.monotonic  # kept apart from ``time``, which the tests replace with a clock they move
 
 log = logging.getLogger("tradepilot.web")
+LOG_FORMAT = "%(asctime)s UTC %(levelname)s %(name)s: %(message)s"
+LOG_HANDLER = "tradepilot-utc"
+
+
+def configure_logging() -> None:
+    """The server's log lines with their UTC time from the app's start-up on (2026-12-16, the system audit: the info
+    lines were lost and the warnings and tracebacks carried no time). The app's own loggers get one handler at INFO;
+    uvicorn's handlers, where uvicorn set them up, get the same time stamp. Called at the top of the lifespan while the
+    live feed runs. Safe to call again."""
+    formatter = logging.Formatter(LOG_FORMAT, "%Y-%m-%d %H:%M:%S")
+    formatter.converter = time.gmtime
+    # "tradepilot.*" and the two modules that log under their module name ("backend.app.timeframe_positions",
+    # "backend.app.projection_history").
+    for tree in ("tradepilot", "backend"):
+        root = logging.getLogger(tree)
+        if not any(getattr(handler, "name", None) == LOG_HANDLER for handler in root.handlers):
+            handler = logging.StreamHandler()
+            handler.set_name(LOG_HANDLER)
+            handler.setFormatter(formatter)
+            root.addHandler(handler)
+            root.setLevel(logging.INFO)
+    # uvicorn logs its normal start and stop under "uvicorn.error": no logger name there, so that a search of the
+    # log for "error" finds errors only.
+    plain = logging.Formatter("%(asctime)s UTC %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S")
+    plain.converter = time.gmtime
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        for handler in logging.getLogger(name).handlers:
+            handler.setFormatter(plain)
 
 
 class DaemonPool:
@@ -503,6 +532,11 @@ def create_app(
         report=feed.report,
         changed=feed.touch,
     )
+    # When the server ran and when not (backend/app/runlog.py): its own file beside the journal, opened and written
+    # only while the live feed runs (so never by the tests' apps). A gap is a system alert of the feed.
+    runlog = RunLog(
+        Path(settings.journal_path).with_name("server_runs.db"), offset_hours=settings.display_utc_offset_hours
+    )
     throttle = auth.Throttle()
     login_lock = threading.Lock()
     secret = settings.session_secret.get_secret_value()
@@ -523,6 +557,8 @@ def create_app(
         stop = threading.Event()
         thread = None
         feed_on = settings.live_enabled if run_feed is None else run_feed
+        if feed_on:
+            configure_logging()  # before any thread starts; uvicorn's handlers exist by now
         calendar_thread = None
         if calendar.provider is not None and (feed_on if run_calendar is None else run_calendar):
             calendar_thread = threading.Thread(target=calendar.run, args=(stop,), name="calendar", daemon=True)
@@ -561,6 +597,29 @@ def create_app(
             thread.start()
             analysis_thread = threading.Thread(target=analysis.run, args=(stop,), name="analysis", daemon=True)
             analysis_thread.start()
+        runlog_thread = None
+        if feed_on:
+            try:
+                gap = runlog.open()
+            except (sqlite3.Error, OSError, RuntimeError) as error:
+                log.warning("run log: not kept this run: %s", error)
+                runlog.fail("not_kept")
+                gap = None
+            if gap is not None:
+                feed.report("warn", "server_gap", **gap_words(gap, settings.display_utc_offset_hours))
+            if runlog.active:
+                def keep_run_log() -> None:
+                    while not stop.wait(BEAT_SECONDS):
+                        try:
+                            asleep = runlog.beat()  # a failed write is logged there once and kept in memory
+                        except Exception:  # noqa: BLE001 - the record stops, the server goes on
+                            log.exception("run log: unexpected error in the heartbeat")
+                            continue
+                        if asleep is not None:
+                            feed.report("warn", "server_asleep", **gap_words(asleep, settings.display_utc_offset_hours))
+
+                runlog_thread = threading.Thread(target=keep_run_log, name="run-log", daemon=True)
+                runlog_thread.start()
         backup_thread = None
         if backup.enabled and run_backup is not False:
             backup_thread = threading.Thread(target=backup.run, args=(stop,), name="backup", daemon=True)
@@ -573,6 +632,9 @@ def create_app(
             stop.set()
             if backup_thread is not None:
                 backup_thread.join(timeout=2)  # a copy in progress finishes on its own (daemon thread)
+            if runlog_thread is not None:
+                runlog_thread.join(timeout=2)
+            runlog.close()
             timeframe_positions.projection_history.close()
             chart.close(timeout=0.5)  # a stream thread stuck in a connect does not hold Ctrl-C up
             feed.close()
@@ -613,6 +675,7 @@ def create_app(
     app.state.analysis = analysis
     app.state.timeframe_positions = timeframe_positions
     app.state.backup = backup
+    app.state.runlog = runlog
     app.state.build = frontend.build
 
     @app.exception_handler(RequestValidationError)
@@ -769,6 +832,8 @@ def create_app(
             "prediction": feed.prediction(),
             # The data backups (docs/WEB.md): {enabled, folder, every_hours, last_ok, last_attempt, error, kept}.
             "backup": backup.status(),
+            # When the server ran (docs/WEB.md): null while the live feed does not run here.
+            "uptime": runlog.status(),
             # The build of the pages and files this server serves (the page compares it with its
             # <meta name="tp-build">: another value means a newer build is live, reload).
             "build": frontend.build,

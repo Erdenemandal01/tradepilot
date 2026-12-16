@@ -128,8 +128,15 @@ checking out while the server runs; its docstring is the owner's to change.)
 4. Log out on the phone; the page goes back to the login page.
 5. One wrong password from the phone, then the right one from this PC: the PC gets in at once
    (the brake counts the phone's address only).
-6. In the log (`data\logs\...`) no error lines after start-up.
-7. After a reboot and logon (with the task installed): steps 1 and 2 again.
+6. In the log (`data\logs\...`) no error lines after start-up. Since 2026-12-16, from the app's start-up on
+   (after uvicorn's first two lines), the app's lines and uvicorn's carry their UTC time and level
+   (`2026-12-16 12:28:00 UTC INFO tradepilot.web: ...`, `2026-12-16 12:28:01 UTC INFO 127.0.0.1:... - "GET ..."`);
+   look for the levels ERROR and WARNING. The app's info lines (calendar, digest, headlines, backups) are kept too.
+7. When the server was down or the PC slept, the page says so: a system alert «Сервер 12.15 17:21–12.16 08:00
+   хооронд (14 цаг 39 мин) ажиллаагүй ...» or «Компьютер ... унтсан ...», «Сервер өнөөдрийн N%-д ажилласан» under
+   «Өнөөдрийн дохио», and «Ажилласан хугацаа» on «Тохиргоо» (the record: `data\server_runs.db`, backed up with
+   the rest).
+8. After a reboot and logon (with the task installed): steps 1 and 2 again.
 
 ## After the .env was shared (in an archive, for example)
 

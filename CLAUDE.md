@@ -85,7 +85,11 @@ Signals only. Full plan: docs/PLAN.md.
   TP and SL are drawn on M15 whatever the layers say (full screen: arrows only); what this run did not announce
   (email null) is grey and says «(дахин)». Anything drawn that was not announced (5/5 study arrows, paper boxes, turns, the cone, a new layer)
   is off by default and says so in words («5/5», «Симуляц», «дохио биш»); in selective mode the admitted plans are
-  the announced ones. docs/WEB.md "The announced signals come first on the chart".
+  the announced ones. The card's zone, TP and SL show on every interval (the owner's request).
+  docs/WEB.md "The announced signals come first on the chart".
+- When the server ran (2026-12-16, backend/app/runlog.py): data/server_runs.db beside the journal, written only while
+  the live feed runs (a heartbeat a minute); gaps (down / asleep) are system alerts and GET /api/state "uptime". The
+  server's log lines carry their UTC time (main.configure_logging).
 - The forecast (core/forecast.py, backend/app/forecast.py) is shown beside the signals and never
   creates, flips, blocks or grades one. It is shown only from a fitted model file and always with
   its measured walk-forward record; when that record is no better than the baseline, say so.

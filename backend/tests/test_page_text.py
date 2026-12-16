@@ -1706,6 +1706,7 @@ def snapshot_script() -> str:
         + "function setText(node, text) { if (node && node.textContent !== text) { node.textContent = text; } }\n"
         + "function show(node, on) { if (node && node.hidden === on) { node.hidden = !on; } }\n"
         + "function checkTickSignal() {} function renderCardNotes() {} function renderForecastEval() {} function renderDataStatus() {}\n"
+        + "function renderUptimeLine() {}\n"
         + "function backtestNote() { return 'bt'; } function metaText() { return ''; } function condNode() { return el('span'); }\n"
         + "function markFocusedRows() {} function gradeCell() { return el('td'); } function sideWord() { return el('span'); }\n"
         + "function outcomeNode() { return el('span'); } function fmtPrice(v) { return String(v); } function setResult() {}\n"
@@ -1894,7 +1895,7 @@ def data_status_script() -> str:
         + "const panels = { news: { data: null, error: null, okServer: null } };\n"
         + js_parts("pad2", "shifted", "fmtClock", "fmtDay", "fmtDateTime", "dayIndex", "fmtStamp", "agoText", "sourceName",
                    "sourceFull", "panelErrorText", "staleWords", "newsSourceError", "newsSourcesLine", "snapshotFailing",
-                   "buildDiffers", "feedStatusWords", "backupWords", "dataStatusRows")
+                   "buildDiffers", "feedStatusWords", "uptimeShare", "fmtHours", "uptimeWords", "backupWords", "dataStatusRows")
     )
 
 
@@ -1920,8 +1921,9 @@ def test_the_data_status_card_says_only_what_the_server_sent_in_node(tmp_path):
     )
     got = run_node(tmp_path, "data_status.js", script)
     # Changed on purpose (2026-12-16): the row «Нөөц хуулбар» (the data backups) before «Хувилбар».
+    # Changed on purpose (2026-12-16): «Ажилласан хугацаа» (backend/app/runlog.py) before «Нөөц хуулбар».
     labels = ["Эх үүсвэр", "Ханшийн урсгал", "Графикийн урсгал", "И-мэйл", "Календарь", "Мэдээний шүүлтүүр", "AI нэгтгэл",
-              "Нөөц хуулбар", "Хувилбар"]
+              "Ажилласан хугацаа", "Нөөц хуулбар", "Хувилбар"]
     assert [row[0] for row in got["snap"]] == labels
     assert dict(got["snap"])["Нөөц хуулбар"] == "—"  # a server without the field: nothing is guessed
     assert dict(got["none"])["Нөөц хуулбар"] == "Ачаалж байна" and dict(got["failed"])["Нөөц хуулбар"] == "Серверээс авч чадсангүй"

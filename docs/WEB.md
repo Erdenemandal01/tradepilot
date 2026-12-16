@@ -334,7 +334,13 @@ alerts    newest first: {id, time, level: "ok" | "warn" | "down", code, text}
           news_unavailable (enforce, calendar unavailable, policy allow: sent with a warning),
           news_shadow (shadow: inside a window, sent, recorded), backup_failed (no whole data
           backup; names the cause; e-mailed; once per run of failures), backup_back (a whole backup
-          again after backup_failed). A signal has ONE alert: its code and
+          again after backup_failed), server_gap (at start-up: no server ran from the latest heartbeat
+          of any earlier run to now, «Сервер 12.15 17:21–12.16 08:00 хооронд (14 цаг 39 мин)
+          ажиллаагүй ...»: signals of that time were not announced, the last 48 hours were decided again,
+          «дахин»), server_asleep (the process was frozen, the laptop slept, from the heartbeat thread's
+          last wake-up to now: signals of that time were decided late after the wake; one still valid
+          then was announced, the rest are «дахин»). A signal
+          has ONE alert: its code and
           text change from signal_pending to signal_emailed or signal_email_failed when the
           send returns (same id). email_failed names the kind of failure. `text` is Mongolian,
           ready to show.
@@ -383,6 +389,21 @@ backup    {enabled, folder, every_hours, last_ok, last_attempt, error, kept} (20
           of the last attempt's failure: disk_full | folder | copy_failed | check_failed |
           invalid_json | unexpected. kept: the backups in the folder. The «Тохиргоо» screen's
           «Өгөгдлийн төлөв» card shows it in the row «Нөөц хуулбар».
+uptime    null (the live feed does not run here), {error: "not_kept"} (it runs, but the record
+          file could not be opened), or (2026-12-16, backend/app/runlog.py) {since, started_at,
+          updated_at, week: {from, seconds, ran_seconds, share, partial}, today: {...the same},
+          gaps: [{start, end, kind: "down" | "asleep"}, ...]}: when the server ran. Kept in its own
+          file beside the journal (server_runs.db: one row per start of the live feed, a heartbeat
+          every 60 s, one row per gap longer than 3 minutes). week: the last 7 days; today: since
+          midnight of the display zone; both start at the record's first start at the earliest, and
+          then partial is true. ran_seconds: the runs merged (two feeds on one data folder count once)
+          minus sleep; a run whose heartbeat thread has not woken for 3 minutes ends at its last
+          wake-up until the gap is written. gaps: the last 5 within the week, newest first. The page:
+          under «Өнөөдрийн дохио» «Сервер өнөөдрийн N%-д ажилласан: бусад үеийн дохио зарлагдаагүй»
+          (N rounded down, «<1» above none), «Сервер HH:MM-аас хойш N%-д ажилласан (өмнөх нь
+          бүртгэлгүй)» when partial, «Сервер өнөөдөр тасралтгүй ажилласан» only for 99.9% or more
+          with no gap today, nothing while /api/state fails; and the row «Ажилласан хугацаа» on
+          «Тохиргоо» → «Өгөгдлийн төлөв».
 build     "3f9c0a1b2d4e"   the build id of the pages and files this server serves (12 lower-case hex
           characters, see "One build"); the page compares it with its <meta name="tp-build">
 ```
@@ -600,7 +621,8 @@ Set `TRADEPILOT_SELECTIVE_ONLY=true` and point `TRADEPILOT_SELECTIVE_MODEL_PATH`
 
 The owner's choice after the system audit of 2026-12-16: the signals of the server's log (`/api/state` "log": the
 latest sent decisions it keeps, at most 60, from its start) are drawn on the M15 chart whatever the layers say, and the
-card's entry zone, TP and SL with them. A log row this run announced (`email` is an object, `not_configured`
+card's entry zone, TP and SL with them; the card's zone, TP and SL also on every other interval (the owner's
+request, 2026-12-16: the levels are prices), as long as the chart shows the feed's own instrument. A log row this run announced (`email` is an object, `not_configured`
 included) is a plain green / red «BUY» / «SELL»; a row it did not announce (`email` null: decided again from history at
 start-up, or late after a pause) is grey and smaller, the worded ones say «BUY (дахин)», with a legend line. The card
 of such a row (the newest one after a restart) draws grey lines «TP (дахин)» / «SL (дахин)». Every other interval says

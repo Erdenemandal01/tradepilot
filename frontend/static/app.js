@@ -900,6 +900,7 @@
   /* Every part drawn from /api/state, after each attempt: what failed (and since when), or nothing. */
   function renderSnapStatus() {
     safe(renderLogStatus);
+    safe(renderUptimeLine);
     safe(renderAlerts);
     safe(renderReasons);
     safe(renderRules);
@@ -2314,6 +2315,94 @@
     error: 'татаж чадаагүй',
   };
 
+  /*
+   * When the server ran (GET /api/state "uptime", backend/app/runlog.py; 2026-12-16): null while the live feed does not
+   * run on this server. A span: {from, seconds, ran_seconds, share}; gaps newest first: {start, end, kind}.
+   */
+  function uptimeShare(span) {
+    return span && typeof span === 'object' && isNum(span.share) && span.share >= 0 && span.share <= 1 ? span.share : null;
+  }
+
+  function fmtHours(seconds) {
+    const hours = seconds / 3600;
+    return hours >= 10 ? Math.round(hours) + ' цаг' : hours >= 1 ? hours.toFixed(1) + ' цаг' : Math.max(1, Math.round(seconds / 60)) + ' мин';
+  }
+
+  /* A share in whole percent, rounded down (a day with a gap never reads 100), «<1» for a little above none. */
+  function uptimePercent(share) {
+    return share > 0 && share < 0.01 ? '<1' : String(Math.floor(share * 100 + 1e-9)); // 0.29 reads 29, not 28
+  }
+
+  /*
+   * «Өнөөдрийн дохио»: how much of today the server ran, so that a low count is not read as a quiet market. Nothing
+   * while /api/state fails (the tile's own box says its answers fail) or the record is not kept; «тасралтгүй» only
+   * for a whole recorded day without a gap.
+   */
+  function uptimeTodayWords(snap) {
+    if (snapshotFailing()) {
+      return '';
+    }
+    const up = snap && snap.uptime && typeof snap.uptime === 'object' && !uptimeFailed(snap.uptime) ? snap.uptime : null;
+    const today = up ? up.today : null;
+    const share = uptimeShare(today);
+    if (share === null || !isNum(today.seconds) || today.seconds < 60 || !isNum(today.from)) {
+      return '';
+    }
+    if (today.partial === true) {
+      return 'Сервер ' + fmtClock(today.from) + '-аас хойш ' + uptimePercent(share) + '%-д ажилласан (өмнөх нь бүртгэлгүй)';
+    }
+    const gapToday = Array.isArray(up.gaps) && up.gaps.some(function (gap) {
+      return gap && isNum(gap.end) && gap.end > today.from;
+    });
+    if (!gapToday && share >= 0.999) {
+      return 'Сервер өнөөдөр тасралтгүй ажилласан';
+    }
+    return 'Сервер өнөөдрийн ' + uptimePercent(share) + '%-д ажилласан: бусад үеийн дохио зарлагдаагүй';
+  }
+
+  /* The record could not be kept this run (backend/app/runlog.py fail()): {error}. */
+  function uptimeFailed(up) {
+    return typeof up.error === 'string' && up.error !== '';
+  }
+
+  function renderUptimeLine() {
+    const node = $('today-uptime');
+    const words = uptimeTodayWords(state.snap);
+    setText(node, words);
+    show(node, Boolean(words));
+  }
+
+  /* «Тохиргоо» → «Өгөгдлийн төлөв» → «Ажилласан хугацаа». */
+  function uptimeWords(snap) {
+    if (!snap) {
+      return snapshotFailing() ? 'Серверээс авч чадсангүй' : 'Ачаалж байна';
+    }
+    const up = snap.uptime;
+    if (up === null) {
+      return 'Бүртгэлгүй: энэ серверт ханшийн урсгал ажиллахгүй байна';
+    }
+    if (up && typeof up === 'object' && uptimeFailed(up)) {
+      return 'Бүртгэл хөтлөгдсөнгүй: бүртгэлийн файлыг нээж чадсангүй (ханшийн урсгал ажиллаж байна)';
+    }
+    if (!up || typeof up !== 'object' || uptimeShare(up.week) === null) {
+      return DASH; // a server older than the record
+    }
+    const week = up.week;
+    const parts = [
+      (week.partial === true ? fmtDateTime(week.from) + '-аас хойш ' : 'Сүүлийн 7 хоногт ') +
+        uptimePercent(uptimeShare(week)) + '% (' + fmtHours(week.ran_seconds) + ')',
+    ];
+    const gaps = Array.isArray(up.gaps) ? up.gaps.filter(function (g) {
+      return g && isNum(g.start) && isNum(g.end) && (g.kind === 'down' || g.kind === 'asleep');
+    }) : [];
+    if (gaps.length) {
+      const gap = gaps[0];
+      parts.push('сүүлд ' + (gap.kind === 'down' ? 'унтарсан' : 'компьютер унтсан') + ' ' + fmtDateTime(gap.start) + '–' +
+        fmtDateTime(gap.end) + ' (' + fmtHours(gap.end - gap.start) + ')');
+    }
+    return parts.join(' · ');
+  }
+
   /* Why the last data backup failed (GET /api/state "backup.error", backend/app/backup.py REASONS). */
   const BACKUP_ERRORS = {
     disk_full: 'дискэнд зай хүрэлцэхгүй',
@@ -2445,6 +2534,7 @@
       }
     }
     rows.push(['AI нэгтгэл', digestText]);
+    rows.push(['Ажилласан хугацаа', uptimeWords(snap)]);
     rows.push(['Нөөц хуулбар', backupWords(snap)]);
     const server = snap && typeof snap.build === 'string' && snap.build ? snap.build : null;
     rows.push([
@@ -4144,7 +4234,8 @@
     renderTurnDetail();
     out.sort(function (a, b) { return a.time - b.time; });
     show($('journal-group-legend'), chart.groupSpots.size > 0);
-    show($('journal-again-legend'), again);
+    chart.againMarkers = again;
+    show($('journal-again-legend'), again || chart.againLines === true);
     chart.markers.setMarkers(out);
   }
 
@@ -4443,14 +4534,20 @@
       return;
     }
     const card = state.tick && state.tick.card;
+    // On every interval (the owner's request, 2026-12-16: the levels are prices, the same on M1 as on M15), as long as
+    // the chart shows the feed's own instrument.
+    const ownFeed = !chart.info || (chart.info.source === state.source.name && chart.info.symbol === state.source.symbol);
     const on =
-      !chart.cleanView && chart.tf === state.timeframe && card && card.kind === 'signal' && isNum(card.tp) && isNum(card.sl) && isNum(card.zone_low) && isNum(card.zone_high);
-    const named = positionsOn ? 'Дохио ' : '';
+      !chart.cleanView && ownFeed && card && card.kind === 'signal' && isNum(card.tp) && isNum(card.sl) && isNum(card.zone_low) && isNum(card.zone_high);
+    // Beside boxes with their own TP / SL tags (the study layer, or selective mode's admitted plans) the card's say so.
+    const named = positionsOn || selectiveMode() ? 'Дохио ' : '';
     // A card this run did not announce (email null: the newest signal decided again from history at start-up) is
     // grey and says «(дахин)», like its arrow.
     const live = Boolean(card && card.email) && typeof card.email === 'object';
     const again = live ? '' : ' (дахин)';
     const key = on ? [card.time, card.side, card.tp, card.sl, card.zone_low, card.zone_high, named, live].join('|') : '';
+    chart.againLines = Boolean(on) && !live; // the legend's «(дахин)» line explains grey lines too
+    show($('journal-again-legend'), chart.againLines || chart.againMarkers === true);
     if (key === chart.linesKey) {
       return;
     }
