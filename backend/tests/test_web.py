@@ -733,10 +733,12 @@ def test_state_is_the_feeds_snapshot_and_the_smaller_routes_are_parts_of_it(site
 
     state = member.get("/api/state").json()
     # Changed on purpose (2026-12-04): "build" added (the one-build id; tests in test_build.py).
-    # Changed on purpose (2026-12-16): "backup" added (the data backups; tests in test_backup.py).
-    assert set(state) == SNAPSHOT_KEYS | {"chart", "prediction", "build", "backup"} and state["feed"] == "ok"
+    # Changed on purpose (2026-12-16): "backup" added (the data backups; tests in test_backup.py), and "uptime"
+    # (the run record, null while the live feed does not run here; tests in test_runlog.py).
+    assert set(state) == SNAPSHOT_KEYS | {"chart", "prediction", "build", "backup", "uptime"} and state["feed"] == "ok"
     assert state.pop("build") == s.app.state.build
     assert state.pop("backup") == s.app.state.backup.status()
+    assert state.pop("uptime") is None
     chart, prediction = state.pop("chart"), state.pop("prediction")
     assert steady(state) == steady(strict_json(s.feed.snapshot()))
     # The test source has no intervals of its own: the chart is built from the M15 candles in memory.

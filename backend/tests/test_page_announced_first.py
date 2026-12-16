@@ -51,13 +51,15 @@ def test_the_layer_buttons_and_the_strip_say_they_are_not_announced_signals():
 
 
 def price_lines_script() -> str:
-    return js_parts("isNum", "syncPriceLines") + """
+    return js_parts("isNum", "selectiveMode", "syncPriceLines") + """
+const show = (node, on) => { if (node) node.hidden = !on; }, legends = {};
+const $ = id => (legends[id] ??= {hidden: true});
 const COLOR = {up: 'green', down: 'red', zone: 'blue', muted: 'grey'};
 const window = {LightweightCharts: {LineStyle: {Dashed: 1, Dotted: 2}}};
 const made = [];
 const chart = {tf: 'M15', cleanView: false, lines: [], linesKey: null, levels: null,
   series: {createPriceLine: options => { made.push(options); return options; }, removePriceLine: () => {}}};
-const state = {timeframe: 'M15', tick: {card: {kind: 'signal', time: 1800000000, side: 'BUY',
+const state = {timeframe: 'M15', source: {name: 'binance', symbol: 'XAUUSDT'}, tick: {card: {kind: 'signal', time: 1800000000, side: 'BUY',
   tp: 2660, sl: 2640, zone_low: 2649, zone_high: 2651, email: {status: 'sent'}}}};
 let positionsOn = false;
 function titles() { return chart.lines.map(line => line.title); }
@@ -67,8 +69,15 @@ positionsOn = true; syncPriceLines(); out.on = titles();
 // After a restart the card is the newest signal decided again from history (email null): grey, «(дахин)».
 positionsOn = false; state.tick.card = {...state.tick.card, email: null}; syncPriceLines();
 out.again = titles(); out.againColors = chart.lines.map(line => line.color);
+out.againLegend = legends['journal-again-legend'].hidden;
+// Selective mode: the admitted plans' boxes carry their own TP / SL tags, so the card's say «Дохио».
+state.tick.selective_only = true; state.tick.card = {...state.tick.card, email: {status: 'sent'}}; syncPriceLines();
+out.selective = titles(); out.legendAfter = legends['journal-again-legend'].hidden; delete state.tick.selective_only;
 state.tick.card = {...state.tick.card, email: {status: 'not_configured'}};
+chart.tf = 'M1'; syncPriceLines(); out.minute = titles();
 chart.tf = 'H1'; syncPriceLines(); out.otherInterval = titles();
+chart.info = {source: 'binance', symbol: 'PAXGUSDT'}; syncPriceLines(); out.otherSymbol = titles();
+chart.info = {source: 'binance', symbol: 'XAUUSDT'};
 chart.tf = 'M15'; state.tick.card = {kind: 'hold'}; syncPriceLines(); out.hold = titles();
 process.stdout.write(JSON.stringify(out));
 """
@@ -79,7 +88,11 @@ def test_the_announced_signal_keeps_its_zone_tp_and_sl_with_the_study_layer_on(t
     assert got["off"] == ["TP", "SL", "", ""] and got["colors"] == ["green", "red", "blue", "blue"]
     assert got["on"] == ["Дохио TP", "Дохио SL", "", ""]  # apart from the simulation's own TP / SL tags
     assert got["again"] == ["TP (дахин)", "SL (дахин)", "", ""] and set(got["againColors"]) == {"grey"}
-    assert got["otherInterval"] == got["hold"] == []
+    assert got["againLegend"] is False and got["legendAfter"] is True  # the «(дахин)» legend explains grey lines
+    assert got["selective"] == ["Дохио TP", "Дохио SL", "", ""]
+    # The owner's request (2026-12-16): the active signal's TP, SL and zone on every interval, M1 included.
+    assert got["minute"] == got["otherInterval"] == ["TP", "SL", "", ""]
+    assert got["otherSymbol"] == got["hold"] == []
     assert "!positionsOn" not in js_part("syncPriceLines")
 
 
