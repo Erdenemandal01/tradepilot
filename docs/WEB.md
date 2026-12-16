@@ -596,9 +596,37 @@ Version 2 adds the same timing check to live and historical selection. The candl
 
 Set `TRADEPILOT_SELECTIVE_ONLY=true` and point `TRADEPILOT_SELECTIVE_MODEL_PATH` to the evaluation artifact. Restart the app to load it. In this mode the shared simulator admits fresh qualified episodes only. Browser and email signal announcements follow an admitted paper plan, including its entry zone, SL and TP. An already filled position continues through settlement. [Evaluation and reproduction](reports/2026-12-14-selective-direction.md)
 
+## The announced signals come first on the chart (2026-12-16)
+
+The owner's choice after the system audit of 2026-12-16: the signals of the server's log (`/api/state` "log": the
+latest sent decisions it keeps, at most 60, from its start) are drawn on the M15 chart whatever the layers say, and the
+card's entry zone, TP and SL with them. A log row this run announced (`email` is an object, `not_configured`
+included) is a plain green / red «BUY» / «SELL»; a row it did not announce (`email` null: decided again from history at
+start-up, or late after a pause) is grey and smaller, the worded ones say «BUY (дахин)», with a legend line. The card
+of such a row (the newest one after a restart) draws grey lines «TP (дахин)» / «SL (дахин)». Every other interval says
+«Дохионы интервал M15». No 5/5 study arrow, of either side, is drawn on a log signal's candle (nor for the same
+decision). Full screen stays the clean view: the arrows, no lines or boxes. Signals older than the log are not drawn
+(focusing them from «Дохионы түүх» does, with «5/5 ба симуляц» off).
+
+The experimental layers are off until the reader turns them on (the choice is kept in this browser; a stored '1'
+from before is kept):
+
+- «5/5 ба симуляц» (formerly «Long / Short», `tradepilot.chart.positions`): the 5/5 study confirmations, drawn as
+  «5/5 BUY» / «5/5 SELL», and the paper account's boxes, labelled «Симуляц BUY» / «Симуляц SELL». Never announced;
+  the mean net result of the rules behind them was negative after cost (docs/reports/2026-12-13-timeframe-stops.md).
+  With it on, the card's lines say «Дохио TP» / «Дохио SL». The study status lines under the chart word the same
+  results as «5/5 BUY (дохио биш)» and «Шүүсэн 5/5 (дохио биш)».
+- «Эргэлт» (`tradepilot.chart.turns`), below.
+- «Дараагийн үнийн хүрээ», the range cone (`tradepilot.chart.rangeCone`). Its button title gives the measured
+  «80%» coverage on M1–H4 (CONE_COVERED, Binance XAUUSDT: 68–75 of 103 closes) or says it was not measured.
+
+Selective mode (`TRADEPILOT_SELECTIVE_ONLY=true`): the admitted plans are the announced signals. Their arrows and
+boxes are drawn whatever the toggle says, in plain words («BUY · Орох бүс …»), and the interval note names M1, M5,
+M15 and M30. Tests: backend/tests/test_page_announced_first.py.
+
 ## Chart reversals (Эргэлт)
 
-The browser computes **◇ BUY** and **◇ SELL** from the selected interval's own closed candles. This display layer is on by default, including in full screen. The toggle persists in this browser. Hover a marked candle to see the extreme price, the pivot's opening time and the time the confirmation candle closed. On a compressed chart some arrows keep only their shape. Trade markers take priority on the same candle. These observations never enter the strategy, journal, simulator or alert pipeline.
+The browser computes **◇ BUY** and **◇ SELL** from the selected interval's own closed candles. This display layer is off by default since 2026-12-16 (no measured record of its direction exists), including in full screen. The toggle persists in this browser. Hover a marked candle to see the extreme price, the pivot's opening time and the time the confirmation candle closed. On a compressed chart some arrows keep only their shape. Trade markers take priority on the same candle. These observations never enter the strategy, journal, simulator or alert pipeline.
 
 The pivot must set a strict low or high relative to the previous 12 bars and hold through confirmation. Equal prices to the right are allowed. Ambiguous outside bars are skipped. The distance from the opposite extreme of those 12 earlier bars must reach three times the mean true range of the 14 bars immediately before the pivot. On bars two through four after the pivot, a close at least one such range away must also clear all intervening highs with a rising body for BUY or all intervening lows with a falling body for SELL. The arrow belongs to the first bar satisfying both conditions. Missing or malformed candles reset the window. A partial first candle is excluded.
 
@@ -2656,7 +2684,7 @@ visitor asked for less transparency (`prefers-reduced-transparency`), the
 window takes the dense fill. The login page has no window: its card carries
 the glass itself. On «Шууд самбар» the three key numbers (price, «Өнөөдрийн
 дохио», rule status) stand above the chart (on a phone too), and the
-chart's layer toggles («Long / Short», the experimental layers, EMA, the six
+chart's layer toggles («5/5 ба симуляц», the experimental layers, EMA, the six
 analysis layers) sit in one fold «Давхарга», closed by default and remembered
 in this browser (`tradepilot.chart.layersFold`); its summary counts the toggles
 that are on, and the note of each one that is on stays in view outside the
@@ -2862,7 +2890,7 @@ again at once.
 - The two tabs follow the ARIA tabs pattern: Left / Right move to the previous /
   next tab (wrapping), Home to the first, End to the last; the chosen tab is
   selected and focused, the other is out of the Tab order.
-- The six timeframe buttons show the latest confirmed signal in each interval. An arrow marks its qualifying candle (`candle_time`, UTC open). The selected signal text uses the decision time (`signal_time`, UTC close). On entry intervals a new qualifying episode produces a signal even when another position occupies the shared slot. The Long/Short switch controls the position boxes. The client identifies imported signals from the previous M15 strategy by `origin: "legacy_m15"`. Hourly and four-hour direction signals carry `origin: "trend"` and use the five checks on their own closed candles.
+- The six timeframe buttons show the latest confirmed signal in each interval. An arrow marks its qualifying candle (`candle_time`, UTC open). The selected signal text uses the decision time (`signal_time`, UTC close). On entry intervals a new qualifying episode produces a signal even when another position occupies the shared slot. The switch «5/5 ба симуляц» (off by default since 2026-12-16) controls these arrows («5/5 BUY» / «5/5 SELL») and the position boxes; see "The announced signals come first on the chart". The client identifies imported signals from the previous M15 strategy by `origin: "legacy_m15"`. Hourly and four-hour direction signals carry `origin: "trend"` and use the five checks on their own closed candles.
 - When inspecting the announced journal, signal markers of one swing (the same `leg_id`) are one marker «BUY ×3 ▸»; a
   click on it opens it into «BUY 1/3 ▾», «2/3», «3/3», and a click on one of those
   closes it. A signal without a known leg is its own marker.

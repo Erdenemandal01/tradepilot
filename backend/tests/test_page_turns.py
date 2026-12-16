@@ -115,7 +115,7 @@ def test_independent_deeper_extreme_can_replace_an_invalidated_one(tmp_path):
 
 
 CHART = STUDY + js_parts(
-    "ENTRY_INTERVALS", "SIGNAL_INTERVALS", "toChartTime", "markerOf", "updateMarkers",
+    "ENTRY_INTERVALS", "SIGNAL_INTERVALS", "toChartTime", "markerOf", "againMarker", "updateMarkers",
     "addTurnMarkers", "renderTurnDetail", "show", "setText", "syncTurnSpacing", "toggleTurns",
 ) + """
 const state = {source:{name:'binance', symbol:'XAUUSDT'}, tick:{selective_only:true}};

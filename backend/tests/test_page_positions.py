@@ -42,11 +42,13 @@ const setText=(n,s)=>{n.textContent=s;}, show=(n,b)=>{n.hidden=!b;}, tfSupported
 @pytest.mark.parametrize("timeframe", ["M15", "M30"])
 def test_long_and_short_draw_opposite_sides_of_entry_without_adding_candles(tmp_path, timeframe):
     script = js_parts("pick", "isNum", "DASH", "ENTRY_INTERVALS", "STEP", "MONTHS", "WEEK_OFFSET", "MONO", "candleOpen", "nextOpen",
-                      "fmtPrice", "positionZoneLabel", "toChartTime", "logicalX", "positionEdge", "positionSpan", "paintPosition",
-                      "initPositionOverlay", "drawPositionOverlay") + f"\nconst tf = '{timeframe}';\n" + """
+                      "fmtPrice", "selectiveMode", "positionSideWords", "positionZoneLabel", "toChartTime", "logicalX",
+                      "positionEdge", "positionSpan", "paintPosition", "drawnPositionRows", "initPositionOverlay",
+                      "drawPositionOverlay") + f"\nconst tf = '{timeframe}';\n" + """
 const at = 1800000000, step = STEP[tf];
 const bars = [0, 1, 2].map(i => ({time: at + i * step}));
 let primitive = null, positionsOn = true, row = null;
+const state = {};
 const chart = {bars, tf, loadedTf: tf, shift: 8 * 3600,
   index: new Map(bars.map((bar, i) => [bar.time, i])),
   series: {priceToCoordinate: p => 200 - p, attachPrimitive: p => { primitive = p; }}};
@@ -118,12 +120,15 @@ process.stdout.write(JSON.stringify([long, short, entered, bars.length, [switchi
     # reports both prices, and the fill band grows at the same price coordinates.
     for painted, width in [(pending, 18), (first, 18), (later, 36), (active_short, 36)]:
         assert rectangle(painted["shapes"], 99, 2)[3] == width
-        side, stop = ("Short", 125.5) if painted is active_short else ("Long", 74.5)
+        # Changed on purpose (2026-12-16): the box says «Симуляц BUY / SELL» (Mongolian, and never mistaken for an
+        # announced signal), no longer "Long" / "Short".
+        side, stop = ("Симуляц SELL", 125.5) if painted is active_short else ("Симуляц BUY", 74.5)
         label_text = " ".join(label["s"] for label in painted["labels"])
         assert side in label_text and "99.00" in label_text and "101.00" in label_text
+        assert "Long" not in label_text and "Short" not in label_text
         stop_label = next(label for label in painted["labels"] if label["s"] == f"SL {stop:.2f}")
         assert stop_label["y"] == 200 - stop
-        target = 60 if side == "Short" else 140
+        target = 60 if side == "Симуляц SELL" else 140
         assert painted["visibleRange"] == {"priceRange": {"minValue": min(stop, target), "maxValue": max(stop, target)}}
         assert painted["outsideRange"] is None
         entry_path = next(path for path in painted["paths"]
@@ -225,7 +230,7 @@ def test_chart_and_focus_only_draw_positions_admitted_by_the_serial_simulation(t
                       "positionOverlayRows", "rowFeedProblem", "feedMismatch", "takePositions",
                       "ENTRY_INTERVALS", "SIGNAL_INTERVALS", "STEP", "readChartSignals", "chartSignalFeedStatus", "readSignalOverview",
                       "currentPositionData", "chartPositionData", "chartPositionEntries", "focusSignal", "refreshFocusedPosition",
-                      "updateMarkers", "focusMarkers", "togglePositions") + """
+                      "updateMarkers", "againMarker", "focusMarkers", "togglePositions") + """
 const at = 1800000000;
 const plan = {side: 'BUY', timeframe:'M15', time: at, expires_at: at + 1800, entry: 100, score: 5,
               zone_low: 99, zone_high: 101, tp: 112, sl: 94};
@@ -287,9 +292,14 @@ refreshFocusedPosition();
 process.stdout.write(JSON.stringify([loading, ignored, accepted, otherVersion, off, combined, on, wrongChart, read()]));
 """
     loading, ignored, accepted, other_version, off, combined, on, wrong_chart, empty = run_node(tmp_path, "position_selection.js", script)
-    assert loading == wrong_chart == empty == {"boxes": [], "sides": [], "lines": 0}
-    assert ignored == other_version == on == {"boxes": [[False, 100.5, 1_800_002_700, 94.5, True]], "sides": [], "lines": 0}
-    assert accepted == {"boxes": [[True, 100.5, 1_800_002_700, 94.5, True]], "sides": [], "lines": 0}
+    # Changed on purpose (2026-12-16): the announced signals (the log's BUY and SELL) stay on the M15 chart with
+    # «5/5 ба симуляц» on as well; only a chart of another symbol shows none.
+    announced = ["BUY", "SELL"]
+    assert loading == empty == {"boxes": [], "sides": announced, "lines": 0}
+    assert wrong_chart == {"boxes": [], "sides": [], "lines": 0}
+    assert ignored == other_version == on == {"boxes": [[False, 100.5, 1_800_002_700, 94.5, True]], "sides": announced,
+                                              "lines": 0}
+    assert accepted == {"boxes": [[True, 100.5, 1_800_002_700, 94.5, True]], "sides": announced, "lines": 0}
     assert off["sides"] == ["BUY", "SELL"] and off["lines"] == 4
     assert sorted(combined["sides"]) == ["BUY", "SELL"] and combined["lines"] == off["lines"]
 
@@ -298,16 +308,17 @@ def test_confirmed_markers_follow_their_own_closed_candles_with_or_without_boxes
     script = SIGNAL_RESPONSE + js_parts("pick", "isNum", "STEP", "ENTRY_INTERVALS", "SIGNAL_INTERVALS", "readChartSignals",
                       "chartSignalFeedStatus", "readSignalOverview", "takePositions",
                       "rowFeedProblem", "feedMismatch", "currentPositionData", "chartPositionData",
-                      "updateMarkers", "markerOf", "toChartTime") + """
+                      "updateMarkers", "againMarker", "markerOf", "toChartTime") + """
 const base = 1800000000, COLOR = {up:'green', down:'red'};
 const feed = {source:'binance', symbol:'XAUUSDT'};
 const panels = {positions:{data:null}}, state = {source:{name:feed.source,symbol:feed.symbol}, timeframe:'M15',
-  snap:{log:[{side:'SELL',time:base}]}};
+  snap:{log:[{side:'SELL',time:base,email:{status:'not_configured'}}]}};
 let positionsOn = false, markers = [];
 const legend = {}, $ = id => id === 'journal-group-legend' ? legend : null;
-const show = (node,on) => { node.hidden=!on; };
+const show = (node,on) => { if (node) node.hidden=!on; };
 const chart = {shift: 28800, markers:{setMarkers:m=>{markers=m;}}, info:feed};
 const focus = {row:null}, focusMarkers = () => [];
+const legOf = () => null, candleOpen = (t, tf) => Math.floor(t / STEP[tf]) * STEP[tf];
 function capture() {
   updateMarkers();
   if (!legend.hidden) throw Error('unfocused native signal chart shows the journal group legend');
@@ -344,7 +355,7 @@ function exercise(tf) {
   }
   const admitted = capture();
   positionData.selectiveOnly = false;
-  chart.bars[2].closed=false; const forming = capture();
+  positionsOn=true; chart.bars[2].closed=false; const forming = capture();
   return {on,off,switching,foreign,forming,strictWaiting,admitted};
 }
 const results = ['M1','M5','M15','M30','H1','H4'].map(exercise);
@@ -352,15 +363,22 @@ process.stdout.write(JSON.stringify(results));
 """
     base = 1_800_000_000
     results = run_node(tmp_path, "confirmed_markers.js", script)
+    # Changed on purpose (2026-12-16): the 5/5 study confirmations are drawn only with «5/5 ба симуляц» on (off by
+    # default) and say «5/5» (never announced). The announced signal (the log's SELL, M15 only) is drawn either way.
+    # In selective mode the admitted plans are the announced ones: plain words, as before.
     for step, result in zip([60, 300, 900, 1800, 3600, 14400], results, strict=True):
         qualifier = " чиглэл" if step >= 3600 else ""
-        buy = [base, "BUY" + qualifier, "arrowUp", "belowBar", "green"]
-        sell = [base + 2*step, "SELL" + qualifier, "arrowDown", "aboveBar", "red"]
-        assert result["on"] == result["off"] == [buy, sell]
+        buy = [base, "5/5 BUY" + qualifier, "arrowUp", "belowBar", "green"]
+        sell = [base + 2*step, "5/5 SELL" + qualifier, "arrowDown", "aboveBar", "red"]
+        announced = [[base, "SELL", "arrowDown", "aboveBar", "red"]] if step == 900 else []
+        # On M15 the study BUY shares the announced SELL's candle: no study arrow is drawn there, of either side.
+        study_buy = [] if announced else [buy]
+        assert result["on"] == [*study_buy, *announced, sell]
+        assert result["off"] == announced
         assert result["switching"] == result["foreign"] == []
-        assert result["forming"] == [buy]
+        assert result["forming"] == [*study_buy, *announced]
         assert result["strictWaiting"] == []
-        assert result["admitted"] == ([buy] if step < 3600 else [])
+        assert result["admitted"] == ([[base, "BUY", "arrowUp", "belowBar", "green"]] if step < 3600 else [])
 
 
 def test_strict_study_uses_latest_closed_score_and_expires_without_suggesting_an_entry(tmp_path):
@@ -475,7 +493,9 @@ process.stdout.write(JSON.stringify({healthy,initial,picked,selected,detail,fore
 """
     got = run_node(tmp_path, "signal_overview.js", script)
     assert [item["tf"] for item in got["initial"]] == ["M1", "M5", "M15", "M30", "H1", "H4"]
-    assert [item["word"] for item in got["healthy"]] == ["BUY", "SELL", "Хүлээж байна", "Хүлээж байна", "SELL", "BUY"]
+    # Changed on purpose (2026-12-16): outside selective mode a button names a 5/5 study result, «5/5 BUY».
+    assert [item["word"] for item in got["healthy"]] == ["5/5 BUY", "5/5 SELL", "Хүлээж байна", "Хүлээж байна",
+                                                         "5/5 SELL", "5/5 BUY"]
     # The stale M30 blocks lower entries, while H1/H4 retain their own trend observations.
     assert all(item["side"] == "" for item in got["initial"][:4])
     assert all("Хоцорсон" in item["word"] for item in got["initial"][:4])
@@ -550,17 +570,18 @@ def test_position_mode_uses_the_normal_chart_timeframe_controls():
     assert 'id="study-ema-key"' not in PAGE and 'class="position-rules"' not in PAGE
     assert 'id="chart-signal-status"' in PAGE
     assert 'id="chart-signal-strip"' in PAGE
-    assert 'id="chart-selected-direction"' in PAGE and "5/5 үндсэн шинжилгээ" in PAGE
+    # Changed on purpose (2026-12-16): the strip says it is a study, not announced signals.
+    assert 'id="chart-selected-direction"' in PAGE and "5/5 шинжилгээ (дохио биш)" in PAGE
     assert all(PAGE.count(f'data-signal-tf="{tf}"') == 1 for tf in ["M1", "M5", "M15", "M30", "H1", "H4"])
 
 
 @pytest.mark.parametrize("tf", ["M1", "M30"])
 def test_selection_shows_hold_for_unverified_or_stale_and_only_shows_the_current_closed_call(tmp_path, tf):
     script = js_parts("STEP", "ENTRY_INTERVALS", "SIGNAL_INTERVALS", "currentPositionData", "chartPositionData",
-                      "fmtCount", "renderDirectionSelection") + f"\nconst tf='{tf}';\n" + """
+                      "fmtCount", "selectiveMode", "renderDirectionSelection") + f"\nconst tf='{tf}';\n" + """
 const at=1800000000, base={timeframe:tf,signal_time:at,side:'BUY'};
 const feed={source:'binance',symbol:'XAUUSDT',timeframe:tf};
-const state={source:{name:'binance',symbol:'XAUUSDT'},tick:{feed:'ok',market_closed:false}};
+const state={source:{name:'binance',symbol:'XAUUSDT'},tick:{feed:'ok',market_closed:false,selective_only:true}};
 const chart={tf,loadedTf:tf,info:feed,bars:[{time:at-STEP[tf],closed:true},{time:at,closed:false}]};
 const data={feed,signals:[base],entries:[],signalStatus:'ready',asOf:at,selectiveOnly:true};
 const panels={positions:{data}}, node={dataset:{}}, $=()=>node;

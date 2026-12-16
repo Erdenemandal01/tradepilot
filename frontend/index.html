@@ -193,15 +193,15 @@
 <div class="tool-group projection-group">
 <span id="forecast-label" class="tool-label">Таамаг ба индикатор</span>
 <div class="layer-row">
-<button type="button" id="positions-toggle" class="tool-btn" aria-pressed="true" aria-describedby="positions-status" title="1м, 5м, 15м, 30м дээр Long / Short симуляцын оролт, SL, TP харуулах">
+<button type="button" id="positions-toggle" class="tool-btn" aria-pressed="false" aria-describedby="positions-status" title="Туршилт, зарласан дохио биш: 5 үзүүлэлт нэг тийш харсан лаа (5/5 BUY / SELL) ба түүн дээрх симуляцын оролт, SL, TP (1м, 5м, 15м, 30м). И-мэйлээр явдаггүй. Энэ симуляцын дүрмийн дундаж цэвэр өгөөж зардлын дараа сөрөг гарсан (2026-12-13-ны SL-ийн харьцуулалт). Зарласан дохио энэ товчноос үл хамааран харагдана. Сонгомол горимд шүүлтүүрт тэнцсэн төлөвлөгөө зарлагдаж, товчноос үл хамааран энгийн BUY / SELL-ээр харагдана.">
 <span class="swatch swatch-positions" aria-hidden="true"></span>
-<span>Long / Short</span>
+<span>5/5 ба симуляц</span>
 </button>
 <button type="button" id="forecast-toggle" class="tool-btn forecast-toggle" aria-pressed="false" aria-describedby="forecast-note" aria-controls="zigzag-guide chart-outlook" title="Сүүлийн лаануудын хөдөлгөөнд тулгуурласан зигзаг таамаг">
 <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="#ffa0dd" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 13 6 5l4 5 4-8 4 11m-4-2 4 2 1-4"></path></svg>
 <span class="forecast-name"><span class="forecast-prefix">Туршилтын </span>таамаг</span><span id="forecast-tf" class="forecast-tf">M15</span>
 </button>
-<button type="button" id="range-cone-toggle" class="tool-btn" aria-pressed="false" aria-controls="range-cone-summary" title="Сонгосон график дээр ирээдүйн хаалтын боломжит хүрээг харуулах">
+<button type="button" id="range-cone-toggle" class="tool-btn" aria-pressed="false" aria-controls="range-cone-summary" title="Туршилт, дохио биш: сонгосон график дээр ирээдүйн хаалтын боломжит хүрээг харуулна.">
 <span class="swatch swatch-cone" aria-hidden="true"></span><span><span class="cone-prefix">Дараагийн </span><span id="range-cone-label">үнийн хүрээ</span></span><span id="cone-until" hidden></span>
 </button>
 <button type="button" id="week-toggle" class="tool-btn" aria-expanded="false" aria-controls="week-panel" title="Өдрийн хаалтаас дараагийн 7 өдрийн туршилтын таамаг, үнийн хүрээг харах">
@@ -211,7 +211,7 @@
 <span class="swatch swatch-ema" aria-hidden="true"></span>
 <span>EMA<span class="ema-periods"> 50 / 100</span></span>
 </button>
-<button type="button" id="turns-toggle" class="tool-btn" aria-pressed="true" aria-controls="chart-el" title="Ёроолын дараа ◇ BUY, оройн дараа ◇ SELL. Эргэлт батлагдвал 2–4 лааны дараа сум гарна. Сумтай лаан дээр зааж дэлгэрэнгүй харна. ◇ тэмдэг нь зөвхөн шинжилгээнийх.">
+<button type="button" id="turns-toggle" class="tool-btn" aria-pressed="false" aria-controls="chart-el" title="Туршилт, зарласан дохио биш: ёроолын дараа ◇ BUY, оройн дараа ◇ SELL. Эргэлт батлагдвал 2–4 лааны дараа сум гарна. Сумтай лаан дээр зааж дэлгэрэнгүй харна. Чиглэлийг таах давуу тал хэмжилтээр батлагдаагүй.">
 <span class="turns-key" aria-hidden="true"><span class="swatch-buy"></span><span class="swatch-sell"></span></span>
 <span>Эргэлт<span class="turns-detail"> · BUY / SELL</span></span>
 </button>
@@ -264,8 +264,8 @@
 </div>
 
 <div id="chart-notes" class="chart-notes" hidden></div>
-<div id="chart-signal-strip" class="chart-signal-strip" role="group" aria-label="Хугацаа бүрийн сүүлийн 5/5 үндсэн шинжилгээ">
-<span class="tool-label">5/5 үндсэн шинжилгээ</span>
+<div id="chart-signal-strip" class="chart-signal-strip" role="group" aria-label="Хугацаа бүрийн сүүлийн 5/5 шинжилгээ: зарласан дохио биш">
+<span class="tool-label" title="5 үзүүлэлт нэг тийш харсан сүүлийн лаа. Шинжилгээ: зарласан дохио биш, и-мэйлээр явдаггүй.">5/5 шинжилгээ (дохио биш)</span>
 <button type="button" data-signal-tf="M1"><span>M1</span> <strong>…</strong></button>
 <button type="button" data-signal-tf="M5"><span>M5</span> <strong>…</strong></button>
 <button type="button" data-signal-tf="M15"><span>M15</span> <strong>…</strong></button>
@@ -352,13 +352,15 @@
 <p id="range-note" class="tool-note" hidden></p>
 <div class="chart-extra">
 <div class="chart-legend">
-<span id="signal-overlay-legend" class="signal-overlay-legend" hidden>
+<span id="signal-overlay-legend" class="signal-overlay-legend">
 <span class="key"><span class="swatch swatch-buy" aria-hidden="true"></span><span>BUY дохио</span></span>
 <span class="key"><span class="swatch swatch-sell" aria-hidden="true"></span><span>SELL дохио</span></span>
 <span id="journal-group-legend" class="key" hidden><span>BUY ×3 ▸ тэмдэг дээр дарж тухайн swing-ийн гурван дохиог харна.</span></span>
+<span id="journal-again-legend" class="key" hidden><span>Саарал сум, BUY (дахин): сервер асах үед түүхээс дахин тооцсон эсвэл хоцорч шийдсэн дохио. Энэ удаа зарлаагүй, и-мэйл явсан эсэх нь тодорхойгүй.</span></span>
 <span class="key"><span class="swatch swatch-zone" aria-hidden="true"></span><span>Орох бүс, хүчинтэй хугацаанд</span></span>
 <span class="key"><span class="swatch swatch-tp" aria-hidden="true"></span><span>TP</span></span>
 <span class="key"><span class="swatch swatch-sl" aria-hidden="true"></span><span>SL</span></span>
+<span id="positions-legend" class="key" hidden><span class="swatch swatch-positions" aria-hidden="true"></span><span>5/5 BUY / SELL, Симуляц BUY / SELL: туршилт, зарласан дохио биш</span></span>
 </span>
 <span class="key"><span class="swatch swatch-zone-bull" aria-hidden="true"></span><span class="swatch swatch-zone-bear" aria-hidden="true"></span><span>Өсөх / буурах бүс (шинжилгээ): Хүрээгүй, Шалгасан, Эвдэрсэн; бүс мэдэгдсэн мөчөөс эхэлж будагдана</span></span>
 <span class="key"><span class="swatch swatch-target" aria-hidden="true"></span><span class="swatch swatch-target-down" aria-hidden="true"></span><span>Зорилт ↑ / ↓: шинжилгээний зорилтын мөр дээр дарахад тасархай шугам</span></span>
