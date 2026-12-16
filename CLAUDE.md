@@ -81,6 +81,11 @@ Signals only. Full plan: docs/PLAN.md.
   with the H1 filter. The chart paper account evaluates M1/M5/M15/M30 for entries with one slot per feed.
   M30/H1/H4 confirm the faster entries, and H1/H4 confirm M30. Longer candles require real shorter
   candles across the full bucket. A forecast is drawn only for a real prediction output.
+- Announced signals come first on the chart (2026-12-16, the owner's choice): the log's signals and the card's zone,
+  TP and SL are drawn on M15 whatever the layers say (full screen: arrows only); what this run did not announce
+  (email null) is grey and says «(дахин)». Anything drawn that was not announced (5/5 study arrows, paper boxes, turns, the cone, a new layer)
+  is off by default and says so in words («5/5», «Симуляц», «дохио биш»); in selective mode the admitted plans are
+  the announced ones. docs/WEB.md "The announced signals come first on the chart".
 - The forecast (core/forecast.py, backend/app/forecast.py) is shown beside the signals and never
   creates, flips, blocks or grades one. It is shown only from a fitted model file and always with
   its measured walk-forward record; when that record is no better than the baseline, say so.

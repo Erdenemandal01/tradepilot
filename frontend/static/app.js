@@ -86,12 +86,12 @@
     favorites: 'tradepilot.chart.favorites',
     range: 'tradepilot.chart.range', // «Харах хүрээ»: '6h' | '1d' | '2d' | '5d' | 'all'; none: the default zoom
     forecast: 'tradepilot.chart.forecast', // '1': «Туршилтын таамаг» is drawn (off by default)
-    rangeCone: 'tradepilot.chart.rangeCone',
+    rangeCone: 'tradepilot.chart.rangeCone', // '1': the range cone is drawn (off by default since 2026-12-16)
     zigzag: 'tradepilot.chart.zigzag',
     week: 'tradepilot.chart.week',
     ema: 'tradepilot.chart.ema', // '1': «EMA 50 / 100» is drawn over the candles (off by default)
-    turns: 'tradepilot.chart.turns',
-    positions: 'tradepilot.chart.positions',
+    turns: 'tradepilot.chart.turns', // '1': «Эргэлт» arrows are drawn (off by default since 2026-12-16)
+    positions: 'tradepilot.chart.positions', // '1': «5/5 ба симуляц» is drawn (off by default since 2026-12-16)
     // + a chart layer's name (LAYERS: 'zones', 'ob', 'fvg', 'structure', 'liquidity', 'killzones'): '1' drawn, '0'
     // hidden; none kept: the layer's default (all off)
     layer: 'tradepilot.chart.layer.',
@@ -250,7 +250,7 @@
     coneSteps: 0,
     series: null,
     markers: null,
-    turnsOn: readStore(STORE.turns) !== '0',
+    turnsOn: readStore(STORE.turns) === '1', // off unless the reader turned it on (2026-12-16)
     turns: null,
     turnLabelsEvery: 0,
     visibleTurns: new Map(),
@@ -4022,23 +4022,38 @@
         if (entry.qualified) admitted.add(entry.picked.side + '|' + entry.picked.time);
       }
     }
+    // The announced signals (the journal's log, M15 only) are drawn whatever the layers say (2026-12-16, the
+    // owner's choice after the system audit): an e-mailed BUY / SELL is always on its chart.
+    const ownFeed = !chart.info || (chart.info.source === state.source.name && chart.info.symbol === state.source.symbol);
+    const journal = !strict && ownFeed && tf === state.timeframe && chart.bars.length > 0;
+    let log = journal && state.snap && Array.isArray(state.snap.log) ? state.snap.log : [];
+    // The log's signals by decision time and by the candle their arrow sits on (candleOpen of the decision time).
+    const announcedTimes = new Set(), announcedCandles = new Set();
+    for (const row of log) {
+      if (row && isNum(row.time) && (row.side === 'BUY' || row.side === 'SELL')) {
+        announcedTimes.add(row.side + '|' + row.time);
+        announcedCandles.add(candleOpen(row.time, tf)); // either side: no study arrow shares a log signal's candle
+      }
+    }
     const confirmed = [];
     const marked = new Set();
+    let again = false; // a log signal not announced by this run is drawn («BUY (дахин)»): the legend says what it is
     for (const signal of data ? data.signals : []) {
-      if (strict && !admitted.has(signal.side + '|' + signal.signal_time)) continue;
+      // Selective mode: the admitted plans are the announced ones. Otherwise a 5/5 study confirmation, never
+      // announced: drawn only with «5/5 ба симуляц» on, worded as a study, and never on a log signal's candle
+      // (the same decision, or a later study episode whose confirming candle is that candle).
+      if (strict ? !admitted.has(signal.side + '|' + signal.signal_time) : !positionsOn) continue;
+      if (!strict && (announcedTimes.has(signal.side + '|' + signal.signal_time) ||
+          announcedCandles.has(signal.candle_time))) continue;
       const bar = chart.bars[chart.index.get(signal.candle_time)];
       if (!bar || bar.closed === false) continue;
-      const label = signal.side + (signal.origin === 'trend' ? ' чиглэл' : signal.origin === 'legacy_m15' ? ' · M15/H1' : '');
+      const label = (strict ? '' : '5/5 ') + signal.side +
+        (signal.origin === 'trend' ? ' чиглэл' : signal.origin === 'legacy_m15' ? ' · M15/H1' : '');
       out.push(markerOf(signal.candle_time, signal.side, label, 'signal:' + tf + ':' + signal.signal_time, 1));
       marked.add(signal.side + '|' + signal.candle_time);
       confirmed.push({side: signal.side, time: signal.signal_time});
     }
-    let log = [];
-    const journal = !strict && !positionsOn && tf === state.timeframe && chart.bars.length &&
-      (!signalTf || (data && focus.original && !focus.serialMissing));
     if (journal) {
-      log = state.snap && Array.isArray(state.snap.log) ? state.snap.log : [];
-      const decisions = new Set(confirmed.map(signal => signal.side + '|' + signal.time));
       const first = chart.bars[0].time;
       const last = chart.bars[chart.bars.length - 1].time;
       const groups = new Map();
@@ -4054,15 +4069,17 @@
         newest = false;
         // The marker sits on the candle the signal falls in, whatever the chart's timeframe.
         const at = candleOpen(row.time, tf);
-        if (at < first || at > last || !chart.index.has(at) ||
-            marked.has(row.side + '|' + at) || decisions.has(row.side + '|' + row.time)) {
+        if (at < first || at > last || !chart.index.has(at)) {
           continue;
         }
+        // email null: not announced by this run of the server (decided again from history at start-up, or late after
+        // a pause). Drawn apart, «BUY (дахин)», smaller: it may never have been e-mailed (2026-12-16).
+        const live = Boolean(row.email) && typeof row.email === 'object';
         const leg = legOf(row.side, row.time);
-        const key = leg ? 'leg|' + row.side + '|' + leg : 'one|' + row.side + '|' + at;
+        const key = (live ? '' : 'again|') + (leg ? 'leg|' + row.side + '|' + leg : 'one|' + row.side + '|' + at);
         let group = groups.get(key);
         if (!group) {
-          group = { key: key, side: row.side, leg: leg, items: [] };
+          group = { key: key, side: row.side, leg: leg, live: live, items: [] };
           groups.set(key, group);
         }
         group.items.push({ at: at, worded: worded });
@@ -4081,8 +4098,12 @@
             chart.groupSpots.set(item.at, spots);
           }
         }
+        const word = group.side + (group.live ? '' : ' (дахин)');
+        const size = group.live ? 1 : 0.85;
+        again = again || !group.live;
         if (many && !chart.openGroups.has(group.key)) {
-          out.push(markerOf(oldest, group.side, group.side + ' ×' + group.items.length + ' ▸', 'grp:' + group.key, 1.4));
+          out.push(againMarker(markerOf(oldest, group.side, word + ' ×' + group.items.length + ' ▸', 'grp:' + group.key,
+            group.live ? 1.4 : 1.1), group.live));
           continue;
         }
         // Opened: each signal of the swing numbered from the oldest ("BUY 1/3 ▾", "2/3", "3/3").
@@ -4095,21 +4116,21 @@
           });
         for (const item of group.items) {
           const id = many ? 'grp:' + group.key + '#' + item.at : 'one:' + item.at + group.side;
-          let text = item.worded ? group.side : '';
+          let text = item.worded ? word : '';
           if (many) {
             const n = order.indexOf(item.at) + 1;
-            text = n === 1 ? group.side + ' 1/' + order.length + ' ▾' : n + '/' + order.length;
+            text = n === 1 ? word + ' 1/' + order.length + ' ▾' : n + '/' + order.length;
           }
           const known = singles.get(id);
           if (known) {
             known.text = known.text || text;
           } else {
-            singles.set(id, { at: item.at, side: group.side, text: text, id: id });
+            singles.set(id, { at: item.at, side: group.side, text: text, id: id, size: size, live: group.live });
           }
         }
       }
       for (const item of singles.values()) {
-        out.push(markerOf(item.at, item.side, item.text, item.id, 1));
+        out.push(againMarker(markerOf(item.at, item.side, item.text, item.id, item.size), item.live));
       }
     }
     if (!positionsOn && (journal || data) && focus.original && !chart.cleanView) {
@@ -4123,7 +4144,14 @@
     renderTurnDetail();
     out.sort(function (a, b) { return a.time - b.time; });
     show($('journal-group-legend'), chart.groupSpots.size > 0);
+    show($('journal-again-legend'), again);
     chart.markers.setMarkers(out);
+  }
+
+  /* A log signal this run did not announce: grey, so that even a wordless arrow is never taken for an e-mailed one. */
+  function againMarker(marker, live) {
+    if (!live) marker.color = COLOR.muted;
+    return marker;
   }
 
   function markerOf(at, side, text, id, size) {
@@ -4217,8 +4245,8 @@
     chart.series.attachPrimitive({
       attached: function (params) { positionUpdate = params.requestUpdate; },
       autoscaleInfo: function (from, to) {
-        if (chart.cleanView || !positionsOn || !chart.bars.length) return null;
-        const row = positionOverlayRows().find(item => item.detail);
+        if (chart.cleanView || !chart.bars.length) return null;
+        const row = drawnPositionRows().find(item => item.detail);
         if (!row || row.end < chart.bars[0].time) return null;
         const scale = chart.api.timeScale();
         const left = positionEdge(row.zoneStart, scale);
@@ -4288,8 +4316,14 @@
     return { left: Math.max(0, left), right: Math.min(width, end === start ? left + 1 : right) };
   }
 
+  /* The box's own words: an admitted plan in selective mode was announced (plain BUY / SELL); any other is a simulation. */
+  function positionSideWords(row, short) {
+    if (row.qualified && selectiveMode()) return row.side === 'BUY' ? 'BUY' : 'SELL';
+    return (short ? 'Сим. ' : 'Симуляц ') + (row.side === 'BUY' ? 'BUY' : 'SELL');
+  }
+
   function positionZoneLabel(row) {
-    const side = row.side === 'BUY' ? 'Long' : 'Short';
+    const side = positionSideWords(row, false);
     const name = row.filled ? 'Орсон бүс' : 'Орох бүс';
     return side + ' · ' + name + ' ' +
       fmtPrice(row.zoneLow) + '–' + fmtPrice(row.zoneHigh);
@@ -4367,7 +4401,7 @@
     if (hasZone && Math.max(high, low) >= 0 && Math.min(high, low) <= height) {
       const bandY = Math.max(0, Math.min(height, (high + low) / 2));
       if (!addTag('entry', positionZoneLabel(row), bandY, zone)) {
-        addTag('entry', long ? 'Long' : 'Short', bandY, zone);
+        addTag('entry', positionSideWords(row, true), bandY, zone);
       }
     }
     if (hasPosition) addTag('tp', 'TP ' + fmtPrice(row.tp), tp, span);
@@ -4377,10 +4411,10 @@
   function drawPositionOverlay(target, labels) {
     labels.length = 0;
     if (chart.cleanView) return;
-    if (!positionsOn || !ENTRY_INTERVALS.includes(chart.tf) || !chart.series || !chart.api || !chart.bars.length || chart.loadedTf !== chart.tf) {
+    if (!ENTRY_INTERVALS.includes(chart.tf) || !chart.series || !chart.api || !chart.bars.length || chart.loadedTf !== chart.tf) {
       return;
     }
-    const rows = positionOverlayRows();
+    const rows = drawnPositionRows();
     if (!rows.length) {
       return;
     }
@@ -4399,15 +4433,24 @@
     });
   }
 
-  /* TP and SL (dashed) and the entry zone (dotted) while the card is a signal; nothing otherwise. */
+  /*
+   * TP and SL (dashed) and the entry zone (dotted) while the card is a signal; nothing otherwise. Drawn whatever the
+   * layers say (2026-12-16): with «5/5 ба симуляц» on, the axis labels say «Дохио TP» / «Дохио SL», apart from the
+   * simulation's own TP / SL tags.
+   */
   function syncPriceLines() {
     if (!chart.series) {
       return;
     }
     const card = state.tick && state.tick.card;
     const on =
-      !chart.cleanView && !positionsOn && chart.tf === state.timeframe && card && card.kind === 'signal' && isNum(card.tp) && isNum(card.sl) && isNum(card.zone_low) && isNum(card.zone_high);
-    const key = on ? [card.time, card.side, card.tp, card.sl, card.zone_low, card.zone_high].join('|') : '';
+      !chart.cleanView && chart.tf === state.timeframe && card && card.kind === 'signal' && isNum(card.tp) && isNum(card.sl) && isNum(card.zone_low) && isNum(card.zone_high);
+    const named = positionsOn ? 'Дохио ' : '';
+    // A card this run did not announce (email null: the newest signal decided again from history at start-up) is
+    // grey and says «(дахин)», like its arrow.
+    const live = Boolean(card && card.email) && typeof card.email === 'object';
+    const again = live ? '' : ' (дахин)';
+    const key = on ? [card.time, card.side, card.tp, card.sl, card.zone_low, card.zone_high, named, live].join('|') : '';
     if (key === chart.linesKey) {
       return;
     }
@@ -4437,10 +4480,10 @@
         })
       );
     };
-    add(card.tp, COLOR.up, style.Dashed, 2, true, 'TP');
-    add(card.sl, COLOR.down, style.Dashed, 2, true, 'SL');
-    add(card.zone_high, COLOR.zone, style.Dotted, 2, false, '');
-    add(card.zone_low, COLOR.zone, style.Dotted, 2, false, '');
+    add(card.tp, live ? COLOR.up : COLOR.muted, style.Dashed, 2, true, named + 'TP' + again);
+    add(card.sl, live ? COLOR.down : COLOR.muted, style.Dashed, 2, true, named + 'SL' + again);
+    add(card.zone_high, live ? COLOR.zone : COLOR.muted, style.Dotted, 2, false, '');
+    add(card.zone_low, live ? COLOR.zone : COLOR.muted, style.Dotted, 2, false, '');
     chart.levels = { min: Math.min(card.tp, card.sl), max: Math.max(card.tp, card.sl) };
   }
 
@@ -4526,9 +4569,12 @@
     if (!note) {
       return;
     }
+    // The announced signals are drawn on their own intervals only (updateMarkers): M15, or in selective mode the
+    // entry intervals of the admitted plans. Every other interval says so.
     const signalTf = state.timeframe;
-    const other = !positionsOn && signalTf && chart.tf !== signalTf && !SIGNAL_INTERVALS.includes(chart.tf);
-    setText(note, other ? 'Дохионы интервал ' + signalTf : '');
+    const home = selectiveMode() ? ENTRY_INTERVALS : signalTf ? [signalTf] : [];
+    const other = home.length > 0 && !home.includes(chart.tf);
+    setText(note, other ? 'Дохионы интервал ' + home.join(', ') : '');
     show(note, Boolean(other));
   }
 
@@ -5397,7 +5443,11 @@
     if (button) {
       button.disabled = !on && !tfSupported(tf);
       button.setAttribute('aria-pressed', String(daily ? week.open && week.bands : on));
-      button.title = tf + ' график дээр ' + label + ' харах';
+      // Experimental and not a signal (2026-12-16); its measured «80%» coverage (CONE_COVERED) where there is one.
+      const covered = CONE_COVERED[tf];
+      button.title = 'Туршилт, дохио биш: ' + tf + ' график дээр ' + label + ' харах.' + (Number.isInteger(covered)
+        ? ' Binance XAUUSDT-ийн шалгалтад «80%»-ийн хүрээнд 103 хаалтын ' + covered + ' нь багтсан.'
+        : ' Энэ интервалд хамралтыг хэмжээгүй.');
     }
     setText($('range-cone-label'), label);
     show($('range-cone-summary'), on);
@@ -5784,14 +5834,22 @@
   const emaPref = { on: readStore(STORE.ema) === '1' };
   const ENTRY_INTERVALS = ['M1', 'M5', 'M15', 'M30'];
   const SIGNAL_INTERVALS = [...ENTRY_INTERVALS, 'H1', 'H4'];
-  let positionsOn = readStore(STORE.positions) !== '0';
+  // «5/5 ба симуляц» (the 5/5 study arrows and the paper account's boxes): off unless the reader turned it on
+  // (2026-12-16). The announced signals are drawn either way.
+  let positionsOn = readStore(STORE.positions) === '1';
+
+  /* TRADEPILOT_SELECTIVE_ONLY on the server: the admitted paper plans are the announced signals (with their boxes). */
+  function selectiveMode() {
+    return Boolean(state.tick?.selective_only || state.snap?.selective_only);
+  }
 
   function syncPositionToggle() {
     const button = $('positions-toggle');
     if (button) {
       button.setAttribute('aria-pressed', String(positionsOn));
     }
-    show($('signal-overlay-legend'), !positionsOn);
+    show($('signal-overlay-legend'), true); // the announced signals are drawn either way
+    show($('positions-legend'), positionsOn);
     safe(renderTfNote);
     safe(renderPositionStatus);
     safe(renderChartSignalStatus);
@@ -9263,18 +9321,39 @@
     return data.entries.filter(item => item.qualified || item.box.active || item.picked === focus.row);
   }
 
+  /*
+   * The boxes on the chart: all of them with «5/5 ба симуляц» on; with it off, in selective mode only the admitted
+   * plans (they were announced, 2026-12-16), otherwise none.
+   */
+  function drawnPositionRows() {
+    if (positionsOn) return positionOverlayRows();
+    if (!selectiveMode()) return [];
+    const rows = positionOverlayRows().filter(row => row.qualified);
+    if (rows.length && !rows.some(row => row.detail)) {
+      // The detailed box was one left out (an older, not admitted position): give the tags to a drawn one.
+      const pick = rows.find(row => row.focused) || rows.find(row => row.active) || rows.find(row => row.filled) || rows[0];
+      return rows.map(row => ({ ...row, detail: row === pick }));
+    }
+    return rows;
+  }
+
   function positionOverlayRows() {
     const entries = chartPositionEntries();
     const selected = entries.find(item => item.picked === focus.row && isNum(item.box.sl));
     const detail = selected || entries.find(item => item.box.active) || entries.find(item => item.box.filled);
-    return entries.map(item => ({ ...item.box, focused: item === selected, detail: item === detail }));
+    return entries.map(item => ({ ...item.box, qualified: item.qualified === true, focused: item === selected,
+      detail: item === detail }));
   }
 
+  /*
+   * The 5/5 study's latest confirmation on an interval, outside selective mode: a study, never an announced signal,
+   * and worded so (2026-12-16): «M15 · 5/5 BUY (дохио биш) · time», badge «5/5 BUY».
+   */
   function signalDescription(tf, latest, status, job) {
     const parts = [tf];
-    if (!ENTRY_INTERVALS.includes(tf)) parts.push('Чиглэлийн дохио');
+    if (!ENTRY_INTERVALS.includes(tf)) parts.push('Чиглэлийн 5/5 шинжилгээ');
     if (latest) {
-      parts.push(latest.side, fmtDateTime(latest.signal_time) + ' ' + tzText());
+      parts.push('5/5 ' + latest.side + ' (дохио биш)', fmtDateTime(latest.signal_time) + ' ' + tzText());
       if (latest.origin === 'legacy_m15') parts.push('өмнөх M15 дүрэм');
     }
     let badge = '', side = '';
@@ -9283,7 +9362,7 @@
       parts.push(panelErrorText(job.error));
       badge = latest ? 'Хуучирсан' : 'Алдаа';
     } else if (status === 'loading') {
-      parts.push('Дохио ачаалж байна…'); badge = '…';
+      parts.push('Шинжилгээ ачаалж байна…'); badge = '…';
     } else if (status === 'stale') {
       parts.push('Лааны мэдээлэл хоцорсон.'); badge = 'Хоцорсон';
     } else if (status === 'unavailable') {
@@ -9291,11 +9370,11 @@
     } else if (status === 'warming_up') {
       parts.push('Хаагдсан лааны түүх цуглуулж байна.'); badge = 'Түүх цуглуулж байна';
     } else if (!latest) {
-      parts.push('Батлагдсан BUY/SELL дохио хүлээж байна.'); badge = 'Хүлээж байна';
+      parts.push('Батлагдсан 5/5 лаа хүлээж байна.'); badge = 'Хүлээж байна';
     } else {
       side = latest.side;
     }
-    return {words: parts.join(' · '), badge: [latest && latest.side, badge].filter(Boolean).join(' · '), side};
+    return {words: parts.join(' · '), badge: [latest && '5/5 ' + latest.side, badge].filter(Boolean).join(' · '), side};
   }
 
   function renderDirectionSelection() {
@@ -9309,7 +9388,8 @@
     }
     const data = currentPositionData(), job = panels.positions;
     const check = data && data.selection;
-    const parts = ['Шүүсэн дохио', tf];
+    // Outside selective mode the filter only marks 5/5 study episodes: not announced signals (2026-12-16).
+    const parts = [selectiveMode() ? 'Шүүсэн дохио' : 'Шүүсэн 5/5 (дохио биш)', tf];
     let detail = '';
     if (job.error || !data || !check || check.cutoff !== 0.70) {
       detail = job.error ? 'Шүүлтүүрийн мэдээллийг шинэчилж чадсангүй.' :
@@ -9363,7 +9443,8 @@
       parts.push(detail);
     }
     setText(node, parts.join(' · '));
-    node.dataset.compact = (ENTRY_INTERVALS.includes(tf) ? 'Шүүсэн · ' : 'Чиглэл · ') + (node.dataset.side || 'Хүлээх');
+    node.dataset.compact = (selectiveMode() ? '' : '5/5 ') + (ENTRY_INTERVALS.includes(tf) ? 'Шүүсэн · ' : 'Чиглэл · ') +
+      (node.dataset.side || 'Хүлээх');
     node.title = parts.join(' · ');
   }
 
@@ -14008,7 +14089,7 @@
       });
       on('range-compact', 'change', event => pickViewRange(event.target.value));
       on('forecast-toggle', 'click', toggleForecast);
-      rangeCone.on = readStore(STORE.rangeCone) !== '0';
+      rangeCone.on = readStore(STORE.rangeCone) === '1'; // off unless the reader turned it on (2026-12-16)
       rangeCone.forecastOn = forecastPref.on && !weekOnly();
       rangeCone.focusNext = rangeCone.on || rangeCone.forecastOn;
       on('range-cone-toggle', 'click', toggleRangeCone);

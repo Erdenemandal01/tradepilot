@@ -580,7 +580,8 @@ def test_the_palette_is_navy_and_blue_in_the_stylesheet_and_on_the_chart():
     assert "a68aff" not in color.lower() and "166, 138, 255" not in color
     assert "ffa0dd" not in color.lower() and "255, 160, 221" not in color
     # The current entry zone is not blue either (blue is the focus lines): its own colour on the chart and the swatch.
-    assert "add(card.zone_high, COLOR.zone," in APP and "border-top: 2px dotted var(--zone);" in CSS
+    # Changed on purpose (2026-12-16): a card this run did not announce draws its zone grey (COLOR.muted).
+    assert "add(card.zone_high, live ? COLOR.zone : COLOR.muted," in APP and "border-top: 2px dotted var(--zone);" in CSS
     # The old navy, sky, pink and violet are gone from the page, its script, its stylesheet and the login page.
     login = (ROOT / "frontend" / "login.html").read_text(encoding="utf-8")
     icon = (ROOT / "frontend" / "static" / "favicon.svg").read_text(encoding="utf-8")
@@ -833,18 +834,23 @@ def test_the_interval_note_and_the_forecast_words_in_node(tmp_path):
         + "function setText(node, text) { if (node && node.textContent !== text) { node.textContent = text; } }\n"
         + "function show(node, on) { if (node && node.hidden === on) { node.hidden = !on; } }\n"
         + "const chart = { tf: 'H1' }; const state = { timeframe: 'M15' }; let positionsOn = true;\n"
-        + js_parts("ENTRY_INTERVALS", "SIGNAL_INTERVALS", "renderTfNote")
+        + js_parts("ENTRY_INTERVALS", "SIGNAL_INTERVALS", "selectiveMode", "renderTfNote")
         + "const out = [];\n"
         "renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "positionsOn = false; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "chart.tf = 'M15'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "chart.tf = 'M30'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "chart.tf = 'D1'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
+        "state.tick = { selective_only: true }; chart.tf = 'M5'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
+        "chart.tf = 'H1'; renderTfNote(); out.push([$('tf-note').textContent, $('tf-note').hidden]);\n"
         "process.stdout.write(JSON.stringify(out));\n"
     )
-    h1_positions, h1_signals, m15, m30, daily = run_node(tmp_path, "tf_note.js", script)
-    assert h1_positions == h1_signals == m15 == m30 == ["", True]
-    assert daily == ["Дохионы интервал M15", False]
+    h1_positions, h1_signals, m15, m30, daily, strict_m5, strict_h1 = run_node(tmp_path, "tf_note.js", script)
+    # Changed on purpose (2026-12-16): the announced signals are drawn on M15 only, so every other interval says so,
+    # whatever «5/5 ба симуляц» is set to. In selective mode they are the admitted plans of M1, M5, M15 and M30.
+    assert m15 == ["", True]
+    assert h1_positions == h1_signals == m30 == daily == ["Дохионы интервал M15", False]
+    assert strict_m5 == ["", True] and strict_h1 == ["Дохионы интервал M1, M5, M15, M30", False]
     assert 'id="zigzag-toggle"' not in PAGE and 'id="week-zigzag"' not in PAGE
     assert "writeStore(STORE.forecast, forecastPref.on ? '1' : '0');" in js_part("toggleForecast")
     assert "forecastPref.on" in js_part("syncForecast")
