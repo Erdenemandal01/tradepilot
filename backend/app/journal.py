@@ -1815,6 +1815,15 @@ def outcomes(
         ).to_dict()
         for name in ALL_ORIGINS
     }
+    # The same per origin, split by BUY and SELL (2026-12-16, the owner's request: how many of each side won and lost).
+    # Still each origin apart; with a side filter the other side counts 0.
+    def side_counts(name: str, one: str) -> dict[str, Any]:
+        if SIDES[side] not in (None, one):
+            return sim.summarize([]).to_dict()
+        rows_of = [result for row, result in zip(every, results) if row.get("origin") == name]
+        return sim.summarize(rows_of, start=start, end=end, side=one).to_dict()
+
+    by_origin_side = {name: {one: side_counts(name, one) for one in (sim.BUY, sim.SELL)} for name in ALL_ORIGINS}
     newest_first = list(reversed(found))
     if before is not None:
         at, row_id = int(before[0]), str(before[1])
@@ -1831,6 +1840,7 @@ def outcomes(
         "feed": _feed_body(journal.feed),
         "stats": stats.to_dict(),
         "stats_by_origin": by_origin,
+        "stats_by_origin_side": by_origin_side,
         "rows_total": len(found),  # every row of the filter, whatever page this is
         "rows": [api_row(row, cost_usd) for row in page],
         "next_before": cursor_of(page[-1]) if more and page else None,

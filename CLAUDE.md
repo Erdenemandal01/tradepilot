@@ -113,7 +113,8 @@ Signals only. Full plan: docs/PLAN.md.
 - TRADEPILOT_SIGNAL_TIMEFRAME sets the M15 announced-signal feed. GET /api/timeframe-positions
   exposes each of the six chart studies and the selected interval's simulated entries.
 - GET /api/outcomes: limit (1-200) and before ("<signal_time>:<id>", newest first) page only the rows; stats,
-  stats_by_origin {live, late, replay}, rows_total and shadow cover every filtered row. The page shows each origin
+  stats_by_origin {live, late, replay}, stats_by_origin_side (each origin by BUY / SELL, 2026-12-16), rows_total and
+  shadow cover every filtered row. The page shows each origin
   apart (never one blended win rate) and never draws a row of another feed. MT5 readings count per
   (source, source_symbol).
 - A failed request is never shown as empty or 0: with earlier data «Хуучирсан · сүүлд амжилттай HH:MM» plus

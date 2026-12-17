@@ -1009,6 +1009,17 @@ each over the period + side rows of that origin and in the same shape as `stats`
 add up to `stats`, count by count (a row with no origin at all, which no current code writes,
 would be in `stats` and in no block).
 
+`stats_by_origin_side` (2026-12-16, the owner's request: how many BUY and how many SELL won and
+lost) splits each of those three blocks by side: `{"live": {"BUY": {...}, "SELL": {...}}, ...}`,
+each in the shape of `stats`; BUY + SELL add up to the origin's block, count by count. With a side
+filter the other side counts 0. Each card of «Дохионы түүх» shows its origin's lines «BUY 55
+дохио: ашигтай 20 · алдагдалтай 32 · бусад 3 (нээлттэй 2, орохыг хүлээж буй 1) · win rate 38.5%
+(n = 52)» and the same for SELL: the parts add up to the total, the rate carries its n (the filter's
+sides only; «тэнцсэн N» when there are any; «SELL: дохио алга» for a side with no rows). Still never
+one blended win rate across origins. An answer without the field (an older server): no side lines; a
+field of another shape, or one whose BUY + SELL do not add up to the origin's counts: «BUY / SELL
+задаргааг серверийн хариунаас уншиж чадсангүй ...» under the cards.
+
 The outcome is a simulation on the feed's M15 candles (`core/simulate.py`,
 label "simulation" / «Симуляц»), worked out again on each newly closed M15
 candle while it can still change:
@@ -1065,6 +1076,8 @@ as «Жишиг түвшний хүрэлт»; it is never counted in the statis
             "no_entry_share": float | null},   # no_entry / (total - pending_entry)
   "stats_by_origin": {"live": {...as "stats"...}, "late": {...}, "replay": {...}},
                                                # period + side rows of each origin, whatever "origin" says
+  "stats_by_origin_side": {"live": {"BUY": {...as "stats"...}, "SELL": {...}}, "late": {...}, "replay": {...}},
+                                               # each origin's block split by side (2026-12-16)
   "rows_total": int,                           # every row of the filter (= stats.total), whatever the page
   "next_before": "<signal_time>:<id>" | null,  # the cursor for the next (older) page; null: no more rows
   "rows": [                                    # newest first (signal_time, then id, descending); all of them,
@@ -2781,7 +2794,8 @@ screen, each origin apart, never one blended win rate: with «Зөвхөн за�
 one card «Зарласан» (the filter's own counts) and a line «Энд тоологдоогүй:
 дахин тооцсон X, хоцорсон Y»; with «Бүх гарал» the cards «Зарласан» and «Дахин
 тооцсон», plus «Хоцорсон» only when it has rows (each: win rate with n, average
-net R with n, no-entry share; «95% интервал тооцоогүй»). Rows come 50 at a time (`limit=50`, «Цааш» with
+net R with n, no-entry share, and since 2026-12-16 a BUY and a SELL line «ашигтай · алдагдалтай ·
+бусад · win rate (n)» from stats_by_origin_side; «95% интервал тооцоогүй»). Rows come 50 at a time (`limit=50`, «Цааш» with
 `before=next_before`), «1–N / нийт M»; a refresh asks for page 1 only and keeps
 the rows loaded with «Цааш» under it, joined at the (signal_time, id) keyset (each
 row once, rows that left the period dropped, a divider saying they are not

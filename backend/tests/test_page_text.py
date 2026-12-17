@@ -1174,7 +1174,9 @@ def history_script() -> str:
                    "toneOf", "fmtR", "fmtPct", "fmtCount", "countOf", "zoneName", "sourceName", "sourceFull", "el", "icon",
                    "cell", "sideWord", "outStateNode", "exitText", "referenceNode", "swingFlagsText", "originNode", "originsText",
                    "gradeLetter", "isLegacyGrade", "gradeTitle", "gradeCell", "panelErrorText", "panelErrorNode", "staleWords",
-                   "staleNode", "originCard", "outStatsNodes", "outRowNode", "outDividerNode", "renderOutcomes", "outDialog",
+                   "staleNode", "STAT_ORIGINS", "statsShape", "SIDE_KEYS", "SIDE_REST", "OUT_COUNTS_WORDS", "sideStats",
+                   "sidePair", "sideLine", "originCard", "outStatsNodes",
+                   "outRowNode", "outDividerNode", "renderOutcomes", "outDialog",
                    "signedFrom", "costWords", "fillWords", "exitWords", "settleWords", "feedWords", "detailItem",
                    "outDetailNodes", "feedMismatch", "rowFeedProblem")
     )
@@ -1184,6 +1186,60 @@ def outcome_stats(total, closed, win, rate, avg, **counts):
     base = {"total": total, "n_closed": closed, "pending_entry": 0, "no_entry": 0, "open": 0, "win": win,
             "loss": closed - win, "breakeven": 0, "uncertain": 0, "win_rate": rate, "avg_net_r": avg, "no_entry_share": 0.0}
     return {**base, **counts}
+
+
+def test_each_origin_card_says_how_many_buy_and_sell_won_and_lost_in_node(tmp_path):
+    # 2026-12-16, the owner's request: per origin, BUY and SELL apart (stats_by_origin_side), never one blended rate.
+    # live: BUY 10 = 6 won, 2 lost, 1 even, 1 still open; SELL 7 = 2 won, 4 lost, 1 waiting to enter.
+    live_buy = outcome_stats(10, 9, 6, 0.6667, 0.5, breakeven=1, loss=2, open=1)
+    live_sell = outcome_stats(7, 6, 2, 0.3333, -0.2, pending_entry=1)
+    live = outcome_stats(17, 15, 8, 0.5333, 0.224, open=1, pending_entry=1, breakeven=1, loss=6)
+    replay_buy, replay_sell = outcome_stats(90, 88, 40, 0.4545, 0.1, no_entry=2), outcome_stats(70, 69, 37, 0.5362, 0.2, no_entry=1)
+    replay = outcome_stats(160, 157, 77, 0.4904, 0.141, no_entry=3)
+    zero = outcome_stats(0, 0, 0, None, None, no_entry_share=None)
+    page = {"label": "simulation", "cost": {"usd": 0.3, "label": "тооцоолсон зардал"}, "origin": "all",
+            "origins": ["live", "late", "replay"], "side": "all", "period": {"name": "all", "start": None, "end": None},
+            "feed": {"source": "binance", "symbol": "XAUUSDT", "timeframe": "M15"}, "stats": replay,
+            "stats_by_origin": {"live": live, "late": zero, "replay": replay},
+            "stats_by_origin_side": {"live": {"BUY": live_buy, "SELL": live_sell}, "late": {"BUY": zero, "SELL": zero},
+                                     "replay": {"BUY": replay_buy, "SELL": replay_sell}},
+            "rows_total": 160, "next_before": None, "rows": []}
+    no_sell = {**page, "stats_by_origin_side": {**page["stats_by_origin_side"], "live": {"BUY": live, "SELL": zero}}}
+    buy_only = {**page, "side": "BUY", "stats_by_origin": {"live": live_buy, "late": zero, "replay": replay_buy},
+                "stats_by_origin_side": {"live": {"BUY": live_buy, "SELL": zero}, "late": {"BUY": zero, "SELL": zero},
+                                         "replay": {"BUY": replay_buy, "SELL": zero}}}
+    not_adding_up = {**page, "stats_by_origin_side": {**page["stats_by_origin_side"],
+                                                      "live": {"BUY": live_buy, "SELL": live_buy}}}
+    pages = {"all": page, "buy": buy_only, "noSell": no_sell, "wrongSum": not_adding_up,
+             "old": {k: v for k, v in page.items() if k != "stats_by_origin_side"},
+             "bad": {**page, "stats_by_origin_side": {"live": {"BUY": live_buy}}}}
+    script = history_script() + (
+        f"const pages = {json.dumps(pages)};\n"
+        "const panels = {};\n"
+        "function lines(name) {\n"
+        "  const data = pages[name];\n"
+        "  panels.out = { name: 'out', data: data, rows: [], cursor: null, extra: false, loadedAt: null, note: '', error: null,\n"
+        "    okServer: NOW_S - 600, viewKey: '' };\n"
+        "  panels.outMore = { busy: false, error: null };\n"
+        "  renderOutcomes();\n"
+        "  const lines = $('out-stats').all(function (n) { return n.className === 'origin-card-side'; }).map(function (n) { return n.textContent; });\n"
+        "  return lines.concat($('out-stats').textContent.includes('BUY / SELL задаргааг серверийн хариунаас уншиж чадсангүй') ? ['BAD'] : []);\n"
+        "}\n"
+        "process.stdout.write(JSON.stringify({ all: lines('all'), buy: lines('buy'), noSell: lines('noSell'), old: lines('old'),\n"
+        "  bad: lines('bad'), wrongSum: lines('wrongSum') }));\n"
+    )
+    got = run_node(tmp_path, "sides.js", script)
+    # The parts add up to the total («бусад» names the rest), and the rate carries its n.
+    assert got["all"] == [
+        "BUY 10 дохио: ашигтай 6 · алдагдалтай 2 · тэнцсэн 1 · бусад 1 (нээлттэй 1) · win rate 66.7% (n = 9)",
+        "SELL 7 дохио: ашигтай 2 · алдагдалтай 4 · бусад 1 (орохыг хүлээж буй 1) · win rate 33.3% (n = 6)",
+        "BUY 90 дохио: ашигтай 40 · алдагдалтай 48 · бусад 2 (оролтгүй дууссан 2) · win rate 45.5% (n = 88)",
+        "SELL 70 дохио: ашигтай 37 · алдагдалтай 32 · бусад 1 (оролтгүй дууссан 1) · win rate 53.6% (n = 69)",
+    ]  # «Зарласан» then «Дахин тооцсон»; «Хоцорсон» has no rows and no card
+    assert got["buy"] == [got["all"][0], got["all"][2]]  # a side filter: that side only
+    assert got["noSell"][1] == "SELL: дохио алга" and "BAD" not in got["noSell"]  # no zeros dressed up as counts
+    assert got["old"] == []  # an older server: no side lines, the cards as before
+    assert got["bad"] == got["wrongSum"] == ["BAD"]  # there but of another shape, or not adding up: said in words
 
 
 def test_the_history_counts_come_from_the_server_never_blend_origins_and_failures_are_never_empty_in_node(tmp_path):

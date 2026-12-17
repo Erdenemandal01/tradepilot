@@ -6994,6 +6994,7 @@
     ['breakeven', 'Тэнцсэн'],
     ['uncertain', 'Тодорхойгүй'],
   ];
+  const OUT_COUNTS_WORDS = Object.fromEntries(OUT_COUNTS); // {key: word}
   const OUT_STATE = {
     pending_entry: ['Орохыг хүлээж буй', 'tag-neutral'],
     no_entry: ['Оролтгүй дууссан', 'tag-neutral'],
@@ -7087,8 +7088,75 @@
     return 'F1 ' + word(swing.f1) + ' · F2 ' + word(swing.f2);
   }
 
+  const SIDE_KEYS = ['total', 'n_closed', 'pending_entry', 'no_entry', 'open', 'win', 'loss', 'breakeven', 'uncertain'];
+  // The states a side line names as «бусад» (not won, lost or even), in the words of OUT_COUNTS.
+  const SIDE_REST = ['open', 'pending_entry', 'no_entry', 'uncertain'];
+
+  /*
+   * stats_by_origin_side (2026-12-16): {origin: {BUY: stats, SELL: stats}}. Returns {by} when it is whole and adds up
+   * (BUY + SELL = the origin's counts; the side a filter leaves out counts 0), {bad: true} when it is there but not
+   * (the cards say so), or null from a server older than the field (the cards as before).
+   */
+  function sideStats(data) {
+    const by = data && data.stats_by_origin_side;
+    if (by === undefined || by === null) {
+      return null;
+    }
+    const whole = data.stats_by_origin;
+    const ok = typeof by === 'object' && STAT_ORIGINS.every(function (origin) {
+      const pair = by[origin];
+      return pair && typeof pair === 'object' && statsShape(pair.BUY) && statsShape(pair.SELL) && whole && whole[origin] &&
+        SIDE_KEYS.every(function (key) { return pair.BUY[key] + pair.SELL[key] === whole[origin][key]; }) &&
+        (data.side !== 'BUY' || pair.SELL.total === 0) && (data.side !== 'SELL' || pair.BUY.total === 0);
+    });
+    return ok ? { by: by } : { bad: true };
+  }
+
+  /* «label number» kept on one line: a side line breaks only between its parts. */
+  function sidePair(label, value, cls) {
+    const pair = el('span', 'side-pair');
+    pair.append(label + ' ', el('strong', cls, value));
+    return pair;
+  }
+
+  /*
+   * «BUY 55 дохио: ашигтай 20 · алдагдалтай 32 · бусад 3 (нээлттэй 2, орохыг хүлээж буй 1) · win rate 38.5% (n = 52)»
+   * (the owner's request, 2026-12-16): the parts add up to the total, and the rate carries its n.
+   */
+  function sideLine(side, stats) {
+    const line = el('div', 'origin-card-side');
+    line.setAttribute('data-side', side);
+    const label = el('strong', side === 'BUY' ? 'tone-up' : 'tone-down', side);
+    if (stats.total === 0) {
+      line.append(label, ': дохио алга');
+      return line;
+    }
+    line.append(label, ' ' + countOf(stats.total) + ' дохио: ');
+    const parts = [sidePair('ашигтай', countOf(stats.win), 'tone-up'), sidePair('алдагдалтай', countOf(stats.loss), 'tone-down')];
+    if (stats.breakeven > 0) {
+      parts.push(sidePair('тэнцсэн', countOf(stats.breakeven), null));
+    }
+    const rest = SIDE_REST.filter(function (key) { return stats[key] > 0; });
+    if (rest.length) {
+      const words = rest.map(function (key) {
+        return pick(OUT_COUNTS_WORDS, key).toLowerCase() + ' ' + countOf(stats[key]);
+      });
+      const others = el('span');
+      others.append(sidePair('бусад', countOf(rest.reduce(function (sum, key) { return sum + stats[key]; }, 0)), null),
+        ' (' + words.join(', ') + ')');
+      parts.push(others);
+    }
+    const rate = el('span');
+    rate.append(sidePair('win rate', fmtPct(stats.win_rate), null), ' (n = ' + countOf(stats.n_closed) + ')');
+    parts.push(rate);
+    parts.forEach(function (part, index) {
+      line.append(index ? ' · ' : '', part);
+    });
+    return line;
+  }
+
   /* One origin's counts: the win rate, the average net R and the no-entry share, each with its n; never blended. */
-  function originCard(origin, stats) {
+  function originCard(origin, stats, sides, shown) {
     const card = el('div', 'origin-card');
     card.setAttribute('data-origin', origin);
     const head = el('div', 'origin-card-head');
@@ -7106,7 +7174,16 @@
       'origin-card-counts',
       OUT_COUNTS.slice(1).map(function (item) { return item[1] + ' ' + countOf(stats[item[0]]); }).join(' · ')
     );
-    card.append(head, rate, avg, share, counts);
+    card.append(head, rate, avg, share);
+    // The same origin split by side: how many of its BUY and of its SELL won and lost (the filter's sides only).
+    if (sides) {
+      for (const side of ['BUY', 'SELL']) {
+        if (shown.includes(side)) {
+          card.append(sideLine(side, sides[side]));
+        }
+      }
+    }
+    card.append(counts);
     return card;
   }
 
@@ -7118,6 +7195,9 @@
   function outStatsNodes(data, now) {
     const stats = data.stats;
     const by = data.stats_by_origin;
+    const split = sideStats(data);
+    const sides = split && split.by ? split.by : null;
+    const shown = data.side === 'BUY' || data.side === 'SELL' ? [data.side] : ['BUY', 'SELL'];
     const announced = data.origin === 'announced';
     const nodes = [];
     const total = el('div', 'out-total');
@@ -7125,15 +7205,18 @@
     nodes.push(total);
     const cards = el('div', 'origin-cards');
     if (announced) {
-      cards.appendChild(originCard('live', stats)); // the filter's own counts: the announced signals only
+      cards.appendChild(originCard('live', stats, sides && sides.live, shown)); // the announced signals only
     } else {
       for (const origin of ['live', 'replay', 'late']) {
         if (origin !== 'late' || by.late.total > 0) {
-          cards.appendChild(originCard(origin, by[origin]));
+          cards.appendChild(originCard(origin, by[origin], sides && sides[origin], shown));
         }
       }
     }
     nodes.push(cards);
+    if (split && split.bad) {
+      nodes.push(el('div', 'panel-note', 'BUY / SELL задаргааг серверийн хариунаас уншиж чадсангүй: хэлбэр нь таарахгүй байна.'));
+    }
     if (announced) {
       nodes.push(
         el(
