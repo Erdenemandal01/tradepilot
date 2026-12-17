@@ -60,6 +60,7 @@ REPORTS_DIR = ROOT / "docs" / "reports"
 DEFAULT_GUARD = PREREG_DIR / f"{PREREG_NAME}.evaluated"
 
 START_KEY = "selection.S1.started_at"
+HOURS_KEY = "market_hours.calendar_since"  # addendum 2: the live filter's calendar rule from this moment
 EVALUATION_KEY = "selection.S1.evaluation"
 MIN_SCHEMA = 5
 FEED_COLUMNS = ("source", "source_symbol", "timeframe")
@@ -240,6 +241,7 @@ class JournalData:
     rows: list[dict[str, Any]]
     frozen: dict[str, Any] | None
     diag_columns: tuple[str, ...]
+    hours_since: float | None = None  # addendum 2: meta market_hours.calendar_since, when written
 
 
 def read_journal(path: Path, feed: tuple[str, str, str] | None = None) -> JournalData:
@@ -293,7 +295,8 @@ def read_journal(path: Path, feed: tuple[str, str, str] | None = None) -> Journa
         rows = [dict(row) for row in db.execute(query, tuple(feed))]  # type: ignore[arg-type]
     finally:
         db.close()
-    return JournalData(tuple(feed), started_at, rows, frozen, diag_columns)  # type: ignore[arg-type]
+    hours_since = float(meta[HOURS_KEY]) if HOURS_KEY in meta else None
+    return JournalData(tuple(feed), started_at, rows, frozen, diag_columns, hours_since)  # type: ignore[arg-type]
 
 
 # --- the samples ------------------------------------------------------------------------------------------
@@ -514,6 +517,7 @@ class Result:
     computed_at: float
     notes: list[str] = field(default_factory=list)  # causes of a re-derivation difference the script can name
     nonstandard: list[str] = field(default_factory=list)  # paths other than the standard ones (tests only)
+    hours: dict[str, Any] | None = None  # addendum 2: the evaluated rows decided before / after the hours change
 
 
 def _variant_rows(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -599,7 +603,44 @@ def evaluate_journal(data: JournalData, prereg: dict[str, Any], now: float) -> R
         single_run=_single_run(rows, data.diag_columns),
         computed_at=now,
         notes=notes,
+        hours=hours_split(rows, data.hours_since),
     )
+
+
+def hours_split(rows: list[dict[str, Any]], since: float | None) -> dict[str, Any] | None:
+    """Addendum 2 (descriptive, never a test): the evaluated rows decided before and after the live filter's
+    change of market-hours rule (meta market_hours.calendar_since), C0 and S1 counts each."""
+    if since is None:
+        return None
+    before = [row for row in rows if float(row.get("decided_at") or 0) < since]
+    after = [row for row in rows if float(row.get("decided_at") or 0) >= since]
+    return {
+        "since": since,
+        "before": {"c0": len(before), "s1": sum(1 for row in before if is_s1(row))},
+        "after": {"c0": len(after), "s1": sum(1 for row in after if is_s1(row))},
+    }
+
+
+def _hours_line(r: Result) -> list[str]:
+    if r.hours is None:
+        return ["- Market-hours rule (addendum 2): no change recorded in this journal (meta market_hours.calendar_since)."]
+    h = r.hours
+    return [
+        f"- Market-hours rule (addendum 2): `pricecheck.probably_closed` before {utc(h['since'])}, "
+        f"`core.sessions.calendar_closed` from it. Evaluated rows before / after: C0 {h['before']['c0']} / "
+        f"{h['after']['c0']}, S1 {h['before']['s1']} / {h['after']['s1']} (descriptive, pooled in the test)."
+    ]
+
+
+def _hours_line_mn(r: Result) -> list[str]:
+    if r.hours is None:
+        return ["- Зах зээлийн цагийн дүрэм (addendum 2): энэ журналд өөрчлөлт бүртгэгдээгүй."]
+    h = r.hours
+    return [
+        f"- Зах зээлийн цагийн дүрэм (addendum 2): {utc(h['since'])} хүртэл `pricecheck.probably_closed`, түүнээс хойш "
+        f"`core.sessions.calendar_closed`. Үнэлсэн мөр өмнө / дараа: C0 {h['before']['c0']} / {h['after']['c0']}, "
+        f"S1 {h['before']['s1']} / {h['after']['s1']} (тайлбар; тестэд нийлүүлж тооцно)."
+    ]
 
 
 # --- the reports ------------------------------------------------------------------------------------------
@@ -698,6 +739,7 @@ def report_en(r: Result) -> str:
         f"- Feed: {':'.join(r.feed)}. Forward sample start (selection.S1.started_at): {utc(r.started_at)}.",
         f"- Pre-registration addenda: {', '.join(r.prereg.get('addenda') or []) or 'none'}. core/structure.py matches its "
         f"frozen SHA-256 `{r.prereg.get('structure_sha256') or '-'}`.",
+        *_hours_line(r),
         *([f"- NON-STANDARD PATHS (not the command line's): {'; '.join(r.nonstandard)}."] if r.nonstandard else []),
         f"- Result source: {source}. Cut: {utc(r.cut)}.",
         f"- Forward rows: {r.forward_rows}; at the cut: {r.rows_at_cut}; after the cut (not part of the evaluation): "
@@ -802,6 +844,7 @@ def report_mn(r: Result) -> str:
         "зөвлөгөө биш. S1 хэзээ ч зарлагдахгүй. Шууд дүрэм (C0) өөрчлөгдөөгүй.",
         "",
         f"- Урьдчилсан бүртгэл: docs/prereg/{PREREG_NAME}.md, SHA-256 `{r.prereg['sha256'][:12]}…`.",
+        *_hours_line_mn(r),
         f"- Эхэлсэн: {utc(r.started_at)}. Дүнгийн эх: {source}. Таслалт: {utc(r.cut)}.",
         f"- Хаагдсан арилжаа (таслалтаар): C0 {_dig(ev, ('n_closed', 'c0'))}, S1 {_dig(ev, ('n_closed', 's1'))}; "
         f"UTC өдөр: {ev.get('days')}.",

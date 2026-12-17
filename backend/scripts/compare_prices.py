@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 from backend.app.config import get_settings
-from backend.app.core import indicators, pricecheck
+from backend.app.core import indicators, pricecheck, sessions
 from backend.app.core.signal import SignalParams
 from backend.app.datasource import SOURCES, DataSource, DataSourceError, make_source
 from backend.scripts.collect_candles import utc
@@ -225,7 +225,7 @@ def record(
             and float(mine[-1]["broker_ask"]) == ask
             and now - float(mine[-1]["time"]) > 60
         )
-        if frozen or pricecheck.probably_closed(now):
+        if frozen or pricecheck.probably_closed(now) or sessions.calendar_closed(now):  # as mt5check (2026-12-17)
             why = "MT5 shows the same numbers as last time" if frozen else "the gold market is usually closed at this hour"
             keep = read(f"  {why}, so MT5 may be showing a frozen price. y = save anyway, anything else = drop: ")
             if keep.strip().lower() != "y":

@@ -24,7 +24,7 @@ from typing import Any
 
 import pandas as pd
 
-from backend.app.core import indicators, pricecheck
+from backend.app.core import indicators, pricecheck, sessions
 from backend.app.core.signal import SignalParams
 from backend.app.datasource.base import Quote
 from backend.scripts import compare_prices as cp
@@ -160,7 +160,9 @@ class PriceChecks:
                 frozen = False
             if frozen:
                 reasons.append({"code": FROZEN, "text": "MT5 shows the same numbers as the last reading"})
-        if pricecheck.probably_closed(now):
+        # Either rule: the old one (as the earlier readings were judged) or the live filter's calendar (holidays,
+        # US summer time), so a reading on a holiday the card names is flagged too (2026-12-17).
+        if pricecheck.probably_closed(now) or sessions.calendar_closed(now):
             reasons.append({"code": MARKET_CLOSED, "text": "the gold market is usually closed at this hour"})
         if reasons and not confirm:
             raise NeedsConfirm(reasons, reading)

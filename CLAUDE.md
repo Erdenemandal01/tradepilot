@@ -87,6 +87,13 @@ Signals only. Full plan: docs/PLAN.md.
   is off by default and says so in words («5/5», «Симуляц», «дохио биш»); in selective mode the admitted plans are
   the announced ones. The card's zone, TP and SL show on every interval (the owner's request).
   docs/WEB.md "The announced signals come first on the chart".
+- Market hours (2026-12-17, the owner's choice): the live filter and the 5/5 paper / selective entries use
+  core.sessions.calendar_closed: gold's New York hours with US summer time plus CME's holiday schedule (Christmas, New
+  Year, Good Friday closed; early closes on Christmas Eve and US holidays; docs/WEB.md "Market hours"); the tick names
+  the holiday (market_holiday). sessions.is_open and HOURS_LABEL stay unchanged (the level-hit model is checked
+  against the label); pricecheck.probably_closed stays for the forecast feature and backtest.py / compare_rules.py; MT5
+  readings are flagged when either rule says closed. The filter is part of S1's C0: the change is recorded in the S1
+  pre-registration's addendum 2 and in the journal's meta market_hours.calendar_since.
 - When the server ran (2026-12-16, backend/app/runlog.py): data/server_runs.db beside the journal, written only while
   the live feed runs (a heartbeat a minute); gaps (down / asleep) are system alerts and GET /api/state "uptime". The
   server's log lines carry their UTC time (main.configure_logging).

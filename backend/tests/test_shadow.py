@@ -173,9 +173,10 @@ def test_a_restart_keeps_the_start_and_writes_no_duplicates(tmp_path):
     with sqlite3.connect(again.journal.path) as db:
         assert db.execute("SELECT COUNT(*) FROM shadow_outcomes").fetchone()[0] == 1
         # One observation start (and the grades' start, Phase 8, and the two signal-quality starts with S1's
-        # feed, schema 5): nothing written twice.
+        # feed, schema 5, and the market-hours rule's start, 2026-12-17): nothing written twice.
         assert db.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'shadow.%'").fetchone()[0] == 1
-        assert db.execute("SELECT COUNT(*) FROM meta").fetchone()[0] == 5
+        assert db.execute("SELECT COUNT(*) FROM meta WHERE key = 'market_hours.calendar_since'").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM meta").fetchone()[0] == 6
     assert shadow_of(again, jr.signal_id(1, BUY, T0 + STEP)) == before
 
 

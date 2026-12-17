@@ -54,7 +54,7 @@ def test_trend_events_require_five_votes_on_a_closed_warm_native_bar(tf, monkeyp
     assert frame.table["score"].iloc[:299].isna().all()
     frame.table.loc[first:, "score"] = [5, 5, 5, 5, 4, -5, -5, -3, -5, 5, 5]
     # A closed-market candle interrupts the episode; a 4/5 or 3/5 candle cannot start one.
-    monkeypatch.setattr(mt, "probably_closed", lambda at: at == first+step)
+    monkeypatch.setattr(mt, "market_closed", lambda at: at == first+step)
     got = frame.trend_signals(limit=20)
     assert [(e["signal_time"], e["side"]) for e in got] == [
         (first+9*step, "BUY"), (first+8*step, "SELL"), (first+5*step, "SELL"),
@@ -84,7 +84,7 @@ def forced_frames(minutes=8):
 
 
 def test_shared_slot_priority_skips_busy_episodes_and_resumes_from_checkpoint(monkeypatch):
-    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    monkeypatch.setattr(mt, "market_closed", lambda t: False)
     data = forced_frames()
     for tf in mt.ENTRY_TIMEFRAMES:
         data[tf].table.loc[T, "score"] = 5
@@ -108,7 +108,7 @@ def test_shared_slot_priority_skips_busy_episodes_and_resumes_from_checkpoint(mo
 
 
 def test_busy_position_records_opposite_signal_only_after_all_entry_gates_pass(monkeypatch):
-    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    monkeypatch.setattr(mt, "market_closed", lambda t: False)
     data = forced_frames()
     data["M1"].table.loc[T:T+240, "score"] = -5
     for tf in mt.CONTEXT_TIMEFRAMES:
@@ -129,7 +129,7 @@ def test_busy_position_records_opposite_signal_only_after_all_entry_gates_pass(m
 
 
 def test_conflicting_or_stale_higher_frame_blocks_and_future_close_does_not_rescue_it(monkeypatch):
-    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    monkeypatch.setattr(mt, "market_closed", lambda t: False)
     data = forced_frames()
     signals = []
     data["M1"].table.loc[T, "score"] = 5
@@ -145,14 +145,14 @@ def test_conflicting_or_stale_higher_frame_blocks_and_future_close_does_not_resc
     data["M1"].table.at[T, "atr"] = 0.
     assert mt.replay(data, now=T, on_signal=signals.append)[0] == []
     data["M1"].table.at[T, "atr"] = 1.
-    monkeypatch.setattr(mt, "probably_closed", lambda t: True)
+    monkeypatch.setattr(mt, "market_closed", lambda t: True)
     assert mt.replay(data, now=T, on_signal=signals.append)[0] == []
     assert not signals
 
 
 @pytest.mark.parametrize("side,sign", [("BUY", 1), ("SELL", -1)])
 def test_m30_requires_an_independent_higher_vote_and_uses_its_own_closed_candle(monkeypatch, side, sign):
-    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    monkeypatch.setattr(mt, "market_closed", lambda t: False)
     frames = forced_frames()
     frames["M30"].table.at[T, "score"] = 5 * sign
     frames["H1"].table.at[T, "score"] = 0
@@ -170,7 +170,7 @@ def test_m30_requires_an_independent_higher_vote_and_uses_its_own_closed_candle(
 
 
 def test_historical_three_interval_replay_still_uses_m30_as_context(monkeypatch):
-    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    monkeypatch.setattr(mt, "market_closed", lambda t: False)
     frames = forced_frames()
     original_intervals = ("M1", "M5", "M15")
     for tf in original_intervals:
@@ -185,7 +185,7 @@ def test_historical_three_interval_replay_still_uses_m30_as_context(monkeypatch)
 
 
 def test_adopted_m15_keeps_its_real_fill_and_id_and_blocks_the_first_m1_setup(monkeypatch):
-    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    monkeypatch.setattr(mt, "market_closed", lambda t: False)
     data = forced_frames()
     data["M1"].table.loc[T+60, "score"] = 5
     row = {"id":"r1-BUY-old", "side":"BUY", "signal_time":T-900, "expires_at":T+900,
@@ -237,7 +237,7 @@ def test_swing_stop_can_only_use_confirmed_pivot_and_is_bounded(side, extreme, p
 
 
 def test_structure_changes_stop_only_and_applies_its_distance_to_observed_fill(monkeypatch):
-    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    monkeypatch.setattr(mt, "market_closed", lambda t: False)
     data = forced_frames()
     table = data["M1"].table
     table.loc[:, ["open", "high", "low", "close"]] = [100.,100.25,99.75,100.]
@@ -265,7 +265,7 @@ def test_structure_changes_stop_only_and_applies_its_distance_to_observed_fill(m
     ("M30", mt.ATR_STOP, 98.5),
 ])
 def test_default_stop_matches_chart_and_paper_entry_for_each_timeframe(monkeypatch, tf, expected_basis, expected_sl):
-    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    monkeypatch.setattr(mt, "market_closed", lambda t: False)
     frames = forced_frames()
     frame = frames[tf]
     frame.table.loc[:, ["open", "high", "low", "close"]] = [100., 100.25, 99.75, 100.]
@@ -281,7 +281,7 @@ def test_default_stop_matches_chart_and_paper_entry_for_each_timeframe(monkeypat
 
 
 def test_existing_m15_swing_stop_survives_switch_to_timeframe_default(monkeypatch):
-    monkeypatch.setattr(mt, "probably_closed", lambda t: False)
+    monkeypatch.setattr(mt, "market_closed", lambda t: False)
     frames = forced_frames()
     m15 = frames["M15"].table
     m15.loc[:, ["open", "high", "low", "close"]] = [100., 100.25, 99.75, 100.]
@@ -313,3 +313,11 @@ def test_report_counts_price_exits_even_when_cost_turns_a_small_target_into_a_ne
     assert measured["sl_share"] == .5 and measured["mean_net_r"] == pytest.approx(-.575)
     assert measured["max_drawdown_r"] == pytest.approx(1.15)
     assert measured["uncertain"] == measured["pending_entry"] == 1
+
+
+def test_the_study_and_paper_entries_use_the_live_filters_calendar() -> None:
+    # 2026-12-17: the same rule as the live filter (gold's hours, US summer time, holidays), so a paper or selective
+    # entry is never reserved while the announcements refuse it, nor refused while they would send it.
+    from backend.app.core import sessions
+
+    assert mt.market_closed is sessions.calendar_closed

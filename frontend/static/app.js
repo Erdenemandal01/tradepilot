@@ -183,6 +183,21 @@
     macd_vs_zero: { long: 'MACD ба тэг шугам', short: 'MACD ба тэг' },
     rsi_zone: { long: 'RSI(14) бүс', short: 'RSI(14)' },
   };
+  // The holidays the server's calendar knows (core.sessions.holidays), by code: CME's schedule for gold.
+  const HOLIDAY_WORDS = {
+    christmas: 'Христийн мэндэлсний баяр',
+    christmas_eve: 'Христийн мэндэлсний баярын өмнөх өдөр',
+    new_year: 'Шинэ жил',
+    good_friday: 'Амилалтын баярын өмнөх Баасан (Good Friday)',
+    mlk_day: 'Мартин Лютер Кингийн өдөр (АНУ)',
+    presidents_day: 'Ерөнхийлөгчдийн өдөр (АНУ)',
+    memorial_day: 'Дурсгалын өдөр (АНУ)',
+    juneteenth: 'Боолчлолоос чөлөөлсөн өдөр (Juneteenth, АНУ)',
+    independence_day: 'Тусгаар тогтнолын өдөр (АНУ)',
+    labor_day: 'Хөдөлмөрийн өдөр (АНУ)',
+    thanksgiving: 'Талархлын өдөр (АНУ)',
+    thanksgiving_friday: 'Талархлын өдрийн дараах Баасан (АНУ)',
+  };
   const BLOCK_TITLES = {
     SELECTIVE_ONLY: 'Шалгарсан дохиог хүлээж байна',
     HTF_CONFLICT: 'H1 чиг зөрсөн',
@@ -1996,15 +2011,32 @@
     return note;
   }
 
+  // A holiday closure in words (tick.market_holiday from the server's calendar), '' when there is none or it is not
+  // one this page knows. The broker's own calendar is not confirmed: «байж магадгүй».
+  function holidayWords(holiday) {
+    if (!holiday || typeof holiday !== 'object' || !Object.prototype.hasOwnProperty.call(HOLIDAY_WORDS, holiday.code)) {
+      return '';
+    }
+    const name = HOLIDAY_WORDS[holiday.code];
+    const early = holiday.kind === 'early_close';
+    const reopens = isNum(holiday.reopens_at) ? fmtStamp(holiday.reopens_at, estimatedNow()) : '';
+    return (
+      'Баяр: ' + name + '. Алтны зах ' + (early ? 'эрт хаагдсан' : 'өдөржин хаалттай') +
+      ' байж магадгүй (CME-ийн хуваариар; брокерын хуваарь өөр байж болно)' +
+      (reopens ? ', ' + reopens + '-д нээгдэх төлөвтэй' : '') + '. Энэ үед дохио гарахгүй.'
+    );
+  }
+
   function renderCardNotes() {
     const host = $('signal-notes');
     const tick = state.tick;
     const stale = state.lost && tick !== null;
     const closed = tick !== null && tick.market_closed === true;
+    const holiday = closed ? holidayWords(tick.market_holiday) : '';
     const since = stale ? fmtStamp(tick.now, estimatedNow()) : '';
     // Ticks arrive but /api/state keeps failing: the card and the price are current, the rest is not.
     const behind = !stale && tick !== null && snapshotJob.fails >= SNAPSHOT_FAILS_SHOWN;
-    const key = [stale ? 1 : 0, closed ? 1 : 0, since, behind ? 1 : 0].join('|');
+    const key = [stale ? 1 : 0, closed ? 1 : 0, since, behind ? 1 : 0, holiday].join('|');
     if (key === view.notesKey) {
       return;
     }
@@ -2031,7 +2063,8 @@
         noteNode(
           'warn',
           'clock',
-          'Брокерын зах зээл хаалттай байж магадгүй (ойролцоо цагийн хуваарь). Энэ үед дохио гарахгүй.'
+          holiday ||
+            'Брокерын зах зээл хаалттай байж магадгүй (ойролцоо цагийн хуваарь). Энэ үед дохио гарахгүй.'
         )
       );
     }
@@ -10240,6 +10273,14 @@
     return m15 && isNum(m15.as_of) ? m15.as_of : null;
   }
 
+  // On a holiday of the server's calendar the panel says its percentages do not know holidays (the model was fitted
+  // on the plain hours, core.sessions.is_open).
+  function analysisHolidayText(tick) {
+    return tick && tick.market_holiday && typeof tick.market_holiday === 'object'
+      ? ' · Баярын хуваарь: брокер хаалттай байж магадгүй (магадлал баярыг тооцоогүй)'
+      : '';
+  }
+
   /*
    * «Шинэчилсэн 16:30 · үнэ 4203.10 · Binance XAUUSDT»: when the answer was made, the price then, the source. A "stale"
    * answer says when its data were last fresh instead («Сүүлд амжилттай 16:00»): the check itself is no news.
@@ -10796,7 +10837,7 @@
       card.classList.toggle('is-stale', analysisStale());
     }
     // The meta line and the click's message follow every answer and click by themselves (no rebuild).
-    setText($('analysis-meta'), data ? analysisMetaText(data, now) : '');
+    setText($('analysis-meta'), data ? analysisMetaText(data, now) + analysisHolidayText(state.tick) : '');
     setText($('analysis-msg'), job.message);
     const keys = analysisViewKeys(job, data, now);
     const bodyDue = keys.body !== job.viewKey;

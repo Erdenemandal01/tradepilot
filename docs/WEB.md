@@ -107,8 +107,9 @@ nothing again and raise no `reloaded`. Only after a whole minute of nothing
 but answers that end before the stored candles is the source believed: the
 history is loaded once as it is then, with `reloaded`.
 
-Filters applied now: stale feed, market hours (a rule of thumb, see
-`core/pricecheck.probably_closed`, until the broker's hours are known), H1
+Filters applied now: stale feed, market hours (gold's hours with US summer
+time and CME's holiday schedule since 2026-12-17, see "Market hours" below;
+`core/sessions.calendar_closed`), H1
 trend, duplicate, and the news window in the mode set by
 `TRADEPILOT_NEWS_FILTER_MODE` (default `shadow`: recorded, not blocked; see
 "News"). Every signal carries the status "experimental" and the grade fixed when it was decided
@@ -268,7 +269,14 @@ now            float  current time by the source's clock
 feed           "starting" | "ok" | "late" | "down"
 age            float  seconds since fresh data (see "Feed status" above)
 price, bid, ask       float or null (the last real values while the feed is down)
-market_closed  bool   rule of thumb for the broker's hours
+market_closed  bool   gold's market is closed now (core.sessions.calendar_closed: the hours
+               with US summer time and CME's holiday schedule; MOT Capital's own
+               calendar is not confirmed)
+market_holiday {code, kind, date, reopens_at} | null  the holiday the market is closed
+               for: code christmas | christmas_eve | new_year | good_friday | mlk_day |
+               presidents_day | memorial_day | juneteenth | independence_day | labor_day |
+               thanksgiving | thanksgiving_friday; kind "closed" | "early_close"; date its
+               New York date "YYYY-MM-DD"; reopens_at UTC seconds or null
 bars           {"M15": [bar, bar], "H1": [bar, bar]}  the two newest candles of the signal
                timeframe and of H1; {} while the feed is down
                bar: {time, open, high, low, close, volume, closed}; closed false = still forming;
@@ -2393,7 +2401,8 @@ saved:
 
 `implausible`: `core/pricecheck.implausible` (spread over 0.1% of the price,
 or the mid more than 0.5% from the source's); `market_closed`:
-`pricecheck.probably_closed`; `frozen`: the same bid and ask as the last
+`pricecheck.probably_closed` or `core.sessions.calendar_closed` (either says
+closed; 2026-12-17); `frozen`: the same bid and ask as the last
 reading, more than 60 s ago. Sent again with `"confirm": true` it is saved and
 flagged.
 
@@ -2976,3 +2985,46 @@ again at once.
   and UTC, and the last 20 readings of this feed with the progress toward 20
   readings in 6 hours. These numbers are never drawn or used by the chart or
   the signals.
+
+## Market hours (2026-12-17)
+
+The live filter (`LiveFeed`'s default `closed_hours`, and the 5/5 study's paper and selective entries in
+`core/multiframe`) asks `core.sessions.calendar_closed`: gold's hours in New York time (the daily break 17:00-18:00,
+closed Friday 17:00 to Sunday 18:00), with US summer time by date (from 2027-03-14 the break and the Friday close move
+to 21:00 UTC, the Sunday open to 22:00 UTC), plus CME's holiday schedule for gold, which retail XAUUSD brokers copy
+(some stop a few minutes earlier):
+
+- closed all day, on the observed weekday: New Year's Day (a Saturday one is not observed, a Sunday one moves to
+  Monday), Good Friday, Christmas (a Saturday one moves to Friday, a Sunday one to Monday): no trading from 18:00 New
+  York the evening before to 18:00 that day (Sunday 18:00 after a Friday);
+- Christmas Eve when Christmas falls Tuesday to Friday: trading stops at 13:45 New York;
+- Martin Luther King Jr. Day, Presidents Day, Memorial Day, Juneteenth (from 2022), Independence Day (observed),
+  Labor Day, Thanksgiving: a halt from 14:30 New York (13:00 on a Friday) to 18:00;
+- the Friday after Thanksgiving: trading stops at 14:45 New York (CME's metals close since 2024; 13:45 before);
+  New Year's Eve is a normal day.
+
+Researched 2026-12-17 from CME's holiday calendar (as quoted by futures brokers and calendars; cmegroup.com refuses
+automated reading) and XAUUSD notices of retail brokers. MOT Capital publishes none: its XAUUSD sessions are in MT5
+(Symbol specification) and its own notices. While the market is closed a proposal is blocked (`MARKET_CLOSED`, not
+journaled or announced), and the card says so; on a holiday the tick's `market_holiday` names it and the card says
+«Баяр: …, … -д нээгдэх төлөвтэй» («байж магадгүй»: the broker's calendar is not confirmed), and the market-analysis
+panel's line adds «Баярын хуваарь: брокер хаалттай байж магадгүй (магадлал баярыг тооцоогүй)».
+
+The 5/5 study's H1 / H4 history is worked out again from the stored candles at every refresh, under the current
+rule: episodes in the daily break, the US summer hour or a holiday halt may differ from what the page showed before
+2026-12-17. The 5/5 research scripts built on `core/multiframe` (compare_timeframe_stops, signal_direction_data and
+its users) follow `calendar_closed` too; their reports from before 2026-12-17 used `probably_closed`.
+
+The S1 experiment (docs/prereg/2026-12-10-s1-swing-first.*): the filter is part of C0, so the change is recorded in
+addendum 2. The journal's meta `market_hours.calendar_since` holds the moment of the change (written once at the
+first start with this build), and backend/scripts/evaluate_s1.py reports the rows before and after it apart
+(descriptive). The rows decided from S1's start (2026-12-10) to 2026-12-24 18:45 UTC are the same under either
+rule (addendum 2, B2).
+
+What stays on the old rules: `core.sessions.is_open` and `HOURS_LABEL` (the level-hit model was fitted under them;
+the panel hides percentages for windows not wholly open under them, holidays not known there), and
+`pricecheck.probably_closed` (fixed UTC hours, US winter time all year) for the forecast's `market_closed` feature and
+the scripts that call it directly (backtest.py, compare_rules.py). An MT5 reading is flagged `market_closed` when either
+rule says closed (mt5check, compare_prices.py), so earlier readings keep their flags and holiday readings are flagged
+too. The simulated outcomes still settle on the source's candles at any hour (weekends and holidays included): a
+separate decision.

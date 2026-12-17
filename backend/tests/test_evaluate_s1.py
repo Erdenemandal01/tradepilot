@@ -233,7 +233,8 @@ def test_reads_the_hash_file(prereg_dir: Path) -> None:
     found = ev.check_prereg(prereg_dir)
     assert found["sha256"] == hashlib.sha256((PREREG / f"{ev.PREREG_NAME}.md").read_bytes()).hexdigest()
     assert found["frozen"] == "2026-12-10 12:00:00 UTC"
-    assert found["addenda"] == [f"{ev.PREREG_NAME}.addendum-1.md"]
+    # Changed on purpose (2026-12-17): addendum 2, the market-hours filter of C0.
+    assert found["addenda"] == [f"{ev.PREREG_NAME}.addendum-1.md", f"{ev.PREREG_NAME}.addendum-2.md"]
     assert found["structure_sha256"] == json.loads((PREREG / f"{ev.PREREG_NAME}.json").read_text(encoding="utf-8"))[
         "frozen_rule"]["structure_py_sha256"]  # fmt: skip
 

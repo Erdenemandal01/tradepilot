@@ -41,7 +41,10 @@ ALERT_SUBJECT = notify.alert_message("", "", 0, 0)[0]  # how every system alert'
 # Changed on purpose (second page review): "poll_seconds" moved from the snapshot's own keys into
 # the tick. The page's "server lost" limit follows it, and a page whose /api/state fails must
 # still know it. The snapshot starts with a tick, so it carries the key as before.
-TICK_KEYS = {"v", "now", "feed", "age", "price", "bid", "ask", "market_closed", "bars", "card", "poll_seconds"}
+# Changed on purpose (2026-12-17): "market_holiday" added (the holiday gold is closed for, or None; core.sessions).
+TICK_KEYS = {
+    "v", "now", "feed", "age", "price", "bid", "ask", "market_closed", "market_holiday", "bars", "card", "poll_seconds",
+}  # fmt: skip
 SNAPSHOT_KEYS = TICK_KEYS | {
     "symbol", "timeframe", "source", "reasons", "log", "today", "alerts", "email", "utc_offset_hours", "rules",
     "alert_after_seconds", "news", "digest",
@@ -2302,3 +2305,32 @@ def test_without_a_news_filter_every_journal_row_carries_an_unknown_news_context
         ]
     finally:
         feed.close()
+
+
+def test_the_live_rule_is_golds_calendar_and_the_tick_names_the_holiday(monkeypatch: Any) -> None:
+    # 2026-12-17, the owner's choice: the live filter follows gold's hours with US summer time and CME's holiday
+    # schedule (core.sessions.calendar_closed) in place of the fixed winter hours (pricecheck.probably_closed).
+    import inspect
+
+    from backend.app.core import sessions
+
+    assert inspect.signature(LiveFeed.__init__).parameters["closed_hours"].default is sessions.calendar_closed
+    monkeypatch.setattr(live, "REPLAY", 8)
+    christmas = datetime(2026, 12, 25, 15, 0, tzinfo=timezone.utc).timestamp()
+    clock = FakeClock(christmas)
+    source = FakeSource(UP, 1400, clock)
+    feed = LiveFeed(source, make_settings(), notify.MemoryNotifier(), clock=FakeClock(christmas), timer=FakeClock(5000.0))
+    other = LiveFeed(source, make_settings(), notify.MemoryNotifier(), clock=FakeClock(christmas), timer=FakeClock(5000.0),
+                     closed_hours=lambda t: True)  # fmt: skip
+    try:
+        tick = feed.tick()
+        assert tick["market_closed"] is True
+        reopens = datetime(2026, 12, 27, 23, 0, tzinfo=timezone.utc).timestamp()  # Sunday 18:00 New York
+        assert tick["market_holiday"] == {"code": "christmas", "kind": "closed", "date": "2026-12-25",
+                                          "reopens_at": reopens}  # fmt: skip
+        assert strict_json(tick) == tick
+        # Another rule (a test's own) names no holiday.
+        assert other.tick()["market_closed"] is True and other.tick()["market_holiday"] is None
+    finally:
+        feed.close()
+        other.close()
