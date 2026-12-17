@@ -71,7 +71,7 @@ from backend.app import notify
 from backend.app.config import Settings
 from backend.app.core import candles as cd
 from backend.app.core import filters as fl
-from backend.app.core.pricecheck import probably_closed
+from backend.app.core import sessions
 from backend.app.core.signal import params_for
 from backend.app.core import newswindow as nw
 from backend.app.datasource.base import DataSource, DataSourceError, Quote
@@ -124,7 +124,7 @@ class LiveFeed:
         *,
         clock: Callable[[], float] = time.time,
         timer: Callable[[], float] = time.monotonic,
-        closed_hours: Callable[[float], bool] = probably_closed,
+        closed_hours: Callable[[float], bool] = sessions.calendar_closed,  # gold's hours and holidays (2026-12-17)
         executor: Executor | None = None,
         forecaster: fcast.Forecaster | None = None,
         journal: Any = None,
@@ -1105,6 +1105,22 @@ class LiveFeed:
         bars[HIGHER] = [_bar(row) for row in higher.tail(2).itertuples()]
         return bars
 
+    def _market_holiday(self, now: float) -> dict[str, Any] | None:
+        """The holiday gold is closed for now, from core.sessions: its code, kind (closed | early_close), New York date
+        and when the market reopens (UTC seconds). None when this feed uses another rule (a test's)."""
+        if self._closed_hours is not sessions.calendar_closed:
+            return None
+        closure = sessions.holiday_closure(now)
+        if closure is None:
+            return None
+        year, month, day = closure.date
+        return {
+            "code": closure.code,
+            "kind": closure.kind,
+            "date": f"{year:04d}-{month:02d}-{day:02d}",
+            "reopens_at": sessions.next_calendar_open(now),
+        }
+
     def _tick(self) -> dict[str, Any]:
         # Judged at the moment of asking: a page that loads or reconnects while the
         # loop is backing off must not be told the feed is fine.
@@ -1121,6 +1137,7 @@ class LiveFeed:
                 self._version += 1  # a window opened or closed, the calendar changed state: pages fetch again
         live = quote is not None and self._status != "down"
         price = quote.price if quote is not None else None
+        closed = bool(self._closed_hours(now))
         tick = {
             "v": self._version,
             "now": now,
@@ -1130,8 +1147,11 @@ class LiveFeed:
             "bid": None if quote is None else quote.bid,
             "ask": None if quote is None else quote.ask,
             "card": self._card(now, price if live else None),
-            # A rule of thumb for the broker's hours, not its calendar (see pricecheck).
-            "market_closed": bool(self._closed_hours(now)),
+            # Gold's hours with US summer time and CME's holiday schedule (core.sessions.calendar_closed): the
+            # broker's own calendar is not confirmed, so the page says «байж магадгүй».
+            "market_closed": closed,
+            # The holiday the market is closed for, if any: {code, kind, date, reopens_at} (None otherwise).
+            "market_holiday": self._market_holiday(now) if closed else None,
             "bars": self._bars() if live else {},
             # Ticks come this often. The page's "server lost" limit follows it, and it must be
             # known from the tick: a page whose /api/state fails has nothing else.

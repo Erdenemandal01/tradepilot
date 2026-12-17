@@ -293,6 +293,9 @@ _FROM_QUALITY = (
 )  # fmt: skip
 DIAG_STARTED_KEY = "diagnostics.started_at"  # meta: when this file started keeping diagnostics (written once)
 S1_STARTED_KEY = "selection.S1.started_at"  # meta: the start of S1's forward sample (written once)
+# meta: when this file's live filter started using core.sessions.calendar_closed (gold's hours with US summer time and
+# holidays) in place of pricecheck.probably_closed (written once; S1 pre-registration addendum 2)
+MARKET_HOURS_KEY = "market_hours.calendar_since"
 S1_EVALUATION_KEY = "selection.S1.evaluation"  # meta: the one frozen evaluation (JSON, written once, never recomputed)
 # meta: the feed S1's forward sample belongs to (JSON, written once with the start). The pre-registration covers one
 # feed and C0 rules_version 1 (its section 5): rows of another feed or rules version are never pooled with these.
@@ -1355,6 +1358,7 @@ class Tracker:
         at = repr(float(self._clock()))
         self.journal.meta_once(DIAG_STARTED_KEY, at)
         self.journal.start_s1(at)  # with the feed S1's forward sample belongs to
+        self.journal.meta_once(MARKET_HOURS_KEY, at)  # this build's live filter: core.sessions.calendar_closed
         closed = _closed_times(frame)
         self.run_first_close = int(closed[-1]) + qa.BAR if len(closed) else None
         self._quality_ready = True

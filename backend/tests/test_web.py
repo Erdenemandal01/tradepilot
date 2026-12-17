@@ -43,7 +43,8 @@ from backend.tests.test_live import (
 PASSWORD = "correct horse battery staple"
 HASH = auth.hash_password(PASSWORD)  # hashed once: scrypt is slow on purpose
 SECRET = "session-secret-for-the-web-tests-0123456789"
-# The app keeps the real market-hours rule of thumb, and the test candles start on a Friday evening:
+# The app keeps its real market-hours rule (core.sessions.calendar_closed), and the test candles start on a Friday
+# evening (November 2026: winter, no holiday):
 # with 1324 of them it is the Friday afternoon two weeks on, with 1400 the Saturday after it.
 FRIDAY, SATURDAY = 1324, 1400
 

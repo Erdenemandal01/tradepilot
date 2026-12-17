@@ -11,7 +11,8 @@ Inputs (in ``--data``, downloaded only when missing, public market data):
 - ``binance_XAUUSDT_M15_history.csv``: the M15 history (as compare_rules).
 - ``compare_rules/decisions.json``: the cached replay of the current rule
   (``compare_rules.cached_replay``: filters.replay per closed candle on the
-  last 1499 closed candles, the live market-hours rule). Recomputed when the
+  last 1499 closed candles, the market-hours rule ``probably_closed``, live until
+  2026-12-17). Recomputed when the
   candles changed.
 - ``binance_XAUUSDT_M1_history.csv``: M1 history, for the sensitivity checks
   only (``backtest_data.download_m1`` when missing).
@@ -477,7 +478,8 @@ def main(argv: list[str] | None = None) -> int:
     cut_index, cut = bt.cut_time(m15, LAST_SHARE)
     log(f"cut: candle {cut_index} of {len(m15)} at {utc(cut)} UTC; tradable candles {int(tradable.sum())} of {len(m15)}")
 
-    # Hours: the live rule (probably_closed at the decision time) vs the assumed sessions model.
+    # Hours: the live rule of 2026-11-24 (probably_closed at the decision time; the live filter uses
+    # core.sessions.calendar_closed since 2026-12-17) vs the assumed sessions model.
     sent_closed_by_sessions = sum(1 for s in signals if not sessions.is_open(s.signal_time))
     sent_entry_not_open = sum(1 for s in signals if (k := m15.index_at(s.signal_time)) is not None and not tradable[k])
     closes = times + cr.STEP
@@ -707,7 +709,7 @@ def build_report(**k: Any) -> str:
         f"({k['download']['this_run']}; sidecar: {k['download'].get('note', '?')}).\n"
         f"- Signals: {len(signals)} sent by the current rule v{RULES_VERSION} (BUY {sum(s.side == BUY for s in signals)}, "
         f"SELL {sum(s.side == SELL for s in signals)}): `filters.replay` per closed candle on the last {cr.LIVE_WINDOW} "
-        f"closed candles with the live market-hours rule `pricecheck.probably_closed` "
+        f"closed candles with the market-hours rule `pricecheck.probably_closed` (the live rule until 2026-12-17) "
         f"({'computed now' if k['fresh'] else 'read from the cached replay data/compare_rules/decisions.json, keyed by the candles'}). "
         f"This is the signal list of the earlier zone-fill report ({EXPECTED_SIGNALS} sent signals): "
         f"{'same count' if len(signals) == EXPECTED_SIGNALS else 'COUNT DIFFERS'}.\n"
@@ -751,16 +753,17 @@ def build_report(**k: Any) -> str:
         f"Model (`backend/app/core/sessions.py`): {sessions.HOURS_LABEL}. MOT Capital's real XAUUSD session hours are "
         "still an open question (PLAN 10); nothing in the repository gives them. "
         f"{int(k['tradable'].sum())} of {len(closed)} M15 candles are open for all 15 minutes in this model.\n\n"
-        "The live filter is not changed: it uses `pricecheck.probably_closed` (fixed 22:00-23:00 UTC break and "
-        "Friday 22:00 to Sunday 23:00 UTC, US winter hours all year). How the two rules differ on this data:\n\n"
+        "The live filter of 2026-11-24 used `pricecheck.probably_closed` (fixed 22:00-23:00 UTC break and "
+        "Friday 22:00 to Sunday 23:00 UTC, US winter hours all year; since 2026-12-17 it uses "
+        "`core.sessions.calendar_closed`). How the two rules differ on this data:\n\n"
         f"- Sent signals whose decision time the live rule calls open but the model calls closed: "
         f"{hc['sent_signals_live_rule_open_model_closed_at_decision']} of {len(signals)}.\n"
         f"- Sent signals whose entry candle is not fully open in the model: {hc['sent_signals_entry_candle_not_open_in_model']} "
         "(they are skipped as 'market closed at entry' when the slot is free).\n"
         f"- Over all {hc['candle_closes']} candle closes: live closed / model open {hc['candle_closes_live_closed_model_open']}, "
         f"live open / model closed {hc['candle_closes_live_open_model_closed']} (the summer-time hour in both directions).\n\n"
-        "Switching the live filter to the model is the owner's decision; it would change which signals are sent and "
-        "needs a new replay.\n\n"
+        "The live filter was switched to the model plus holidays on 2026-12-17 (`core.sessions.calendar_closed`, the "
+        "owner's decision); this replay keeps the old rule.\n\n"
     )
 
     w("## Costs\n\n")

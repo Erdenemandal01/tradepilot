@@ -13,8 +13,8 @@ What it does:
 2. Runs the current rule over the whole history with ``core.filters.replay``,
    one closed candle at a time, each judged on the live feed's frame: the last
    ``LIVE_WINDOW`` closed candles (config.history_candles 1500 with the forming
-   one). The market-hours rule is ``core.pricecheck.probably_closed``, as in
-   the live feed.
+   one). The market-hours rule is ``core.pricecheck.probably_closed``, the live
+   feed's rule until 2026-12-17 (it uses ``core.sessions.calendar_closed`` since).
 3. Simulates every sent signal at three round-trip cost levels. M1 candles
    are read only for the M15 candles whose order of events the simulator has
    to settle, one request per candle, paced, and kept in ``data/``.
@@ -308,7 +308,8 @@ def replay_history(
     closed_hours: Callable[[float], bool] = probably_closed,
     progress: Callable[[int, int], None] | None = None,
 ) -> tuple[list[SentSignal], Counter[str]]:
-    """The current rule's decisions for every closed candle, as the live feed makes them.
+    """The current rule's decisions for every closed candle, as the live feed made them until 2026-12-17
+    (market hours by ``probably_closed``; see the module docstring).
 
     Each candle is decided by ``filters.replay`` on the ``window`` closed
     candles up to it, with the last signal sent before it as ``previous``.
@@ -445,7 +446,8 @@ def summer_hour_missed(seconds: float) -> bool:
     daily break is 21:00-22:00 UTC and the Friday close 21:00 UTC, one hour
     earlier, so 21:00-22:00 UTC Monday to Friday is missed. (The opposite
     error, 22:00-23:00 UTC counted as closed although usually open, only
-    loses signals.) A note for the report; the live rule is not changed here.
+    loses signals.) A note for the report; since 2026-12-17 the live filter uses
+    ``core.sessions.calendar_closed``, which knows US summer time and holidays.
     """
     days, rest = divmod(int(seconds), 86400)
     weekday = (days + 3) % 7  # Monday is 0; 1970-01-01 was a Thursday
@@ -1109,8 +1111,8 @@ def build_report(run: Run, notes: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         f"summer time, 21:00-22:00 UTC on a weekday is usually closed, but the rule and this view count it as "
         f"open: {sent_in_summer_hour} of the {len(run.signals)} sent signals were sent in such an hour. With "
         f"those hours also counted as closed, this view would keep {kept_summer_aware} records instead of "
-        f"{sum(run.open_path)} (not tabled here). A summer-time-aware market-hours rule is a change of its own: it "
-        "would change the live rule's decisions and needs a new replay.\n\n"
+        f"{sum(run.open_path)} (not tabled here). A summer-time-aware market-hours rule is a change of its own: the "
+        "live filter has used one since 2026-12-17 (`core.sessions.calendar_closed`); this replay keeps the old rule.\n\n"
         f"Records kept: {sum(run.open_path)} of {len(run.signals)} signals.\n\n"
     )
     parts.append(section(run, "Whole period, open hours only", open_only))

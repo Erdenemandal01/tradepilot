@@ -87,3 +87,10 @@ rows, _ = multiframe.replay(prepared, now=end, checkpoint={"at": start - 60},
                             can_enter=lambda at: start <= at < end, cost_usd=0.30)
 print(metrics([row for row in rows if row["timeframe"] == "M30"]))
 ```
+
+---
+
+Тэмдэглэл (2026-12-17): энэ тайлангийн тоо зах зээлийн цагийн хуучин дүрмээр (`pricecheck.probably_closed`: UTC-ийн
+тогтмол цаг, жилийн турш АНУ-ын өвлийн цаг, баяргүй) гарсан. 2026-12-17-ноос `core/multiframe` нь
+`core.sessions.calendar_closed`-ийг (АНУ-ын зуны цаг, баярын хуваарьтай) ашигладаг тул дээрх тушаалыг дахин
+ажиллуулбал өдрийн завсарлага, зуны цаг, баярын цагт таарсан мөрүүд өөр гарч болно (docs/WEB.md "Market hours").

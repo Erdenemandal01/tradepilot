@@ -22,7 +22,7 @@ ANALYSIS_PARTS = (
     "ANALYSIS_PROB_NONE", "ANALYSIS_NO_SKILL", "ANALYSIS_WINDOW_ENDED", "ANALYSIS_REACHED", "ANALYSIS_NO_PRICE", "ANALYSIS_FAR_X", "ANALYSIS_FAR_NOTE", "STRUCTURE_WORDS", "STRUCTURE_BRIEF", "UNSUPPORTED_BRIEF", "ZONE_SIDE_WORDS", "ZONE_STATE_WORDS", "ANALYSIS_FEED_WORDS", "ZONE_COLOR",
     "analysisJob", "analysisChart", "wantsAnalysis", "analysisAnswer", "takeAnalysis", "analysisRowOf", "zoneOk",
     "zoneKey", "zoneRangeText", "targetOk", "targetProb", "probText", "analysisStale", "analysisSourceText",
-    "analysisFreshAt", "analysisMetaText", "analysisBox", "analysisStatusNode", "analysisNearTf", "analysisNearNode", "analysisTopNode",
+    "analysisFreshAt", "analysisHolidayText", "analysisMetaText", "analysisBox", "analysisStatusNode", "analysisNearTf", "analysisNearNode", "analysisTopNode",
     "zoneCellNode", "structureReason", "structureBrief", "analysisTableNode", "analysisSetEnded", "analysisTargetsNodes", "analysisSkillText", "analysisRecordNodes", "analysisFocusKey",
     "restoreAnalysisFocus", "analysisViewKeys", "renderAnalysis", "renderAnalysisBody", "renderAnalysisWindow", "sameTargetSet", "chooseAnalysisWindow",
     "planAnalysisCatchup", "tickAnalysis", "onAnalysisRowPick", "pickAnalysisRow", "analysisRowWhat", "analysisRowMessage", "analysisHighlight",

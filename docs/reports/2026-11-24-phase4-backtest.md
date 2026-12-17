@@ -438,3 +438,8 @@ The earlier report (compare_rules, 2026-11-23, 'Симуляц') filled a limit 
 - Phase 4 'done when' (PLAN 8): engine tests pass (`backend/tests/test_backtest.py`: SL first when a candle touches both, no future candles used), and this M15 report exists.
 
 Past results do not prove future profit. Not financial advice.
+
+---
+
+Note (2026-12-17): the live filter now uses `core.sessions.calendar_closed` (US summer time and gold's holidays); this
+report describes the rule of 2026-11-24 (`pricecheck.probably_closed`). See docs/WEB.md "Market hours".

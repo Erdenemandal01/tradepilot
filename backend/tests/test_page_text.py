@@ -2692,3 +2692,39 @@ console.log(JSON.stringify({
     # chance) and about half of them in the strip a doubled window adds.
     assert got["inside"] is True and got["atEdge"] <= 15 and 140 <= got["newStrip"] <= 260
     assert 0.9 <= got["density"] <= 1.1 and got["moved"] == 0  # spreading twice gave 1.68
+
+
+def test_the_card_names_the_holiday_the_market_is_closed_for_in_node(tmp_path):
+    script = (
+        "function isNum(v) { return typeof v === 'number' && Number.isFinite(v); }\n"
+        "function estimatedNow() { return 0; }\n"
+        "function fmtStamp(t) { return 'T' + t; }\n"
+        + js_parts("HOLIDAY_WORDS", "holidayWords")
+        + "console.log(JSON.stringify({\n"
+        "  closed: holidayWords({code: 'christmas', kind: 'closed', date: '2026-12-25', reopens_at: 5}),\n"
+        "  early: holidayWords({code: 'christmas_eve', kind: 'early_close', date: '2026-12-24', reopens_at: null}),\n"
+        "  unknown: holidayWords({code: 'boxing_day', kind: 'closed'}),\n"
+        "  none: holidayWords(null),\n"
+        "}));\n"
+    )
+    got = run_node(tmp_path, "holiday.js", script)
+    assert got["closed"] == (
+        "Баяр: Христийн мэндэлсний баяр. Алтны зах өдөржин хаалттай байж магадгүй (CME-ийн хуваариар; брокерын "
+        "хуваарь өөр байж болно), T5-д нээгдэх төлөвтэй. Энэ үед дохио гарахгүй."
+    )
+    assert got["early"].startswith("Баяр: Христийн мэндэлсний баярын өмнөх өдөр. Алтны зах эрт хаагдсан")
+    assert "нээгдэх" not in got["early"]
+    assert got["unknown"] == "" and got["none"] == ""
+    # Every holiday the server's calendar knows has words on the page.
+    from backend.app.core import sessions
+
+    codes = {c.code for year in range(2022, 2031) for c in sessions.holidays(year)}
+    for code in codes:
+        assert f"    {code}: '" in js_part("HOLIDAY_WORDS"), code
+    assert "const holiday = closed ? holidayWords(tick.market_holiday) : '';" in APP
+    # The analysis panel says its percentages do not know holidays, while the market is closed for one.
+    assert "analysisMetaText(data, now) + analysisHolidayText(state.tick)" in APP
+    caveat = run_node(tmp_path, "caveat.js", js_part("analysisHolidayText") + (
+        "console.log(JSON.stringify([analysisHolidayText({market_holiday: {code: 'christmas'}}), "
+        "analysisHolidayText({market_holiday: null}), analysisHolidayText(null)]));\n"))
+    assert caveat[0].startswith(" · Баярын хуваарь") and caveat[1:] == ["", ""]

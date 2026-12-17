@@ -12,7 +12,7 @@ from backend.app.core import candles as cd
 from backend.app.core import signal as sg
 from backend.app.core import simulate as sim
 from backend.app.core import structure
-from backend.app.core.pricecheck import probably_closed
+from backend.app.core.sessions import calendar_closed as market_closed  # the live filter's rule (2026-12-17)
 
 ENTRY_TIMEFRAMES = ("M1", "M5", "M15", "M30")
 TREND_TIMEFRAMES = ("H1", "H4")
@@ -89,7 +89,7 @@ class ScoredFrame:
             return []
         for at, score in self.table["score"].items():
             side = _five_vote_side(score)
-            if side and probably_closed(at):
+            if side and market_closed(at):
                 side = None
             if side and side != previous:
                 events.append({"timeframe": self.timeframe, "side": side, "candle_time": int(at) - self.step,
@@ -273,7 +273,7 @@ def replay(
                     continue
                 score = frame.score_at(at)
                 side = _five_vote_side(score)
-                context = _context(frames, at, side, frame.step) if side and not probably_closed(at) else None
+                context = _context(frames, at, side, frame.step) if side and not market_closed(at) else None
                 if context is None or (can_enter is not None and not can_enter(at)):
                     episodes.pop(tf, None)
                     continue
