@@ -413,9 +413,10 @@ process.stdout.write(JSON.stringify([status('M30',{H1:'stale'}),status('M30',{H4
 
 
 def test_signal_status_keeps_the_last_dated_confirmation_during_waits_and_feed_errors(tmp_path):
-    script = js_parts("ENTRY_INTERVALS", "SIGNAL_INTERVALS", "signalDescription", "renderPositionStatus",
-                      "renderChartSignalStatus") + SIGNAL_DOM + """
+    script = js_parts("ENTRY_INTERVALS", "SIGNAL_INTERVALS", "isNum", "STEP", "STRIP_FRESH_CANDLES", "agoShort",
+                      "agoLong", "signalDescription", "renderPositionStatus", "renderChartSignalStatus") + SIGNAL_DOM + """
 const at=1800000000, chart={tf:'M15'}, panels={positions:{error:null}}, state={source:{name:'binance',symbol:'XAUUSDT'}};
+const nowSeconds=()=>at+30;
 let data=null, positionsOn=false, zone='UTC';
 const currentPositionData=()=>data, chartPositionData=()=>data;
 const panelErrorText=()=>'error', staleWords=()=>'stale', fmtDateTime=t=>zone+'@'+t, tzText=()=>zone;
@@ -461,8 +462,10 @@ process.stdout.write(JSON.stringify({loading,error,warming,empty,off,active,move
 def test_six_signal_buttons_switch_intervals_and_clear_old_feed_directions(tmp_path):
     script = SIGNAL_RESPONSE + js_parts("ENTRY_INTERVALS", "SIGNAL_INTERVALS", "isNum", "STEP", "readChartSignals",
         "chartSignalFeedStatus", "readSignalOverview", "takePositions", "currentPositionData", "resetPositionFeed",
-        "signalDescription", "renderChartSignalStatus", "handleSignalPick") + SIGNAL_DOM + """
+        "STRIP_FRESH_CANDLES", "agoShort", "agoLong", "signalDescription", "renderChartSignalStatus",
+        "handleSignalPick") + SIGNAL_DOM + """
 const at=1800000000, feed={source:'binance',symbol:'XAUUSDT',timeframe:'M1'};
+const nowSeconds=()=>at+9*3600+600; // 9 h 10 min after every confirmation of this test
 const state={source:{name:feed.source,symbol:feed.symbol}}, chart={tf:'M1'}, panels={positions:{seq:0}};
 const feedMismatch=()=>false, rowFeedProblem=()=>false, fmtDateTime=t=>String(t), tzText=()=>'UTC';
 const staleWords=()=>'stale',panelErrorText=()=>'error';
@@ -477,7 +480,8 @@ takePositions(response,'M1');
 function read() {
   renderChartSignalStatus();
   return buttons.map(button=>({tf:button.dataset.signalTf, word:button.querySelector('strong').textContent,
-    side:button.dataset.side || '', title:button.title, pressed:button.getAttribute('aria-pressed')}));
+    side:button.dataset.side || '', title:button.title, pressed:button.getAttribute('aria-pressed'),
+    age:button.dataset.age || ''}));
 }
 const healthy=read();
 Object.assign(m30,{ready:false,reason:'stale'}); takePositions(response,'M1');
@@ -494,8 +498,12 @@ process.stdout.write(JSON.stringify({healthy,initial,picked,selected,detail,fore
     got = run_node(tmp_path, "signal_overview.js", script)
     assert [item["tf"] for item in got["initial"]] == ["M1", "M5", "M15", "M30", "H1", "H4"]
     # Changed on purpose (2026-12-16): outside selective mode a button names a 5/5 study result, «5/5 BUY».
-    assert [item["word"] for item in got["healthy"]] == ["5/5 BUY", "5/5 SELL", "Хүлээж байна", "Хүлээж байна",
-                                                         "5/5 SELL", "5/5 BUY"]
+    # Changed on purpose (2026-12-17): with its age, faded once older than 4 candles of its interval (all of
+    # them here, 9 h on: H4 is 4 × 4 h = 16 h, so not yet).
+    assert [item["word"] for item in got["healthy"]] == ["5/5 BUY · 9 цаг", "5/5 SELL · 9 цаг", "Хүлээж байна",
+                                                         "Хүлээж байна", "5/5 SELL · 9 цаг", "5/5 BUY · 9 цаг"]
+    assert [item["age"] for item in got["healthy"]] == ["old", "old", "", "", "old", ""]
+    assert "(9 цагийн өмнө)" in got["healthy"][0]["title"]
     # The stale M30 blocks lower entries, while H1/H4 retain their own trend observations.
     assert all(item["side"] == "" for item in got["initial"][:4])
     assert all("Хоцорсон" in item["word"] for item in got["initial"][:4])

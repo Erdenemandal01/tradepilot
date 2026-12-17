@@ -198,9 +198,21 @@ process.stdout.write(JSON.stringify(out));
                                ["Симуляц SELL · Орсон бүс 105.00–106.00", "Сим. SELL"]]
 
 
+def test_the_age_words_in_node(tmp_path):
+    script = js_parts("agoShort", "agoLong") + """
+const cases = [20, 35 * 60, 9 * 3600 + 59 * 60, 47 * 3600, 50 * 3600, 3 * 86400];
+process.stdout.write(JSON.stringify(cases.map(s => [agoShort(s), agoLong(s)])));
+"""
+    assert run_node(tmp_path, "ages.js", script) == [
+        ["1 мин", "1 минутын өмнө"], ["35 мин", "35 минутын өмнө"], ["9 цаг", "9 цагийн өмнө"],
+        ["47 цаг", "47 цагийн өмнө"], ["2 өдөр", "2 өдрийн өмнө"], ["3 өдөр", "3 өдрийн өмнө"],
+    ]
+    assert "button.dataset.age = view.old ? 'old' : '';" in js_part("renderChartSignalStatus")
+
+
 def test_the_study_status_lines_say_5_5_and_not_a_signal():
     words = js_part("signalDescription")
     assert "'5/5 ' + latest.side + ' (дохио биш)'" in words and "'Чиглэлийн 5/5 шинжилгээ'" in words
-    assert "latest && '5/5 ' + latest.side" in words and "дохио хүлээж" not in words
+    assert "'5/5 ' + latest.side + (age === null ? '' : ' · ' + agoShort(age))" in words and "дохио хүлээж" not in words
     selection = js_part("renderDirectionSelection")
     assert "selectiveMode() ? 'Шүүсэн дохио' : 'Шүүсэн 5/5 (дохио биш)'" in selection

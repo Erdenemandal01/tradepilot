@@ -9525,15 +9525,38 @@
       detail: item === detail }));
   }
 
+  // A 5/5 confirmation older than this many candles of its interval is drawn faded (2026-12-17, the owner's request).
+  const STRIP_FRESH_CANDLES = 4;
+
+  /* How long ago, short, for a strip button: «35 мин», «9 цаг», «2 өдөр». */
+  function agoShort(seconds) {
+    const s = Math.max(0, seconds);
+    if (s < 3600) return Math.max(1, Math.floor(s / 60)) + ' мин';
+    if (s < 48 * 3600) return Math.floor(s / 3600) + ' цаг';
+    return Math.floor(s / 86400) + ' өдөр';
+  }
+
+  /* The same in words: «35 минутын өмнө», «9 цагийн өмнө», «2 өдрийн өмнө». */
+  function agoLong(seconds) {
+    const s = Math.max(0, seconds);
+    if (s < 3600) return Math.max(1, Math.floor(s / 60)) + ' минутын өмнө';
+    if (s < 48 * 3600) return Math.floor(s / 3600) + ' цагийн өмнө';
+    return Math.floor(s / 86400) + ' өдрийн өмнө';
+  }
+
   /*
    * The 5/5 study's latest confirmation on an interval, outside selective mode: a study, never an announced signal,
-   * and worded so (2026-12-16): «M15 · 5/5 BUY (дохио биш) · time», badge «5/5 BUY».
+   * and worded so (2026-12-16): «M15 · 5/5 BUY (дохио биш) · time (9 цагийн өмнө)», badge «5/5 BUY · 9 цаг». It is the
+   * last time the five checks agreed, not the market now: its age is always shown, and `old` (faded) once it is
+   * older than STRIP_FRESH_CANDLES candles of its interval (2026-12-17).
    */
   function signalDescription(tf, latest, status, job) {
     const parts = [tf];
     if (!ENTRY_INTERVALS.includes(tf)) parts.push('Чиглэлийн 5/5 шинжилгээ');
+    const age = latest && isNum(latest.signal_time) ? Math.max(0, nowSeconds() - latest.signal_time) : null;
     if (latest) {
-      parts.push('5/5 ' + latest.side + ' (дохио биш)', fmtDateTime(latest.signal_time) + ' ' + tzText());
+      parts.push('5/5 ' + latest.side + ' (дохио биш)', fmtDateTime(latest.signal_time) + ' ' + tzText() +
+        (age === null ? '' : ' (' + agoLong(age) + ')'));
       if (latest.origin === 'legacy_m15') parts.push('өмнөх M15 дүрэм');
     }
     let badge = '', side = '';
@@ -9554,7 +9577,9 @@
     } else {
       side = latest.side;
     }
-    return {words: parts.join(' · '), badge: [latest && '5/5 ' + latest.side, badge].filter(Boolean).join(' · '), side};
+    const old = age !== null && isNum(STEP[tf]) && age > STRIP_FRESH_CANDLES * STEP[tf];
+    const named = latest ? '5/5 ' + latest.side + (age === null ? '' : ' · ' + agoShort(age)) : '';
+    return {words: parts.join(' · '), badge: [named, badge].filter(Boolean).join(' · '), side, old};
   }
 
   function renderDirectionSelection() {
@@ -9649,6 +9674,7 @@
       if (button) {
         setText(button.querySelector('strong'), view.badge);
         button.dataset.side = view.side;
+        button.dataset.age = view.old ? 'old' : ''; // faded: an old confirmation, not the market now
         button.dataset.bias = view.bias || '';
         button.setAttribute('aria-pressed', String(picked));
         button.setAttribute('aria-label', view.words);

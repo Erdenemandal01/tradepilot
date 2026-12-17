@@ -1961,6 +1961,8 @@ button {
 .chart-signal-strip button[data-side="BUY"] strong { color: var(--up); }
 .chart-signal-strip button[data-side="SELL"] strong { color: var(--down); }
 .chart-signal-strip button:disabled { opacity: .65; cursor: default; }
+/* An old 5/5 confirmation (older than 4 candles of its interval): faded, so that it is not read as the market now. */
+.chart-signal-strip button[data-age="old"] strong { opacity: .5; }
 
 .chart-signal-status {
   margin: 0;
