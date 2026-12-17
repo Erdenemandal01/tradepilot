@@ -107,26 +107,30 @@
     newsAll: 'tradepilot.news.all', // '1': the calendar card lists every currency, not USD only
     digest: 'tradepilot.news.digest', // '1': the «AI мэдээний нэгтгэл» fold on «Календарь» is open (closed by default)
   };
-  const MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace';
-  // The chart's colours (the canvas cannot read the stylesheet's variables): the navy and blue palette
-  // of 2026-12-14 (styles.css :root). Blue is the accent and an old signal's focus lines; purple is the
-  // experimental forecast only, so the two can never be taken for each other.
+  // The chart's words and numbers: sans letters like the page's, as on the design board of 2026-12-17 (a monospace face
+  // before). A canvas cannot ask for even-width figures, so only faces whose figures are even by default are named
+  // (not the Apple system font, whose figures are not): the price label's width stays put as its countdown runs.
+  const MONO = '"Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+  // The chart's colours (the canvas cannot read the stylesheet's variables): the gold glass palette of 2026-12-17
+  // («Алтан шил», styles.css :root). The gold is the page's accent; an old signal's focus lines stay blue, apart from
+  // the gold and from the swing lines' amber; purple is the experimental forecast only, so none can be taken for another.
   const COLOR = {
-    card: '#0d1422',
-    raised: '#18223a',
-    border: '#26324a',
-    grid: '#1a2540',
-    dim: '#8b98ae',
-    muted: '#9aa7bd', // the newest close's price line: quieter than the signal's own levels
-    accent: '#8fb0ff',
-    zone: '#f1f5fb', // the current signal's entry zone (white: blue is taken by the focus lines)
+    card: '#1c140b',
+    raised: '#2a1f13',
+    border: '#3a2d1e',
+    grid: '#261c11',
+    dim: '#ae9e85',
+    muted: '#b9aa92', // the newest close's price line: quieter than the signal's own levels; a step darker than the
+    // page's --muted, so it stays apart from the liquidity lines' sand (test_page_smc)
+    accent: '#f0d4a4',
+    zone: '#f7f0e4', // the current signal's entry zone (warm white: blue is taken by the focus lines)
     up: '#32c8ac',
     down: '#f47787',
     upSoft: 'rgba(50, 200, 172, 0.16)', // the body of a candle that is still forming
     downSoft: 'rgba(244, 119, 135, 0.16)',
-    page: '#070b14',
+    page: '#100b06',
     warn: '#FBBF24',
-    // An old signal's levels (a history or outcomes row clicked): blue, never purple (the forecast).
+    // An old signal's levels (a history or outcomes row clicked): blue, never purple (the forecast), never the gold.
     history: '#8fb0ff',
     historyTp: 'rgba(50, 200, 172, 0.75)',
     historySl: 'rgba(244, 119, 135, 0.75)',
@@ -11444,7 +11448,7 @@
    *   only: on longer candles a 3 or 4 hour window is less than a candle.
    * - One series primitive draws them on the canvas (no element, no inline style): kill zones, FVGs and order blocks
    *   under the candles; BOS / CHoCH lines, liquidity lines and sweep marks over them. Colours of their own, apart
-   *   from the candles (teal / rose), the analysis zones, the purple forecast, EMA red / blue, the accent blue and the swing
+   *   from the candles (teal / rose), the analysis zones, the purple forecast, EMA red / blue, the history blue and the swing
    *   lines' amber by a perceptual distance (SMC_COLOR); order blocks are hatched and outlined, never a flat fill like
    *   the zones'. Up to SMC_MAX of each kind a frame, the newest by known_at.
    * - A failure costs the layers only: every part runs under safe(), the primitive draws under try / catch.
@@ -11474,7 +11478,7 @@
   const KILL_ZONE_WORDS = { asian: 'Ази', london: 'Лондон', new_york: 'Нью-Йорк' };
   // The layers on the canvas. Sky blue and magenta for bullish / bearish (order blocks, BOS / CHoCH): at least 15 apart
   // in CIEDE2000 from the candles' teal / rose and the analysis zones in them, the history TP / SL lines, EMA red /
-  // blue, the purple forecast, the accent blue, amber, orange and white, measured as drawn over the page background
+  // blue, the purple forecast, the history blue, amber, orange and white, measured as drawn over the page background
   // (test_page_smc). An order block is hatched (hatch) and outlined (line), never a flat fill like a zone's; broken,
   // both faint. Grey tints for the gaps, sand for liquidity, a faint grey for the kill zones.
   const SMC_COLOR = {
@@ -14623,16 +14627,20 @@
     }
   }
 
-  /* «Хөдөлгөөнт дэвсгэр» (2026-12-14, the owner's request from a reference video): blue points drift over the glass
-     window and the ones close to each other are joined by thin lines; the mouse joins the points near it and draws
-     them in a little. A canvas of its own (#bg-net: fixed, under the cards, aria-hidden), never data. About 30 frames
-     a second; nothing drawn while the chart is in full screen; the browser stops it while the tab is hidden. One still
-     frame when the reader asked for reduced motion. Switched off on «Тохиргоо», in this browser only. */
+  /* «Хөдөлгөөнт дэвсгэр» (2026-12-14, the owner's request from a reference video; gold since 2026-12-17 with «Алтан
+     шил», the owner's choice): gold points drift over the glass window and the ones close to each other are joined by
+     thin lines; the mouse joins the points near it and draws them in a little. Some points glow and every point
+     twinkles slowly, and a fine gold dust rises behind them. A canvas of its own (#bg-net: fixed, under the cards,
+     aria-hidden), never data. About 30 frames a second; nothing drawn while the chart is in full screen; the browser
+     stops it while the tab is hidden. One still frame when the reader asked for reduced motion. Switched off on
+     «Тохиргоо», in this browser only. */
   const BG_NET = {
     on: readStore(STORE.bgNet) !== '0',
     canvas: null,
     ctx: null,
     points: [],
+    dust: [],
+    halo: null, // the soft gold glow, drawn once and stamped behind the glowing points
     w: 0,
     h: 0,
     pointer: null,
@@ -14643,33 +14651,104 @@
   const BG_NET_LINK = 130; // px: two points closer than this are joined
   const BG_NET_REACH = 170; // px: the mouse joins and draws in the points this close
   const BG_NET_STEP = 1000 / 30;
-  const BG_NET_RGB = '143, 176, 255'; // the accent blue (styles.css --blue)
+  const BG_NET_RGB = '242, 193, 92'; // the lines: a richer gold than the pale accent (--gold), like the coins'
+  // The points' golds, pale to deep, so the field reads as metal catching the light, not one flat colour.
+  const BG_NET_SHADES = ['255, 228, 168', '242, 193, 92', '222, 148, 52'];
+  const BG_NET_HALO = 64; // px: the side of the glow drawn once
+
+  function bgNetHalo() {
+    const sprite = document.createElement('canvas');
+    sprite.width = BG_NET_HALO;
+    sprite.height = BG_NET_HALO;
+    const g = typeof sprite.getContext === 'function' ? sprite.getContext('2d') : null;
+    if (!g) {
+      return null;
+    }
+    const half = BG_NET_HALO / 2;
+    const fade = g.createRadialGradient(half, half, 0, half, half, half);
+    fade.addColorStop(0, 'rgba(255, 224, 156, 0.45)');
+    fade.addColorStop(0.32, 'rgba(242, 178, 76, 0.16)');
+    fade.addColorStop(1, 'rgba(242, 178, 76, 0)');
+    g.fillStyle = fade;
+    g.fillRect(0, 0, BG_NET_HALO, BG_NET_HALO);
+    return sprite;
+  }
+
+  // A grain of the dust: anywhere at the start, later from just under the bottom edge.
+  function bgNetMote(w, h, anywhere) {
+    return {
+      x: Math.random() * w,
+      y: anywhere ? Math.random() * h : h + 4,
+      r: 0.4 + Math.random() * 0.8,
+      rise: 0.12 + Math.random() * 0.3, // px a frame
+      phase: Math.random() * Math.PI * 2,
+      pace: 0.0006 + Math.random() * 0.0012, // radians a millisecond: the twinkle and the sway
+    };
+  }
+
+  const BG_NET_GROW = 120; // px: a window that grew less than this (a phone's address bar) moves nothing in
+  // After a resize, for a point or grain that was there before: outside the new size it gets a new spot; when the
+  // window grew by BG_NET_GROW or more, a share of them moves into the new strip, so the field stays even (the new ones
+  // are placed over the whole new size). A smaller growth moves nothing; the drift and the rising dust fill the strip.
+  function bgNetSpread(item, w, h, oldW, oldH, below) {
+    if (item.x > w || item.y > h + below) {
+      item.x = Math.random() * w;
+      item.y = Math.random() * h;
+      return;
+    }
+    if (oldW > 0 && w - oldW >= BG_NET_GROW && Math.random() < 1 - oldW / w) {
+      item.x = oldW + Math.random() * (w - oldW);
+    }
+    if (oldH > 0 && h - oldH >= BG_NET_GROW && Math.random() < 1 - oldH / h) {
+      item.y = oldH + Math.random() * (h - oldH);
+    }
+  }
 
   function bgNetSize() {
     const net = BG_NET;
     const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
+    const oldW = net.w;
+    const oldH = net.h;
     net.w = w;
     net.h = h;
     net.canvas.width = Math.round(w * ratio);
     net.canvas.height = Math.round(h * ratio);
     net.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    // The ones there before are spread first; the new ones are placed over the whole new size.
+    net.points.forEach(function (p) {
+      bgNetSpread(p, w, h, oldW, oldH, 0);
+    });
+    net.dust.forEach(function (m) {
+      bgNetSpread(m, w, h, oldW, oldH, 4);
+    });
     const want = Math.max(28, Math.min(110, Math.round((w * h) / 12500)));
     while (net.points.length < want) {
+      const glows = Math.random() < 0.2;
       net.points.push({
         x: Math.random() * w,
         y: Math.random() * h,
         vx: (Math.random() - 0.5) * 0.4,
         vy: (Math.random() - 0.5) * 0.4,
-        r: 1 + Math.random() * 1.3,
+        r: glows ? 1.7 + Math.random() * 1.1 : 0.9 + Math.random() * 1.1,
+        glows: glows,
+        shade: BG_NET_SHADES[Math.floor(Math.random() * BG_NET_SHADES.length)],
+        phase: Math.random() * Math.PI * 2,
+        pace: 0.0008 + Math.random() * 0.0016, // one twinkle every 2 to 8 seconds
       });
     }
     net.points.length = want;
-    net.points.forEach(function (p) {
-      p.x = Math.min(p.x, w);
-      p.y = Math.min(p.y, h);
-    });
+    const motes = Math.max(24, Math.min(120, Math.round((w * h) / 14000)));
+    while (net.dust.length < motes) {
+      net.dust.push(bgNetMote(w, h, true));
+    }
+    net.dust.length = motes;
+  }
+
+  // How bright a point or a grain is at this moment: 0.1 to 1, slowly; still frames use the moment 0.
+  function bgNetTwinkle(item, now) {
+    return 0.55 + 0.45 * Math.sin(item.phase + now * item.pace);
   }
 
   function bgNetMove(p) {
@@ -14703,14 +14782,33 @@
     }
   }
 
-  function bgNetDraw(move) {
+  // The dust rises and sways; a grain that leaves the top comes back from below somewhere else.
+  function bgNetRise(m, now) {
+    m.y -= m.rise;
+    m.x += Math.sin(m.phase + now * m.pace) * 0.18;
+    if (m.y < -4) {
+      Object.assign(m, bgNetMote(BG_NET.w, BG_NET.h, false));
+    }
+  }
+
+  function bgNetDraw(move, now) {
     const net = BG_NET;
     const ctx = net.ctx;
     const pts = net.points;
+    const at = move ? now : 0;
     ctx.clearRect(0, 0, net.w, net.h);
     if (move) {
       pts.forEach(bgNetMove);
+      net.dust.forEach(function (m) {
+        bgNetRise(m, at);
+      });
     }
+    net.dust.forEach(function (m) {
+      ctx.fillStyle = 'rgba(' + BG_NET_SHADES[0] + ', ' + (0.12 + 0.38 * bgNetTwinkle(m, at)).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
     ctx.lineWidth = 0.7;
     for (let i = 0; i < pts.length; i += 1) {
       for (let j = i + 1; j < pts.length; j += 1) {
@@ -14718,7 +14816,7 @@
         const dy = pts[i].y - pts[j].y;
         const d = Math.sqrt(dx * dx + dy * dy);
         if (d < BG_NET_LINK) {
-          ctx.strokeStyle = 'rgba(' + BG_NET_RGB + ', ' + ((1 - d / BG_NET_LINK) * 0.38).toFixed(3) + ')';
+          ctx.strokeStyle = 'rgba(' + BG_NET_RGB + ', ' + ((1 - d / BG_NET_LINK) * 0.34).toFixed(3) + ')';
           ctx.beginPath();
           ctx.moveTo(pts[i].x, pts[i].y);
           ctx.lineTo(pts[j].x, pts[j].y);
@@ -14731,7 +14829,7 @@
       pts.forEach(function (p) {
         const d = Math.sqrt((ptr.x - p.x) * (ptr.x - p.x) + (ptr.y - p.y) * (ptr.y - p.y));
         if (d < BG_NET_REACH) {
-          ctx.strokeStyle = 'rgba(' + BG_NET_RGB + ', ' + ((1 - d / BG_NET_REACH) * 0.55).toFixed(3) + ')';
+          ctx.strokeStyle = 'rgba(' + BG_NET_RGB + ', ' + ((1 - d / BG_NET_REACH) * 0.5).toFixed(3) + ')';
           ctx.beginPath();
           ctx.moveTo(ptr.x, ptr.y);
           ctx.lineTo(p.x, p.y);
@@ -14739,8 +14837,20 @@
         }
       });
     }
-    ctx.fillStyle = 'rgba(' + BG_NET_RGB + ', 0.85)';
+    if (net.halo) {
+      ctx.globalCompositeOperation = 'lighter'; // glows add up like light
+      pts.forEach(function (p) {
+        if (p.glows) {
+          const side = p.r * 9;
+          ctx.globalAlpha = bgNetTwinkle(p, at) * 0.75;
+          ctx.drawImage(net.halo, p.x - side / 2, p.y - side / 2, side, side);
+        }
+      });
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+    }
     pts.forEach(function (p) {
+      ctx.fillStyle = 'rgba(' + p.shade + ', ' + (0.5 + 0.45 * bgNetTwinkle(p, at)).toFixed(3) + ')';
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
       ctx.fill();
@@ -14758,7 +14868,7 @@
       return; // nothing of the background shows behind a full-screen chart
     }
     BG_NET.last = now;
-    bgNetDraw(true);
+    bgNetDraw(true, now);
   }
 
   function renderBgNetButton() {
@@ -14804,6 +14914,7 @@
     if (ctx && typeof window.requestAnimationFrame === 'function') {
       BG_NET.canvas = canvas;
       BG_NET.ctx = ctx;
+      BG_NET.halo = bgNetHalo();
       bgNetSize();
       window.addEventListener('resize', function () {
         bgNetSize();

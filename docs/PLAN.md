@@ -575,25 +575,29 @@ account, no trading API keys.
 The owner's requests of 2026-11-11, and his UI map of 2026-12-04 (below, "Five screens"), which
 replaces the 2026-11-11 layout and look. Not yet in the Mongolian original of this plan.
 
-### Five screens (2026-12-04, current; navy and blue since 2026-12-14)
+### Five screens (2026-12-04, current; gold glass «Алтан шил» since 2026-12-17)
 
 The owner's request of 2026-12-04: check the data, then rebuild the page on his five-screen UI
 map (a clickable demo), wired to the real API and data; never copy the demo's fake data,
 scenario selector or fake SVG chart. Built 2026-12-04 (docs/WEB.md "The page's layout and
 panels").
 
-- Five hash-routed screens with a left rail (icons and words; a horizontal scrolling row under
-  860 px): #live «Шууд самбар» (default), #history «Дохионы түүх», #research «Судалгаа»,
+- Five hash-routed screens with a left rail (icons in a column of glass, each word kept for screen
+  readers and as its tooltip; a row with the words under the icons under 860 px): #live «Шууд самбар» (default), #history «Дохионы түүх», #research «Судалгаа»,
   #calendar «Календарь», #settings «Тохиргоо». One h1 per screen, focused on a change of screen;
   the streams and the polling keep running on every screen; one chart, whose view is kept
   while its screen is hidden; full screen with Esc and the window fallback.
-- Palette (2026-12-14, the owner's choice from reference pictures; dark green and lime before): navy
-  with a soft blue accent: --bg #070b14, --panel #0d1422, --muted #9aa7bd, --line #26324a, --blue
-  #8fb0ff (the accent), --purple #a68aff (the experimental forecast only), --red #ff9b9d, --white
-  #f1f5fb. On the chart canvas: up candles #32c8ac, down #f47787, the forecast purple dashed, an old
-  signal's focus lines blue (never purple), the current entry zone white.
-- Surfaces: glass. The whole page sits in one translucent, blurred window over a field of blue light;
-  the cards are quiet tiles in it (2026-12-14; a blurred panel per card from 2026-12-13). The key
+- Palette (2026-12-17, «Алтан шил», the owner's choice from the design canvas; navy and blue from
+  2026-12-14, dark green and lime before): warm brown-black with a pale gold accent: --bg #100b06, --panel
+  #1c140b, --muted #d2bd9f, --line #3a2d1e, --gold #f0d4a4 (the accent, apart from the warnings' amber),
+  --blue #8fb0ff (an old signal's focus lines only), --purple #a68aff (the experimental forecast only),
+  --red #ff9b9d, --white #f7f0e4. The screen on show, a pressed segment and a chosen tab take a gold fill
+  with dark words. On the chart canvas: up candles #32c8ac, down #f47787, the forecast pink dashed, an old
+  signal's focus lines blue (never purple, never gold), the current entry zone warm white.
+- Surfaces: glass, as on the design board (2026-12-17). The whole page sits in one translucent, blurred
+  window over warm light and six gold coins (gradients, no pictures); every card is frosted glass of its own
+  (one window with quiet tiles from 2026-12-14, a blurred panel per card from 2026-12-13). The rail is icons
+  in a column of glass; the page's own letters everywhere. The moving background is gold particles. The key
   numbers stand above the chart and the layer toggles sit in one fold «Давхарга» (docs/WEB.md «The
   page's layout and panels»).
 - «Шууд самбар»: the key numbers, then the big chart and the signal card; the interval («Интервал (лааны
@@ -634,7 +638,8 @@ of meaning, every page behind login).
    in a few seconds, without scrolling or clicking, on a laptop and on a phone.
 3. Look: a dark "control room" dashboard built from cards, like the reference
    image the owner shared (a stock "space habitat operations dashboard"
-   vector): deep navy background (dark green and lime since 2026-12-04), rounded cards with thin borders, a slim top
+   vector): deep navy background (dark green and lime since 2026-12-04, navy and blue since 2026-12-14, gold glass
+   since 2026-12-17), rounded cards with thin borders, a slim top
    bar with a status pill, a row of small KPI tiles, chart cards, list cards
    with coloured status pills and thin progress bars, an alerts card, small
    uppercase card labels. The owner prefers this to a pure TradingView look.

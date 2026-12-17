@@ -34,7 +34,7 @@ VIEW_ONLY = "Зөвхөн харах, дохио биш."
 # The buttons' words (and the note's names): Mongolian, the SMC term kept in brackets.
 NAMES = {"zones": "Бүс", "ob": "Захиалгын блок (OB)", "fvg": "Үнийн цоорхой (FVG)", "structure": "Бүтэц (BOS / CHoCH)",
          "liquidity": "Хөрвөх чадвар (Liquidity)", "killzones": "Идэвхтэй цаг (Kill zone)"}
-BG = "#070b14"  # --bg, the page and the chart's background (navy since 2026-12-14)
+BG = "#100b06"  # --bg, the page and the chart's background (warm brown-black since 2026-12-17, «Алтан шил»)
 
 
 def lab(rgb: tuple[float, float, float]) -> tuple[float, float, float]:
@@ -761,10 +761,11 @@ def test_the_layer_colours_are_their_own_and_readable():
     for name in ("COLOR", "FORECAST_COLOR", "EMA_COLOR", "ZONE_COLOR"):
         taken += js_part(name).lower()
     others = set(re.findall(r"#[0-9a-f]{6}", taken)) | set(re.findall(r"rgba?\((\d+, \d+, \d+)", taken))
-    # Apart from the candles (teal / rose), the zones, the pink forecast, EMA red / blue, blue accent, the entry zone's
-    # white and the swing lines' amber and orange (all in COLOR), and the CSS rose (--red).
+    # Apart from the candles (teal / rose), the zones, the pink forecast, EMA red / blue, the gold accent, the blue
+    # focus lines, the entry zone's white and the swing lines' amber and orange (all in COLOR), and the CSS rose (--red).
     assert ours and not ours & others, ours & others
-    for value in ("#ff9b9d", "255, 155, 157", "#a68aff", "#ffa0dd", "#e53935", "#4d7cff", "#8fb0ff", "#fbbf24", "#fb923c"):
+    for value in ("#ff9b9d", "255, 155, 157", "#a68aff", "#ffa0dd", "#e53935", "#4d7cff", "#8fb0ff", "#fbbf24", "#fb923c",
+                  "#f0d4a4", "240, 212, 164"):
         assert value not in smc, value
     # The stylesheet's keys use the canvas colours.
     root = CSS[CSS.index(":root {"):CSS.index("\n}\n", CSS.index(":root {"))]
@@ -773,7 +774,7 @@ def test_the_layer_colours_are_their_own_and_readable():
         assert f"  {var}: {value};" in root and value in smc, var
     # Every word drawn on the canvas stays readable on the page background and the card.
     for text in ("#33ccff", "#f040d0", "#90a4ae", "#bcaaa4", "#e2c07d", "#9fb3ad"):
-        assert contrast(text, "#070b14") >= 4.5 and contrast(text, "#0d1422") >= 4.0, text
+        assert contrast(text, BG) >= 4.5 and contrast(text, "#1c140b") >= 4.0, text  # --bg and --panel
 
 
 def test_order_blocks_and_breaks_look_apart_from_the_zones_candles_and_other_lines_not_only_by_their_strings():
@@ -799,12 +800,14 @@ def test_order_blocks_and_breaks_look_apart_from_the_zones_candles_and_other_lin
     # Solid colours a bullish / bearish mark (an OB's words, a BOS / CHoCH line and label) could be taken for.
     solid = {"up candle": color["up"], "down candle": color["down"], "zone words ↑": zone["bullish"]["text"],
              "zone words ↓": zone["bearish"]["text"], "EMA 50": ema["fast"], "EMA 100": ema["slow"],
-             "forecast": forecast["line"], "accent": color["accent"], "amber": color["warn"].lower(), "orange": color["invalidate"].lower(),
+             "forecast": forecast["line"], "accent": color["accent"], "history": color["history"],
+             "amber": color["warn"].lower(), "orange": color["invalidate"].lower(),
              "entry zone": color["zone"], "CSS rose": "#ff9b9d", "FVG ↑": smc["fvgBullish"]["text"], "FVG ↓": smc["fvgBearish"]["text"],
              "liquidity": smc["liquidity"]}
     # What an order block's outline could be taken for: the zones' edges, the history TP / SL lines, the candles.
     edges = {"zone edge ↑": zone["bullish"]["line"], "zone edge ↓": zone["bearish"]["line"], "history TP": color["historyTp"],
-             "history SL": color["historySl"], "up candle": color["up"], "down candle": color["down"]}
+             "history SL": color["historySl"], "up candle": color["up"], "down candle": color["down"],
+             "history focus line": color["history"]}
     # ... and its hatch: the zones' fills (plain, picked, broken) and the forming candles' bodies.
     fills = {f"zone {side} {kind}": zone[side][kind] for side in ("bullish", "bearish") for kind in ("fill", "hot", "faint")}
     fills.update({"forming up": color["upSoft"], "forming down": color["downSoft"]})
@@ -818,6 +821,10 @@ def test_order_blocks_and_breaks_look_apart_from_the_zones_candles_and_other_lin
                     near.append((side, what, name, round(d, 1)))
     assert near == [], near
     assert delta_e(drawn(smc["bullish"]["text"]), drawn(smc["bearish"]["text"])) >= 15
+    # The sand of the liquidity lines stays apart from the warm greys of the newest close's price line and the chart's
+    # words (closer since the gold glass of 2026-12-17: 12.8 and 14.5).
+    for grey in (color["muted"], color["dim"]):
+        assert delta_e(drawn(smc["liquidity"]), drawn(grey)) >= 10, grey
     # The page's key for an order block is hatched too (as on the canvas), never the zones' flat fill.
     ob_key = CSS[CSS.index("\n.swatch-layer-ob {"):CSS.index("\n}\n", CSS.index("\n.swatch-layer-ob {"))]
     assert ob_key.count("repeating-linear-gradient(135deg") == 2 and "border: 1px solid var(--smc-bull);" in ob_key

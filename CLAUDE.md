@@ -94,18 +94,27 @@ Signals only. Full plan: docs/PLAN.md.
   creates, flips, blocks or grades one. It is shown only from a fitted model file and always with
   its measured walk-forward record; when that record is no better than the baseline, say so.
 - Web UI text is Mongolian (Cyrillic); the term is «дохио», never «сигнал» on the page or in the server's alert and e-mail texts (backend/app/notify.py). Look and layout:
-  docs/PLAN.md section 11 «Five screens» (the owner's UI map, 2026-12-04; navy and blue since 2026-12-14) and docs/WEB.md
+  docs/PLAN.md section 11 «Five screens» (the owner's UI map, 2026-12-04; gold glass «Алтан шил» since 2026-12-17) and docs/WEB.md
   «The page's layout and panels». Screens: #live «Шууд самбар» (default), #history «Дохионы түүх», #research
   «Судалгаа», #calendar «Календарь», #settings «Тохиргоо»; a section id is never its hash name. One chart, whose
-  view is kept across screens; streams and polling run on every screen. Palette (navy and blue, 2026-12-14, the
-  owner's choice): --bg #070b14, --panel #0d1422, --blue #8fb0ff accent, --purple #a68aff for the experimental
-  forecast only; app.js COLOR repeats it for the canvas (up #32c8ac, down #f47787, history focus lines blue, never
-  purple). Surfaces are glass: one blurred window `.page::before` (z-index -1) over the fixed light field
-  `body::before` (blue, never purple); cards are quiet tiles without a blur. Never put backdrop-filter, filter,
+  view is kept across screens; streams and polling run on every screen. Palette (gold glass «Алтан шил», 2026-12-17,
+  the owner's choice from the design canvas; navy and blue before): --bg #100b06, --panel #1c140b, --gold #f0d4a4
+  accent (pale on purpose: at least 15 CIEDE2000 from the warnings' amber #FBBF24), --blue #8fb0ff for an old
+  signal's focus lines only, --purple #a68aff for the experimental forecast only; a chosen screen, segment or tab
+  takes the gold fill --chosen with dark words; app.js COLOR repeats the palette for the canvas (up #32c8ac, down
+  #f47787, history focus lines blue, never purple, never gold). Surfaces are glass, as on the design board: one
+  blurred window `.page::before` (z-index -1) over the fixed light field `body::before` (warm light, never purple)
+  and the gold coins `.gold-coins` (decorative elements, gradients, no pictures); every card is frosted glass of its
+  own (--tile over a backdrop blur; the chart card through its own `::before`, since a filter on it would contain
+  its phone menu sheet; the chart card is lifted over the cards after it, z-index 1, for its timeframe menu); the top
+  bar's status, clock and button sit in a capsule of dark glass, other words on the window get a soft dark edge. The
+  rail is icons in a column of glass (each word stays in its link, also as its tooltip; shown under the icons on a
+  phone); the page's own letters everywhere (--font-mono is the text font with even-width figures). Never put backdrop-filter, filter,
   transform or opacity on `.page` or on an ancestor of a card, and no fill on html; --bg, --panel, --page and
   --card stay solid (sticky cells, the full-screen chart); the chart canvas has no fill and shows `.chart-box`
-  (docs/WEB.md). The moving point network «Хөдөлгөөнт дэвсгэр» (`#bg-net`, app.js BG_NET) lies over the window and
-  under the cards; it is decoration only, off on «Тохиргоо», still for reduced motion.
+  (docs/WEB.md). The moving gold particles «Хөдөлгөөнт дэвсгэр» (`#bg-net`, app.js BG_NET: joined points, some
+  glowing, all twinkling, and a rising dust) lie over the window and under the cards; decoration only, a switch on
+  «Тохиргоо», still for reduced motion.
 - One build: the server reads frontend/ once at start-up (main.read_frontend) and serves it from memory with
   ?v=<build> links, <meta name="tp-build"> and /api/state "build"; another build's ?v gets 404 other_build;
   Cache-Control no-store everywhere. Restart after any page change in the order stop, check out, start. A /static

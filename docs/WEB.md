@@ -2603,7 +2603,7 @@ On the chart:
   averages of the close over the candles of whatever interval is on screen:
   EMA 50 in red #e53935 and EMA 100 in blue #4d7cff, solid, width 2 (the red
   is deeper and more saturated than the down candles' rose #f47787: contrast
-  1.58:1 against it, 4.66:1 against the navy background; blue is apart from the
+  1.58:1 against it, 4.63:1 against the warm background; blue is apart from the
   purple forecast). A view only: computed in the page from the candles
   already loaded (no request); it never creates, flips, blocks or grades a
   signal, and the live rule (M15 with the H1 filter, which already scores
@@ -2694,40 +2694,68 @@ XAUUSDT trades through the weekend). Those candles are real trades of the
 source and are drawn; the chart says so in a note while `market_closed` is
 true, and no signal is sent in those hours.
 
-## The page's layout and panels (2026-12-04: five screens; navy and blue since 2026-12-14)
+## The page's layout and panels (2026-12-04: five screens; gold glass «Алтан шил» since 2026-12-17)
 
 The owner's UI map of 2026-12-04 (a clickable demo, never copied: its fake data,
 scenario selector and SVG chart are not on the page) put the page on five
-hash-routed screens. Since 2026-12-14 (the owner's choice, from reference
-pictures) the look is dark navy with a soft blue accent (`--blue` #8fb0ff;
-dark green and lime from 2026-12-04 before) and glass: the whole page sits in
-one translucent, blurred window (`.page::before`, z-index -1) over a fixed
-field of blue light (`body::before`; never purple), and the cards are quiet
-tiles in it (`--tile`, `--tile-border`, no blur of their own). The blur is a
-layer of its own, never a filter on `.page` or on any ancestor of a card: a
-filter there would become the containing block of the chart in window full
-screen and of the timeframe menu's bottom sheet. The top bar, the rail and
-the footer are flat in the window, set off by hairlines; the screen on show
-is a lit item with a blue bar. Chosen items (a segment, a tab) are a light
-fill (`--selected`), not a solid accent. Tiles, lines and controls are plain
+hash-routed screens. Since 2026-12-17 (the owner's choice «Алтан шил» from the
+design canvas; navy and blue from 2026-12-14, dark green and lime from
+2026-12-04 before) the look is warm brown-black with a pale gold accent
+(`--gold` #f0d4a4, at least 15 CIEDE2000 from the warnings' amber #FBBF24) and
+glass, as on the design board: the whole page sits in one translucent,
+blurred window (`.page::before`, z-index -1) over a fixed field of warm light
+(`body::before`, never purple) and six gold coins (`.gold-coins`: decorative
+elements behind the window, gradients with a lit rim, no pictures; the far
+ones blurred themselves), and every card is frosted glass of its own: a warm
+tint over a dark wash (`--tile-tint`, `--tile`) over a backdrop blur
+(`--tile-blur`), a lit top edge and a soft drop. The chart card blurs through
+a layer of its own (`.chart-card::before`, the card isolated): a filter on
+the card would become the containing block of its phone menu sheet; the
+chart card sits over the cards after it (z-index 1), so its timeframe menu is
+never under them. Over a near coin (its bright stop, as the window's and the
+card's blur spread the highlight) words on a card read: white 7.6:1, the grey
+4.7:1, the dimmest grey 3.6:1, the warnings' amber 5.1:1, the candles' teal
+4.1:1; over the warm light alone 4.5:1 or more. The top bar's status pill,
+clock and «Системээс гарах» sit in one capsule of dark glass (a coin lies
+behind them); the brand, the screen titles and leads and the footer, which
+lie on the window itself, get a soft dark edge. The moving particles lie under the cards, so the cards' blur
+works while they move; switching «Хөдөлгөөнт дэвсгэр» off stops that. The
+window's blur is a layer of its own, never a filter on `.page` or on any
+ancestor of a card: a filter there would become the containing block of the
+chart in window full screen and of the timeframe menu's bottom sheet. The rail
+is the five screens as icons in a column of glass (a row on a phone); each
+word stays in its link, read by screen readers and shown as its tooltip; on a
+phone (a row under 860 px) the words show under the icons. The top bar and the
+footer are flat in the window. The screen on show, a pressed segment and a
+chosen tab take the gold fill (`--chosen`, dark words `--accent-ink`, as on
+the design; the system's highlight in Windows high contrast); the chosen
+interval chip and the open «Давхарга» fold keep a light fill (`--selected`);
+a picked row in the analysis and targets tables takes the gold tint
+(`--accent-fill`). Labels and numbers use the page's own letters with
+even-width figures, the chart's words sans letters whose figures are even by
+default (no monospace face since 2026-12-17). The old signals' focus
+lines stay blue (`--blue`, `--history`), apart from the gold. Tiles, lines and controls are plain
 tints (`--inset`, `--raised`, `--border`); neutral chips are solid (`--chip`);
 menus, dialogs and the button over the candles take the dense fill
 (`--glass-dense`); sticky table cells and the full-screen chart stay solid
 (`--card`). The chart's canvas has no fill of its own and shows `.chart-box`,
 a dark, even well (`--glass-plot`). Where the browser cannot blur, or the
 visitor asked for less transparency (`prefers-reduced-transparency`), the
-window takes the dense fill. The login page has no window: its card carries
-the glass itself. On «Шууд самбар» the three key numbers (price, «Өнөөдрийн
+window and the cards take the dense fill. The login page has no window: its
+card carries the glass itself, over the same light and coins. On «Шууд самбар» the three key numbers (price, «Өнөөдрийн
 дохио», rule status) stand above the chart (on a phone too), and the
 chart's layer toggles («5/5 ба симуляц», the experimental layers, EMA, the six
 analysis layers) sit in one fold «Давхарга», closed by default and remembered
 in this browser (`tradepilot.chart.layersFold`); its summary counts the toggles
 that are on, and the note of each one that is on stays in view outside the
 fold. «Хөдөлгөөнт дэвсгэр» (2026-12-14, from a reference video the owner
-sent): blue points drift over the window and nearby ones are joined by thin
-lines; the mouse joins the points near it. One canvas (`#bg-net`, after
-`.page`, z-index -1) over the window and under the cards, whose denser fill
-(`--tile`) lets only a trace through; about 30 frames a second, nothing drawn
+sent; gold since 2026-12-17): gold points drift over the window and nearby
+ones are joined by thin lines; the mouse joins the points near it; about one
+point in five glows, every point twinkles slowly, and a fine gold dust rises
+behind them and comes back from below; after a resize the field is spread
+evenly again. One canvas (`#bg-net`, after
+`.page`, z-index -1) over the window and under the cards, whose glass blurs
+it; about 30 frames a second, nothing drawn
 while the chart is in full screen, one still frame for reduced motion, and a
 switch on «Тохиргоо» (`tradepilot.page.bgNet`, on by default). It never shows
 data. Everything below is drawn from the real API.
@@ -2736,8 +2764,9 @@ Shell. The top bar keeps the brand, the status pill (feed state and price age),
 the clock and «Системээс гарах»; under it two global banners: the build banner
 («Шинэ хувилбар гарсан · хуудсыг дахин ачаална уу» with a reload button when
 `/api/state` `build` differs from the page's `<meta name="tp-build">`; the page
-never reloads by itself) and the news window banner. A left rail (icons and
-words; a horizontal scrolling row under 860 px) links the screens:
+never reloads by itself) and the news window banner. A left rail (icons in a
+column of glass, each word kept for screen readers and as its tooltip; a row
+with the words under the icons under 860 px) links the screens:
 
 | Hash | Screen | What it holds |
 | --- | --- | --- |
@@ -2781,8 +2810,8 @@ row, or its time button, moves the chart to that signal unless its feed differs,
 said in words). The tiles (price, «Өнөөдрийн дохио» from the journal: today
 and announced only, rule status) stand above the chart. Chart colours (the canvas cannot read the CSS
 variables, so app.js repeats them): up candles #32c8ac, down #f47787, the
-forecast pink #ffa0dd, an old signal's focus lines blue #8fb0ff (never purple), the
-current entry zone white, «EMA 50 / 100» red #e53935 (EMA 50) and blue #4d7cff
+forecast pink #ffa0dd, an old signal's focus lines blue #8fb0ff (never purple, never the gold), the
+current entry zone warm white #f7f0e4, «EMA 50 / 100» red #e53935 (EMA 50) and blue #4d7cff
 (EMA 100), both solid (app.js `EMA_COLOR`, styles.css `--ema-fast` / `--ema-slow`); the chart layers (app.js `SMC_COLOR`, styles.css `--smc-*`): order
 blocks / BOS / CHoCH bullish #33ccff and bearish #f040d0, gaps #90a4ae / #bcaaa4, liquidity #e2c07d, kill zones
 rgba(207, 216, 220, 0.06).
