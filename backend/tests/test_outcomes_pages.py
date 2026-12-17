@@ -91,6 +91,7 @@ def test_a_cursor_walk_covers_every_row_once_newest_first_with_the_same_counts_o
     assert any(a["signal_time"] == b["signal_time"] for a, b in zip(rows, rows[1:]))  # ties exist, broken by id
     for page in pages:
         assert page["stats"] == whole["stats"] and page["stats_by_origin"] == whole["stats_by_origin"]
+        assert page["stats_by_origin_side"] == whole["stats_by_origin_side"]  # 2026-12-16: every row, whatever the page
         assert page["rows_total"] == 23 and page["shadow"] == whole["shadow"]
     for page in pages[:-1]:
         assert page["next_before"] == f"{page['rows'][-1]['signal_time']}:{page['rows'][-1]['id']}"
@@ -104,6 +105,7 @@ def test_counts_never_depend_on_the_page_for_any_filter(tmp_path):
                 whole = body(journal, period, side, origin)
                 first = body(journal, period, side, origin, limit=3)
                 assert first["stats"] == whole["stats"] and first["stats_by_origin"] == whole["stats_by_origin"]
+                assert first["stats_by_origin_side"] == whole["stats_by_origin_side"]
                 assert first["rows_total"] == whole["rows_total"] == whole["stats"]["total"] == len(whole["rows"])
                 assert first["rows"] == whole["rows"][:3]
                 assert (first["next_before"] is None) == (whole["rows_total"] <= 3)
@@ -130,6 +132,32 @@ def test_stats_by_origin_counts_each_origin_apart_and_adds_up_to_all(tmp_path):
     wins = sum(r["outcome"]["state"] == sim.WIN for r in replay_rows)
     closed = sum(r["outcome"]["state"] in sim.CLOSED_STATES for r in replay_rows)
     assert whole["stats_by_origin"]["replay"]["win_rate"] == pytest.approx(wins / closed)
+
+
+@pytest.mark.parametrize("cost", [0.3, 0.9])
+def test_each_origin_is_also_split_by_side(tmp_path, cost):
+    # 2026-12-16, the owner's request: how many of each side won and lost, still each origin apart. At the stored
+    # cost and at another one (each row re-priced from its gross R, as the counts are).
+    journal = mixed_journal(tmp_path / "signals.db")
+    for period in jr.PERIODS:
+        for side in ("all", BUY, SELL):
+            answer = jr.outcomes(journal, period, side, NOW, 8, cost, "all")
+            split = answer["stats_by_origin_side"]
+            assert list(split) == ["live", "late", "replay"]
+            assert jr.outcomes(journal, period, side, NOW, 8, cost, "announced")["stats_by_origin_side"] == split
+            for origin, sides in split.items():
+                assert list(sides) == [BUY, SELL]
+                for name in COUNT_KEYS:  # the two sides add up to the origin's own counts
+                    assert sides[BUY][name] + sides[SELL][name] == answer["stats_by_origin"][origin][name], (
+                        period, side, origin, name)
+                for one in (BUY, SELL):
+                    rows = [r for r in answer["rows"] if r["origin"] == origin and r["side"] == one]
+                    assert sides[one]["total"] == len(rows)
+                    assert sides[one]["win"] == sum(r["outcome"]["state"] == sim.WIN for r in rows)
+                    assert sides[one]["loss"] == sum(r["outcome"]["state"] == sim.LOSS for r in rows)
+                    if side != "all" and one != side:
+                        assert sides[one]["total"] == 0  # a side filter leaves the other side empty
+                    assert set(sides[one]) == set(answer["stats"])
 
 
 def test_a_row_written_between_two_pages_causes_no_duplicate_and_no_gap(tmp_path):

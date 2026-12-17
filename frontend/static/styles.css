@@ -4373,6 +4373,20 @@ html.chart-max body {
   color: var(--muted);
 }
 
+/* «BUY 40 дохио: ашигтай 12 · алдагдалтай 20 · win rate 37.5%» (2026-12-16) */
+.origin-card-side {
+  font-size: 13px;
+}
+
+.origin-card-side strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.origin-card-side .side-pair {
+  white-space: nowrap; /* a line breaks only between its parts, never between a word and its number */
+}
+
 .row-open {
   min-height: 32px;
   padding: 2px 6px;
