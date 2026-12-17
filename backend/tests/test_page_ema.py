@@ -305,9 +305,9 @@ def test_the_overlay_follows_every_candle_change_and_never_asks_or_touches_the_s
     assert re.findall(r"'(#[0-9a-fA-F]{6})'", colors) == ["#e53935", "#4d7cff"]  # nothing of the candles or forecast
     root = CSS[CSS.index(":root {"):CSS.index("\n}\n", CSS.index(":root {"))]
     assert "--ema-fast: #e53935;" in root and "--ema-slow: #4d7cff;" in root
-    # The red stays readable where the line crosses a down candle (#f47787) and on the background (#070b14).
-    assert contrast("#e53935", "#f47787") >= 1.5 and contrast("#e53935", "#070b14") >= 3.0
-    assert contrast("#4d7cff", "#070b14") >= 3.0
+    # The red stays readable where the line crosses a down candle (#f47787) and on the background (--bg #100b06).
+    assert contrast("#e53935", "#f47787") >= 1.5 and contrast("#e53935", "#100b06") >= 3.0
+    assert contrast("#4d7cff", "#100b06") >= 3.0
     palette = APP[APP.index("  const COLOR = {"):APP.index("  };", APP.index("  const COLOR = {"))].lower()
     forecast = APP[APP.index("  const FORECAST_COLOR = {"):APP.index("  };", APP.index("  const FORECAST_COLOR = {"))].lower()
     for value in ("#e53935", "#4d7cff", "229, 57, 53", "77, 124, 255"):

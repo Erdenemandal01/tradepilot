@@ -342,7 +342,7 @@ def test_the_model_line_names_the_service_that_made_the_slot_shown(tmp_path):
 
 
 # ---------------------------------------------------------------- five screens, the router, the theme
-# Five hash-routed screens with a left rail, one chart, the navy and blue palette
+# Five hash-routed screens with a left rail, one chart, the gold glass palette («Алтан шил»)
 # and one build for the page, its script and its stylesheet.
 
 ROUTES = ["live", "history", "research", "calendar", "settings"]
@@ -562,19 +562,40 @@ def test_the_chart_view_comes_back_after_its_screen_was_hidden_in_node(tmp_path)
     assert no_bars == []
 
 
-def test_the_palette_is_navy_and_blue_in_the_stylesheet_and_on_the_chart():
-    # The owner's choice of 2026-12-14, from a reference (dark green and lime from 2026-12-04 before).
+def root_values() -> dict[str, str]:
+    """The first :root block's plain values (`  --name: value;`), by name."""
     root = CSS[CSS.index(":root {"):CSS.index("\n}\n", CSS.index(":root {"))]
-    for name, value in (("--bg", "#070b14"), ("--panel", "#0d1422"), ("--muted", "#9aa7bd"), ("--line", "#26324a"),
-                        ("--blue", "#8fb0ff"), ("--purple", "#a68aff"), ("--red", "#ff9b9d"), ("--white", "#f1f5fb")):
-        assert f"  {name}: {value};" in root, name
-    assert "--accent: var(--blue);" in root and "--forecast: #ffa0dd;" in root and "--history: var(--blue);" in root
-    assert "lime" not in root and "186, 249, 26" not in CSS and "baf91a" not in CSS.lower()
-    # The canvas repeats the CSS colours. Teal and rose candles, a pink projection and blue history focus lines.
+    return dict(re.findall(r"^  (--[a-z0-9-]+): ([^;\n]+);", root, re.M))
+
+
+def color_values() -> dict[str, str]:
+    """app.js COLOR's plain string values, by key."""
     color = APP[APP.index("  const COLOR = {"):APP.index("  };", APP.index("  const COLOR = {"))]
-    for key, value in (("card", "#0d1422"), ("page", "#070b14"), ("accent", "#8fb0ff"), ("up", "#32c8ac"),
-                       ("down", "#f47787"), ("history", "#8fb0ff"), ("border", "#26324a")):
+    return dict(re.findall(r"^    (\w+): '([^']+)',", color, re.M))
+
+
+def test_the_palette_is_gold_glass_in_the_stylesheet_and_on_the_chart():
+    # The owner's choice of 2026-12-17, «Алтан шил» from the design canvas (navy and blue from 2026-12-14, dark green
+    # and lime from 2026-12-04 before).
+    root = CSS[CSS.index(":root {"):CSS.index("\n}\n", CSS.index(":root {"))]
+    for name, value in (("--bg", "#100b06"), ("--panel", "#1c140b"), ("--muted", "#d2bd9f"), ("--line", "#3a2d1e"),
+                        ("--gold", "#f0d4a4"), ("--blue", "#8fb0ff"), ("--purple", "#a68aff"), ("--red", "#ff9b9d"),
+                        ("--white", "#f7f0e4")):
+        assert f"  {name}: {value};" in root, name
+    assert "--accent: var(--gold);" in root and "--forecast: #ffa0dd;" in root and "--history: var(--blue);" in root
+    assert "lime" not in root and "186, 249, 26" not in CSS and "baf91a" not in CSS.lower()
+    # The canvas repeats the CSS colours, each the same as its variable (its greys a step darker, apart from the
+    # liquidity sand: test_page_smc). Teal and rose candles, a pink projection and blue history focus lines (apart
+    # from the gold, test below).
+    color = APP[APP.index("  const COLOR = {"):APP.index("  };", APP.index("  const COLOR = {"))]
+    for key, value in (("card", "#1c140b"), ("page", "#100b06"), ("accent", "#f0d4a4"), ("up", "#32c8ac"),
+                       ("down", "#f47787"), ("history", "#8fb0ff"), ("border", "#3a2d1e"), ("muted", "#b9aa92"),
+                       ("dim", "#ae9e85")):
         assert f"    {key}: '{value}'," in color, key
+    css, canvas = root_values(), color_values()
+    for key, name in (("card", "--panel"), ("page", "--bg"), ("accent", "--gold"), ("border", "--line"),
+                      ("raised", "--chip"), ("grid", "--grid"), ("zone", "--white"), ("history", "--blue")):
+        assert canvas[key] == css[name], (key, name)
     forecast = APP[APP.index("  const FORECAST_COLOR = {"):APP.index("  };", APP.index("  const FORECAST_COLOR = {"))]
     assert "line: '#ffa0dd'," in forecast and "FORECAST_COLOR.line" in js_part("drawZigzag")
     assert "a68aff" not in color.lower() and "166, 138, 255" not in color
@@ -582,14 +603,212 @@ def test_the_palette_is_navy_and_blue_in_the_stylesheet_and_on_the_chart():
     # The current entry zone is not blue either (blue is the focus lines): its own colour on the chart and the swatch.
     # Changed on purpose (2026-12-16): a card this run did not announce draws its zone grey (COLOR.muted).
     assert "add(card.zone_high, live ? COLOR.zone : COLOR.muted," in APP and "border-top: 2px dotted var(--zone);" in CSS
-    # The old navy, sky, pink and violet are gone from the page, its script, its stylesheet and the login page.
+    # The old navy, sky, pink and violet are gone from the page, its script, its stylesheet and the login page; so are
+    # the navy and blue of 2026-12-14 (the blue stays for the focus lines only: #8fb0ff, 143, 176, 255).
     login = (ROOT / "frontend" / "login.html").read_text(encoding="utf-8")
     icon = (ROOT / "frontend" / "static" / "favicon.svg").read_text(encoding="utf-8")
     for old in ("#0B1220", "#111A2E", "#38BDF8", "#F472B6", "#A78BFA", "#7DD3FC", "56, 189, 248", "244, 114, 182",
-                "167, 139, 250"):
+                "167, 139, 250", "#070b14", "#0d1422", "#18223a", "#1a2540", "#26324a", "#9aa7bd", "#8b98ae", "#071022",
+                "#b0c8ff", "#f1f5fb", "#34414b", "(13, 19, 33", "(8, 12, 21", "(18, 26, 44", "(2, 5, 12", "(3, 6, 13",
+                "(72, 112, 224", "(64, 120, 232", "(60, 96, 200", "(3, 10, 10"):
         for text in (PAGE, APP, CSS, login, icon):
             assert old.lower() not in text.lower(), old
-    assert '<meta name="theme-color" content="#070b14">' in PAGE and '<meta name="theme-color" content="#070b14">' in login
+    assert "#8fb0ff" not in icon.lower()  # the tab's icon is gold
+    assert "rgba(255, 255, 255" not in CSS  # every tint and edge is warm
+    blue_lines = [line.strip().split(":")[0] for line in CSS.splitlines() if "8fb0ff" in line or "143, 176, 255" in line]
+    assert sorted(blue_lines) == ["--blue", "--history-fill", "--history-line"], blue_lines
+    cone = CSS[CSS.index("\n.swatch-cone {"):CSS.index("}", CSS.index("\n.swatch-cone {"))]
+    assert "#739dbe" in cone and "#79d9c1" in cone and "#739dbe" in js_part("CONE_BANDS") and "#79d9c1" in js_part("CONE_BANDS")
+    assert '<meta name="theme-color" content="#100b06">' in PAGE and '<meta name="theme-color" content="#100b06">' in login
+
+
+def hex_of(value: str) -> tuple[int, int, int]:
+    value = value.strip().lstrip("#")
+    return int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+
+
+def laid(top: tuple[float, ...], alpha: float, under: tuple[float, ...]) -> tuple[float, ...]:
+    return tuple(t * alpha + u * (1 - alpha) for t, u in zip(top, under))
+
+
+def as_hex(rgb: tuple[float, ...]) -> str:
+    return "#" + "".join(f"{round(c):02x}" for c in rgb)
+
+
+def rgba_of(value: str) -> tuple[tuple[int, int, int], float]:
+    found = re.search(r"rgba\((\d+), (\d+), (\d+), ([\d.]+)\)", value)
+    assert found, value
+    return (int(found[1]), int(found[2]), int(found[3])), float(found[4])
+
+
+def test_the_gold_accent_stays_apart_from_the_amber_warnings_and_the_blue_focus_lines():
+    # The gold is pale on purpose: a deeper gold sat 3 to 9 apart from the warnings' amber (CIEDE2000), which the page
+    # uses about 70 times. The old signals' focus lines keep their blue, apart from the gold and the swing lines' amber.
+    from backend.tests.test_page_smc import delta_e
+
+    canvas = color_values()
+    gold, warn, history = hex_of(canvas["accent"]), hex_of(canvas["warn"]), hex_of(canvas["history"])
+    assert delta_e(gold, warn) >= 15, delta_e(gold, warn)
+    assert delta_e(gold, history) >= 15 and delta_e(history, warn) >= 15
+    assert delta_e(history, hex_of(canvas["invalidate"])) >= 15
+
+
+def css_rules(css: str) -> list[tuple[str, str]]:
+    """Every innermost rule of a stylesheet as (selector, body); selectors may span lines. Comments dropped."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    return [(m[1].strip(), m[2]) for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css)]
+
+
+def selector_list(selector: str) -> list[str]:
+    """A selector list split on its top-level commas (not those inside :not(), :where(), :is())."""
+    out, depth, part = [], 0, ""
+    for ch in selector:
+        depth += ch == "("
+        depth -= ch == ")"
+        if ch == "," and depth == 0:
+            out.append(part.strip())
+            part = ""
+        else:
+            part += ch
+    return out + [part.strip()]
+
+
+def coin_opacities() -> dict[int, float]:
+    """Each coin's opacity (1 when its rule sets none), by its place, from every .gold-coins i:nth-child rule."""
+    found = {int(m[1]): m[2] for m in re.finditer(r"\.gold-coins i:nth-child\((\d)\)\s*\{([^}]*)\}", CSS)}
+    return {n: float(re.search(r"opacity: ([\d.]+);", body)[1]) if "opacity:" in body else 1.0
+            for n, body in found.items()}
+
+
+def test_the_gold_glass_keeps_its_words_readable():
+    # Measured from the stylesheet's own values (alpha composited). The ground under a card: the top glow, the
+    # brightest near coin at its bright stop (#f2c46b: the window's and the card's blur spread its small highlight),
+    # the window and its sheen at their brightest. There the words on a card read: white 7:1, the greys 4.5:1 and the
+    # dimmest grey 3.5:1, amber 4.5:1, the candles' teal and rose 4:1. Over the glow alone every word reads 4.5:1.
+    from backend.tests.test_page_ema import contrast
+
+    css = root_values()
+    bg = hex_of(css["--bg"])
+    field = CSS[CSS.index("body::before {"):CSS.index("}", CSS.index("body::before {"))]
+    glows = [rgba_of(found) for found in re.findall(r"rgba\([^)]*\)", field)]
+    glow, glow_a = max(glows, key=lambda g: sum(laid(g[0], g[1], bg)))
+    lit = laid(glow, glow_a, bg)
+    coin_rule = CSS[CSS.index("\n.gold-coins i {"):CSS.index("}", CSS.index("\n.gold-coins i {"))]
+    assert "#fff1c4 0%, #f2c46b 22%" in coin_rule and "url(" not in coin_rule
+    opacities = coin_opacities()
+    assert sorted(opacities) == [1, 2, 3, 4, 5, 6]
+    near = laid(hex_of("#f2c46b"), max(opacities.values()), lit)
+    glass, glass_a = rgba_of(css["--glass"])
+    sheen, sheen_a = rgba_of(css["--glass-sheen"])  # its first stop: the brightest
+    tile, tile_a = rgba_of(css["--tile"])
+    tint, tint_a = rgba_of(css["--tile-tint"])
+
+    def window_over(ground):
+        return laid(sheen, sheen_a, laid(glass, glass_a, ground))
+
+    def card_over(ground):
+        return laid(tint, tint_a, laid(tile, tile_a, window_over(ground)))
+
+    words = {"white": css["--white"], "muted": css["--muted"], "dim": css["--dim"], "gold": css["--gold"],
+             "amber": "#FBBF24", "teal": "#32c8ac", "rose": "#ff9b9d"}
+    plain, coin = card_over(lit), card_over(near)
+    for name, colour in words.items():
+        for ground in (plain, hex_of(css["--panel"]), hex_of(css["--chip"])):
+            assert contrast(colour, as_hex(ground)) >= 4.5, (name, as_hex(ground))
+    floors = {"white": 7.0, "muted": 4.5, "dim": 3.5, "gold": 4.5, "amber": 4.5, "teal": 4.0, "rose": 4.0}
+    for name, floor in floors.items():
+        assert contrast(words[name], as_hex(coin)) >= floor, (name, round(contrast(words[name], as_hex(coin)), 2))
+    # The top bar's status, clock and button lie on a capsule of dark glass over the coin behind them.
+    capsule_tint, capsule_tint_a = rgba_of(css["--capsule"].split("), ")[0] + ")")
+    capsule, capsule_a = rgba_of("rgba(" + css["--capsule"].rsplit("rgba(", 1)[1])
+    on_capsule = laid(capsule_tint, capsule_tint_a, laid(capsule, capsule_a, window_over(near)))
+    for name in ("white", "muted", "dim", "amber", "teal", "rose"):
+        assert contrast(words[name], as_hex(on_capsule)) >= 4.5, (name, as_hex(on_capsule))
+    bar = CSS[CSS.index("\n.topbar-right {"):CSS.index("}", CSS.index("\n.topbar-right {"))]
+    assert "background: var(--capsule);" in bar
+    for end in ("#ffd27a", css["--gold-deep"]):
+        assert contrast(css["--accent-ink"], end) >= 4.5, end
+    assert "#ffd27a" in css["--chosen"] and "var(--gold-deep)" in css["--chosen"]
+    # Other words on the window itself get a soft dark edge (a coin, a particle or its glow can pass behind them).
+    shadow = CSS[CSS.index(".brand-name,\n.brand-sub,"):CSS.index("}", CSS.index(".brand-name,\n.brand-sub,"))]
+    for name in (".screen-title,", ".screen-lead,", ".footer {"):
+        assert name in shadow, name
+    assert "text-shadow: 0 0 2px var(--bg)" in shadow
+
+
+def test_the_chosen_screen_segment_and_tab_take_the_gold_fill_and_the_coins_are_no_pictures():
+    for selector in ('\n.rail-link[aria-current="page"] {', '\n.segmented button[aria-pressed="true"] {',
+                     '\n.tab[aria-selected="true"] {'):
+        rule = CSS[CSS.index(selector):CSS.index("}", CSS.index(selector))]
+        assert "background: var(--chosen);" in rule and "color: var(--accent-ink);" in rule, selector
+    # High contrast drops the gold (an image): the chosen items take the system's highlight there.
+    forced = CSS[CSS.index("@media (forced-colors: active)"):]
+    forced = forced[:forced.index("\n}\n")]
+    for selector in ('.rail-link[aria-current="page"]', '.segmented button[aria-pressed="true"]',
+                     '.tab[aria-selected="true"]'):
+        assert selector in forced, selector
+    assert "background: Highlight;" in forced and "color: HighlightText;" in forced
+    assert '.rail-link[aria-current="page"] svg' not in CSS  # the icon takes the link's colour, the forced one too
+    # A disabled pressed segment stays quiet, and the amber dot keeps a dark ring on the chosen tab.
+    rule = CSS[CSS.index('.segmented button[aria-disabled="true"][aria-pressed="true"] {'):]
+    assert "background: var(--raised);" in rule[:rule.index("}")] and "box-shadow: none;" in rule[:rule.index("}")]
+    assert '.tab[aria-selected="true"] .tab-dot {' in CSS
+    # The words' colour is not faded: the gold fill (a gradient) switches at once, so a fade would leave dark words
+    # on the dark well, or grey words on the gold, for a moment.
+    for selector in ("\n.rail-link {", "\n.segmented button {"):
+        rule = CSS[CSS.index(selector):CSS.index("}", CSS.index(selector))]
+        assert "transition: background-color 0.15s ease;" in rule and ", color 0.15s" not in rule, selector
+    # The rail: icons in a column of glass, as on the design board. Each word stays in its link (the name screen
+    # readers read) and is its tooltip; on a phone the words show under the icons; no bar (the gold fill marks it).
+    word = CSS[CSS.index("\n.rail-word {"):CSS.index("}", CSS.index("\n.rail-word {"))]
+    assert "clip-path: inset(50%);" in word and "display: none" not in word
+    for route, words in ROUTE_WORDS.items():
+        assert f'data-route="{route}" title="{words}"' in PAGE, route
+    assert '.rail-link[aria-current="page"]::after' not in CSS
+    narrow = CSS[CSS.index("@media (max-width: 860px)"):]
+    narrow = narrow[:narrow.index("\n}\n")]
+    chosen = narrow[narrow.index('  .rail-link[aria-current="page"] {'):]
+    assert "box-shadow: none;" in chosen[:chosen.index("}")]  # the scrolling row gets no glow to cut
+    shown = narrow[narrow.index("  .rail-word {"):]
+    assert "clip-path: none;" in shown[:shown.index("}")] and "position: static;" in shown[:shown.index("}")]
+    # The light field and the coins: gradients, no pictures, never purple; the coins are decoration in both pages.
+    field = CSS[CSS.index("body::before {"):CSS.index("}", CSS.index("body::before {"))]
+    assert "url(" not in field and "166, 138, 255" not in field
+    coins = CSS[CSS.index("\n.gold-coins {"):CSS.index("}", CSS.index("\n.gold-coins {"))]
+    assert "position: fixed;" in coins and "z-index: -2;" in coins and "pointer-events: none;" in coins
+    login = (ROOT / "frontend" / "login.html").read_text(encoding="utf-8")
+    for page in (PAGE, login):
+        assert page.count('<div class="gold-coins" aria-hidden="true">') == 1 and page.count("<i></i>") == 6
+    # Every card is frosted glass of its own, at a card's own weight (a card's own tint, as the news banner's, wins);
+    # the chart card blurs through its own layer (::before) with its lit edge on it, isolated and lifted over the cards
+    # after it (its timeframe menu).
+    card = CSS[CSS.index("\n.card {"):CSS.index("}", CSS.index("\n.card {"))]
+    assert "box-shadow: var(--tile-shine), var(--tile-drop);" in card and "background: var(--tile-dense);" in card
+    frosted = CSS[CSS.index(".card:where(:not(.chart-card, .topbar, .footer, .login-card)) {"):]
+    assert "backdrop-filter: var(--tile-blur);" in frosted[:frosted.index("}")]
+    layer = CSS[CSS.index("  .chart-card::before {"):]
+    layer = layer[:layer.index("}")]
+    assert "backdrop-filter: var(--tile-blur);" in layer and "z-index: -1;" in layer and "var(--tile-shine)" in layer
+    lifted = CSS[CSS.index("\n.chart-card {\n  isolation"):]
+    assert "isolation: isolate;" in lifted[:lifted.index("}")] and "z-index: 1;" in lifted[:lifted.index("}")]
+    # The hard rule: no filter, blur, transform, opacity or containment on .page, the shell around the cards or the
+    # chart card itself (each would become the containing block of the full-screen chart or of the phone menu
+    # sheet); their own ::before layers are not their ancestors.
+    banned = re.compile(r"(^|;)\s*(-webkit-)?(backdrop-filter|filter|transform|perspective|will-change|contain)\s*:"
+                        r"|(^|;)\s*opacity\s*:\s*0")
+    for selector, body in css_rules(CSS):
+        if not banned.search(body):
+            continue
+        for one in selector_list(selector):
+            subject = re.split(r"[\s>+~]+", re.sub(r":(not|where|is)\([^)]*\)", "", one).strip())[-1]
+            if "::" in subject:
+                continue
+            for name in ("page", "shell", "main", "screen", "workspace", "chart-card"):
+                assert not re.search(rf"\.{name}(?![\w-])", subject), (one, body.strip()[:80])
+    # Less transparency asked for: the cards are dense and unblurred too.
+    calm = CSS[CSS.index("@media (prefers-reduced-transparency: reduce)"):]
+    calm = calm[:calm.index("\n}\n")]
+    assert "--tile: var(--tile-dense);" in calm and "--tile-blur: none;" in calm
 
 
 def test_the_page_says_when_the_server_runs_another_build_and_never_reloads_by_itself(tmp_path):
@@ -2374,4 +2593,102 @@ def test_the_moving_background_sits_under_the_cards_and_can_be_switched_off():
     assert "position: fixed;" in rule and "z-index: -1;" in rule and "pointer-events: none;" in rule
     sync = APP[APP.index("function syncBackgroundNet"):APP.index("function onBgNetClick")]
     assert "reducedMotion()" in sync and "bgNet: 'tradepilot.page.bgNet'," in APP
-    assert "const BG_NET_RGB = '143, 176, 255';" in APP  # the blue accent, distinct from the pink projection
+    # Gold since 2026-12-17 («Алтан шил»): a richer gold than the pale accent, never the pink projection or the blue
+    # focus lines.
+    assert "const BG_NET_RGB = '242, 193, 92';" in APP
+    particles = js_parts("BG_NET_RGB", "BG_NET_SHADES", "bgNetHalo", "bgNetDraw")
+    for other in ("143, 176, 255", "255, 160, 221", "166, 138, 255"):
+        assert other not in particles, other
+
+
+def test_the_gold_particles_twinkle_rise_and_stay_still_for_reduced_motion_in_node(tmp_path):
+    # The points twinkle between 0.1 and 1, the dust rises and comes back from below, a still frame (reduced motion)
+    # moves nothing, and the glow is drawn for the glowing points only, with the drawing mode put back afterwards.
+    script = r"""
+const calls = { arc: 0, image: 0, fills: [], strokes: [], ops: [] };
+const ctx = {
+  clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {},
+  arc() { calls.arc += 1; },
+  drawImage() { calls.image += 1; },
+  set fillStyle(v) { calls.fills.push(v); }, get fillStyle() { return ''; },
+  set strokeStyle(v) { calls.strokes.push(v); }, get strokeStyle() { return ''; },
+  set globalCompositeOperation(v) { calls.ops.push(v); this.op = v; }, get globalCompositeOperation() { return this.op; },
+  globalAlpha: 1, lineWidth: 1,
+};
+const BG_NET = { w: 400, h: 300, points: [], dust: [], halo: null, pointer: null, ctx: ctx };
+""" + js_parts("BG_NET_LINK", "BG_NET_REACH", "BG_NET_RGB", "BG_NET_SHADES", "bgNetMote", "bgNetTwinkle", "bgNetMove",
+               "bgNetRise", "bgNetDraw", "BG_NET_GROW", "bgNetSpread", "bgNetSize") + r"""
+let low = 1, high = 0;
+const probe = { phase: 0.3, pace: 0.002 };
+for (let t = 0; t < 20000; t += 7) { const v = bgNetTwinkle(probe, t); low = Math.min(low, v); high = Math.max(high, v); }
+for (let i = 0; i < 6; i += 1) {
+  BG_NET.points.push({ x: 50 + i * 40, y: 100, vx: 0.2, vy: -0.1, r: 2, glows: i % 2 === 0, shade: BG_NET_SHADES[i % 3],
+    phase: i, pace: 0.001 });
+}
+for (let i = 0; i < 5; i += 1) { BG_NET.dust.push(bgNetMote(400, 300, true)); }
+const before = JSON.stringify([BG_NET.points, BG_NET.dust]);
+bgNetDraw(false, 5000);
+const still = JSON.stringify([BG_NET.points, BG_NET.dust]) === before;
+const arcsStill = calls.arc;
+const dustY = BG_NET.dust.map(function (m) { return m.y; });
+bgNetDraw(true, 5033);
+const rose = BG_NET.dust.every(function (m, i) { return m.y < dustY[i] || m.y > 300; });
+const grain = bgNetMote(400, 300, false);
+grain.y = -5;
+grain.rise = 0.2;
+bgNetRise(grain, 0);
+const back = grain.y === 304 && grain.x >= 0 && grain.x <= 400;
+BG_NET.halo = {};
+calls.image = 0;
+calls.ops = [];
+bgNetDraw(false, 0);
+const colours = calls.fills.concat(calls.strokes);
+const grains = [];
+for (let i = 0; i < 400; i += 1) { grains.push(bgNetMote(800, 300, true)); }
+grains.forEach(function (m) { bgNetSpread(m, 400, 300, 800, 300, 4); });
+const atEdge = grains.filter(function (m) { return m.x > 396; }).length;
+const inside = grains.every(function (m) { return m.x >= 0 && m.x <= 400 && m.y <= 304; });
+const wide = [];
+for (let i = 0; i < 400; i += 1) { wide.push(bgNetMote(400, 300, true)); }
+wide.forEach(function (m) { bgNetSpread(m, 800, 300, 400, 300, 4); });
+const newStrip = wide.filter(function (m) { return m.x > 400; }).length;
+// Through bgNetSize's own order: after the window doubles, the new half is as dense as the old one (the new points
+// and grains are not spread twice), and a small growth (an address bar) moves none of those there before.
+const window = { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1 };
+let oldHalf = 0, newHalf = 0, moved = 0;
+for (let run = 0; run < 200; run += 1) {
+  BG_NET.points = []; BG_NET.dust = []; BG_NET.w = 0; BG_NET.h = 0;
+  BG_NET.canvas = {}; BG_NET.ctx = { setTransform() {} };
+  window.innerWidth = 800; window.innerHeight = 600;
+  bgNetSize();
+  window.innerHeight = 660;
+  const where = function (p) { return [p.x, p.y]; };
+  const keptPoints = BG_NET.points.map(where);
+  const keptDust = BG_NET.dust.map(where);
+  bgNetSize();
+  const changed = function (list, kept) {
+    return list.slice(0, kept.length).filter(function (p, i) { return p.x !== kept[i][0] || p.y !== kept[i][1]; }).length;
+  };
+  moved += changed(BG_NET.points, keptPoints) + changed(BG_NET.dust, keptDust);
+  window.innerWidth = 1600;
+  bgNetSize();
+  BG_NET.points.concat(BG_NET.dust).forEach(function (p) { if (p.x > 800) { newHalf += 1; } else { oldHalf += 1; } });
+}
+console.log(JSON.stringify({
+  low: low, high: high, still: still, arcsStill: arcsStill, rose: rose, back: back,
+  images: calls.image, ops: calls.ops, alpha: ctx.globalAlpha,
+  foreign: colours.filter(function (c) { return /143, 176, 255|255, 160, 221|166, 138, 255/.test(c); }).length,
+  gold: colours.filter(function (c) { return /242, 193, 92|255, 228, 168|222, 148, 52/.test(c); }).length,
+  atEdge: atEdge, inside: inside, newStrip: newStrip, density: newHalf / oldHalf, moved: moved,
+}));
+"""
+    got = run_node(tmp_path, "particles.js", script)
+    assert 0.1 - 1e-9 <= got["low"] < 0.2 and 0.9 < got["high"] <= 1 + 1e-9
+    assert got["still"] is True and got["arcsStill"] == 6 + 5  # every point and grain drawn, none moved
+    assert got["rose"] is True and got["back"] is True
+    assert got["images"] == 3 and got["ops"] == ["lighter", "source-over"] and got["alpha"] == 1
+    assert got["foreign"] == 0 and got["gold"] > 0
+    # After a resize the field stays even: no column of grains on the new right edge (about 1% of 400 would be 4 by
+    # chance) and about half of them in the strip a doubled window adds.
+    assert got["inside"] is True and got["atEdge"] <= 15 and 140 <= got["newStrip"] <= 260
+    assert 0.9 <= got["density"] <= 1.1 and got["moved"] == 0  # spreading twice gave 1.68

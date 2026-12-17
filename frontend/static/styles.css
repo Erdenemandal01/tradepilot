@@ -1,49 +1,61 @@
 /*
  * TradePilot AI: one stylesheet for the dashboard and the login page.
  * Layout: five screens with a left rail (the owner's UI map, 2026-12-04); proportions follow the
- * mock-up approved on 2026-11-11 (docs/PLAN.md, section 11). Palette: navy and blue (2026-12-14, the owner's
- * choice from a reference; dark green and lime before).
- * Surfaces: glass. One translucent, blurred window over a fixed light field holds the whole page; the cards
- * are quiet tiles in it (2026-12-14; a blurred panel per card on 2026-12-13).
+ * mock-up approved on 2026-11-11 (docs/PLAN.md, section 11). Palette: gold glass, «Алтан шил» (2026-12-17, the
+ * owner's choice from the design canvas; navy and blue from 2026-12-14, dark green and lime before).
+ * Surfaces: glass, as on the design board. One translucent, blurred window over warm light and gold coins holds
+ * the whole page, and every card is frosted glass of its own (2026-12-17; one window with quiet tiles from
+ * 2026-12-14, a blurred panel per card on 2026-12-13).
  * System fonts only: the pages load nothing from another host.
  * The chart's canvas cannot read these variables: app.js COLOR / FORECAST_COLOR repeat them.
  */
 
 :root {
-  /* The palette of 2026-12-14, by its own names. */
-  --bg: #070b14;
-  --panel: #0d1422;
-  --muted: #9aa7bd;
-  --line: #26324a; /* the chart's axis lines (app.js COLOR.border); the page's hairlines are --border */
-  --blue: #8fb0ff; /* the accent: links, the focus ring, the primary action */
-  --accent-ink: #071022; /* text on the accent */
+  /* The palette of 2026-12-17 («Алтан шил»), by its own names. */
+  --bg: #100b06;
+  --panel: #1c140b;
+  --muted: #d2bd9f;
+  --line: #3a2d1e; /* the chart's axis lines (app.js COLOR.border); the page's hairlines are --border */
+  --gold: #f0d4a4; /* the accent: links, the focus ring, the labels; pale, so it stays apart from --warn */
+  --gold-deep: #f39a1e; /* the deep end of a chosen item's fill and of the primary action */
+  --blue: #8fb0ff; /* an old signal's focus lines only (app.js COLOR.history): apart from the gold */
+  --accent-ink: #1d1307; /* text on the accent */
   --purple: #a68aff; /* the experimental forecast only */
   --red: #ff9b9d;
-  --white: #f1f5fb;
+  --white: #f7f0e4;
 
   /* The roles the rules below use. */
   --page: var(--bg);
   --card: var(--panel);
-  --inset: rgba(255, 255, 255, 0.05); /* a tile or a control inside a panel: a tint, no blur */
-  --raised: rgba(255, 255, 255, 0.10); /* hover and pressed (app.js COLOR.raised stays solid) */
-  --chip: #18223a; /* a neutral chip or band: solid, so its grey text reads the same on any row or tile */
-  --tile: rgba(18, 26, 44, 0.74); /* a card: a quiet tile in the window, dense enough to hide the moving points */
-  --tile-border: rgba(255, 255, 255, 0.07);
-  --selected: rgba(255, 255, 255, 0.10); /* the chosen item: the screen on show, a pressed segment, a tab */
-  --border: rgba(255, 255, 255, 0.12); /* hairlines and edges on glass (app.js COLOR.border stays --line) */
-  --border-strong: rgba(255, 255, 255, 0.24);
-  --grid: #1a2540;
+  --inset: rgba(255, 236, 205, 0.06); /* a tile or a control inside a panel: a tint, no blur */
+  --raised: rgba(255, 236, 205, 0.11); /* hover and pressed (app.js COLOR.raised stays solid) */
+  --chip: #2a1f13; /* a neutral chip or band: solid, so its grey text reads the same on any row or tile */
+  /* A card: frosted glass of its own (the design board): a warm tint over a dark wash over its blurred backdrop. */
+  --tile: rgba(22, 14, 6, 0.62); /* dark enough that grey words over a near coin still read 4.5:1 */
+  --tile-tint: rgba(255, 226, 180, 0.08);
+  --tile-dense: rgba(30, 20, 10, 0.94); /* where the browser cannot blur, or less transparency was asked for */
+  --tile-blur: blur(20px) saturate(150%);
+  --tile-border: rgba(255, 222, 170, 0.18);
+  --tile-shine: inset 0 1px 0 rgba(255, 240, 210, 0.20); /* a card's lit top edge */
+  --capsule: linear-gradient(rgba(255, 226, 180, 0.08), rgba(255, 226, 180, 0.08)), rgba(16, 11, 6, 0.76); /* the top bar's group */
+  --tile-drop: 0 18px 48px -14px rgba(12, 6, 0, 0.6);
+  --selected: rgba(255, 228, 180, 0.12); /* a chosen chip or row: a light fill (the chosen screen, segment and tab: --chosen) */
+  --chosen: linear-gradient(180deg, #ffd27a, var(--gold-deep)); /* the screen on show, a pressed segment, a chosen tab */
+  --chosen-glow: 0 6px 18px -4px rgba(243, 154, 30, 0.45);
+  --border: rgba(255, 222, 170, 0.16); /* hairlines and edges on glass (app.js COLOR.border stays --line) */
+  --border-strong: rgba(255, 222, 170, 0.30);
+  --grid: #261c11;
 
   --text: var(--white);
-  --dim: #8b98ae;
+  --dim: #b8a58a;
 
-  --accent: var(--blue);
+  --accent: var(--gold);
   --up: #32c8ac;
   --down: var(--red);
   --warn: #FBBF24;
   --forecast: #ffa0dd;
   --zone: var(--white); /* the current signal's entry zone on the chart (app.js COLOR.zone) */
-  --history: var(--blue); /* an old signal's focus lines (app.js COLOR.history): never purple */
+  --history: var(--blue); /* an old signal's focus lines (app.js COLOR.history): never purple, never the gold */
   --ema-fast: #e53935; /* «EMA 50 / 100»: EMA 50 (app.js EMA_COLOR.fast), deeper than the down candles' rose */
   --ema-slow: #4d7cff; /* EMA 100 (app.js EMA_COLOR.slow), apart from the purple forecast */
   /* The chart layers (app.js SMC_COLOR): bullish / bearish order blocks and BOS / CHoCH (sky blue / magenta, apart
@@ -54,7 +66,7 @@
   --smc-fvg-bear: #bcaaa4;
   --smc-liquidity: #e2c07d;
 
-  --accent-fill: rgba(143, 176, 255, 0.14);
+  --accent-fill: rgba(240, 212, 164, 0.14);
   --up-fill: rgba(50, 200, 172, 0.15);
   --down-fill: rgba(255, 155, 157, 0.14);
   --warn-fill: rgba(251, 191, 36, 0.13);
@@ -68,17 +80,19 @@
      (body::before). --bg, --panel, --page and --card above stay solid: the sticky table cells, the
      full-screen chart and app.js COLOR use them. Whatever text or candles pass under (menus, dialogs, the
      button over the chart) takes the dense fill; so does the window where the browser cannot blur. */
-  --glass: rgba(13, 19, 33, 0.58);
-  --glass-dense: rgba(8, 12, 21, 0.93);
-  --glass-well: rgba(2, 5, 12, 0.42); /* a recess in a tile: inputs, button tracks, tool buttons */
-  --glass-plot: rgba(3, 6, 13, 0.60); /* the chart's plot: dark and even behind the candles */
-  --glass-sheen: linear-gradient(145deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.01) 42%, rgba(255, 255, 255, 0));
-  --glass-blur: blur(22px) saturate(140%);
+  --glass: rgba(20, 13, 6, 0.30);
+  --glass-dense: rgba(16, 11, 6, 0.93);
+  --glass-well: rgba(30, 18, 6, 0.45); /* a recess in a tile: inputs, button tracks, tool buttons */
+  --glass-plot: rgba(18, 11, 4, 0.58); /* the chart's plot: dark and even behind the candles */
+  --glass-sheen: linear-gradient(145deg, rgba(255, 226, 180, 0.10), rgba(255, 226, 180, 0.04) 42%, rgba(255, 226, 180, 0.02));
+  --glass-blur: blur(22px) saturate(150%);
   --glass-blur-soft: blur(8px); /* the button over the candles, the veil behind a dialog */
-  --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.10); /* the lit top edge of a panel */
+  --glass-shine: inset 0 1px 0 rgba(255, 240, 210, 0.22); /* the lit top edge of a panel */
 
   --font-text: "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", Arial, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  /* Numbers and small labels in the page's own letters with even-width figures, as on the design board (2026-12-17;
+     a monospace face before). The chart's canvas keeps its own (app.js MONO). */
+  --font-mono: var(--font-text);
 
   color-scheme: dark;
 }
@@ -90,6 +104,9 @@
     --glass-sheen: none;
     --glass-blur: none;
     --glass-blur-soft: none;
+    --tile: var(--tile-dense);
+    --tile-tint: transparent;
+    --tile-blur: none;
   }
 }
 
@@ -108,7 +125,7 @@ html {
   text-size-adjust: 100%;
   scroll-behavior: smooth;
   scroll-padding-top: 12px;
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent; /* no solid track on a glass panel */
+  scrollbar-color: rgba(255, 228, 185, 0.22) transparent; /* no solid track on a glass panel */
 }
 
 body {
@@ -118,12 +135,14 @@ body {
   font-family: var(--font-text);
   font-size: 14px;
   line-height: 1.45;
+  font-variant-numeric: tabular-nums; /* prices and times keep their columns in the page's own letters */
 }
 
-/* «Хөдөлгөөнт дэвсгэр» (app.js BG_NET): moving points over the glass window and under the page's content. The
-   canvas comes after .page in the tree with the window's z-index (-1), so it paints over the window and under
-   every card; the cards' denser fill lets only a trace through, and the gaps between them show it clearly.
-   It is not under the window's blur, so the window's backdrop stays still (no blur work per frame). */
+/* «Хөдөлгөөнт дэвсгэр» (app.js BG_NET): moving gold points over the glass window and under the page's content.
+   The canvas comes after .page in the tree with the window's z-index (-1), so it paints over the window and under
+   every card; the cards' glass blurs it (that blur works while the points move: the switch on «Тохиргоо» stops
+   them), and the gaps between the cards show it clearly. It is not under the window's blur, so the window's
+   backdrop stays still. */
 .bg-net {
   position: fixed;
   inset: 0;
@@ -133,10 +152,10 @@ body {
   pointer-events: none;
 }
 
-/* The light the glass is seen against. Fixed, so the window passes over it while the page scrolls. Soft blue
-   from above and from the left, as on the owner's reference; never purple. body keeps the solid --page
-   under it (its fill is the canvas'), and html takes no fill of its own: with one, body's would be painted
-   over this layer. */
+/* The light the glass is seen against, as on the owner's «Алтан шил» design board (2026-12-17): a broad amber glow
+   from above and a deep one low on the left; never purple. Fixed, so the window passes over it while the page
+   scrolls; the gold coins lie over it (.gold-coins). body keeps the solid --page under it (its fill is the canvas'),
+   and html takes no fill of its own: with one, body's would be painted over this layer. */
 body::before {
   content: "";
   position: fixed;
@@ -144,9 +163,51 @@ body::before {
   z-index: -2;
   pointer-events: none;
   background:
-    radial-gradient(72vmax 44vmax at 50% -16%, rgba(72, 112, 224, 0.44), transparent 68%),
-    radial-gradient(30vmax 62vmax at -10% 36%, rgba(64, 120, 232, 0.22), transparent 70%),
-    radial-gradient(42vmax 30vmax at 106% 98%, rgba(60, 96, 200, 0.12), transparent 70%);
+    radial-gradient(circle 42vmax at 56% 6%, rgba(154, 93, 18, 0.58), transparent 70%),
+    radial-gradient(circle 34vmax at -6% 104%, rgba(110, 62, 16, 0.75), transparent 70%),
+    radial-gradient(circle 30vmax at 104% 58%, rgba(160, 96, 24, 0.30), transparent 70%);
+}
+
+/* The gold coins of the design board: decoration only (aria-hidden, no pointer), fixed over the light field and
+   under the window, whose blur softens the ones it covers; the far ones are blurred themselves. Each coin is a
+   gradient with a lit rim, no picture (the pages load nothing else). A filter on a coin is on no card's ancestor. */
+.gold-coins {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.gold-coins i {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff1c4 0%, #f2c46b 22%, #b97a1f 60%, #5e3a0c 100%);
+  box-shadow: inset 0 0 0 clamp(5px, 0.7vw, 12px) rgba(255, 230, 170, 0.35), 0 30px 60px rgba(0, 0, 0, 0.45);
+}
+
+.gold-coins i:nth-child(1) { left: -4%; top: 16%; width: clamp(140px, 21vw, 320px); filter: blur(2px); opacity: 0.85; }
+.gold-coins i:nth-child(2) { left: 78%; top: -6%; width: clamp(120px, 18vw, 280px); filter: blur(1px); opacity: 0.85; }
+.gold-coins i:nth-child(3) { left: 86%; top: 56%; width: clamp(160px, 24vw, 360px); filter: blur(3px); opacity: 0.8; }
+.gold-coins i:nth-child(4) { left: 40%; top: 70%; width: clamp(110px, 15vw, 230px); filter: blur(14px); opacity: 0.6; }
+.gold-coins i:nth-child(5) { left: 22%; top: -10%; width: clamp(90px, 12.5vw, 190px); filter: blur(18px); opacity: 0.45; }
+.gold-coins i:nth-child(6) { left: 58%; top: 28%; width: clamp(80px, 11vw, 170px); filter: blur(22px); opacity: 0.35; }
+
+@media (forced-colors: active) {
+  .gold-coins,
+  .bg-net {
+    display: none;
+  }
+
+  /* The gold fill is an image, which high contrast drops: the chosen item takes the system's highlight. */
+  .rail-link[aria-current="page"],
+  .segmented button[aria-pressed="true"],
+  .tab[aria-selected="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
 }
 
 h1,
@@ -249,8 +310,8 @@ button {
   position: absolute;
   inset: clamp(6px, 1vw, 16px);
   z-index: -1;
-  border: 1px solid var(--border);
-  border-radius: 22px;
+  border: 1px solid var(--tile-border);
+  border-radius: 30px;
   background: var(--glass-dense);
   box-shadow: var(--glass-shine), 0 40px 120px -50px rgba(0, 0, 0, 0.85);
   pointer-events: none;
@@ -264,25 +325,68 @@ button {
   }
 }
 
-/* Every panel of both pages: a quiet tile in the window. No blur of its own, and no overflow: hidden (the
-   timeframe menu and the focus rings reach outside a card). A card that adds a tint adds it as a
-   background-image, so this fill stays under it. */
+/* Every panel of both pages: frosted glass of its own, as on the design board (2026-12-17): a warm tint over a dark
+   wash over its blurred backdrop, a lit top edge and a soft drop. No overflow: hidden (the timeframe menu and the
+   focus rings reach outside a card). The chart card blurs through a layer of its own (.chart-card::before): a
+   filter on the card would become the containing block of its phone menu sheet. Where the browser cannot blur,
+   or less transparency was asked for, a card is dense. */
 .card {
   position: relative;
   min-width: 0;
-  background: var(--tile);
+  background: var(--tile-dense);
   border: 1px solid var(--tile-border);
-  border-radius: 14px;
+  border-radius: 22px;
+  box-shadow: var(--tile-shine), var(--tile-drop);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .card:where(:not(.chart-card, .topbar, .footer, .login-card)) {
+    background: linear-gradient(var(--tile-tint), var(--tile-tint)), var(--tile);
+    -webkit-backdrop-filter: var(--tile-blur);
+    backdrop-filter: var(--tile-blur);
+  }
+
+  .chart-card {
+    background: none;
+  }
+
+  .chart-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: linear-gradient(var(--tile-tint), var(--tile-tint)), var(--tile);
+    box-shadow: var(--tile-shine); /* the card's own lit edge is painted under this layer */
+    -webkit-backdrop-filter: var(--tile-blur);
+    backdrop-filter: var(--tile-blur);
+    pointer-events: none;
+  }
+
+  .topbar-right {
+    -webkit-backdrop-filter: var(--tile-blur);
+    backdrop-filter: var(--tile-blur);
+  }
+}
+
+/* Its glass layer stays inside it (a stacking context of its own; isolation makes no containing block). Lifted over
+   the cards after it, so its timeframe menu (z-index 30 inside it) is never under them. */
+.chart-card {
+  isolation: isolate;
+  z-index: 1;
+}
+
+.chart-card.is-full::before {
+  content: none;
 }
 
 .label {
   margin: 0;
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--muted);
 }
 
 /* ---------- top bar ---------- */
@@ -293,11 +397,11 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 10px 20px;
-  padding: 4px 4px 14px;
-  border-width: 0 0 1px;
-  border-color: var(--tile-border);
+  padding: 4px 4px 10px;
+  border-width: 0;
   border-radius: 0;
   background: none;
+  box-shadow: none;
 }
 
 .brand {
@@ -308,15 +412,17 @@ button {
 }
 
 .brand-mark {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1.5px solid currentColor;
-  border-radius: 10px;
-  color: var(--accent);
+  border: 1px solid rgba(255, 230, 170, 0.4);
+  border-radius: 14px;
+  background: linear-gradient(160deg, #f6b84a, #9a5a10);
+  color: var(--accent-ink);
+  box-shadow: 0 8px 22px -8px rgba(243, 154, 30, 0.55);
 }
 
 .brand-text {
@@ -334,11 +440,10 @@ button {
 }
 
 .brand-sub {
-  font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--dim);
+  color: var(--muted);
 }
 
 .topbar-right {
@@ -347,6 +452,11 @@ button {
   align-items: center;
   gap: 8px 14px;
   min-width: 0;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--tile-border);
+  border-radius: 20px;
+  background: var(--capsule); /* a coin lies behind the top bar's right end: the words keep a dark ground */
+  box-shadow: var(--tile-shine);
 }
 
 .topbar-actions {
@@ -462,7 +572,7 @@ button {
   height: 44px;
   padding: 0 16px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--inset);
   color: var(--text);
   font-weight: 600;
@@ -513,15 +623,16 @@ button {
 
 .btn-primary {
   width: 100%;
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--gold-deep);
+  background: var(--chosen);
   color: var(--accent-ink);
   font-weight: 700;
+  box-shadow: var(--chosen-glow);
 }
 
 .btn-primary:hover {
-  border-color: #b0c8ff;
-  background: #b0c8ff;
+  border-color: #f7ad45;
+  background: linear-gradient(180deg, #ffe3a6, #f7ad45);
 }
 
 .btn-primary:disabled,
@@ -529,13 +640,14 @@ button {
   border-color: var(--border-strong);
   background: var(--raised);
   color: var(--dim);
+  box-shadow: none;
 }
 
 /* ---------- rail, main, footer ---------- */
 
 .shell {
   display: grid;
-  grid-template-columns: 196px minmax(0, 1fr);
+  grid-template-columns: 70px minmax(0, 1fr);
   grid-template-areas:
     "rail main"
     "rail foot";
@@ -544,24 +656,21 @@ button {
   align-content: start;
 }
 
-/* The rail: five screens, an icon and a word each; the screen on show carries aria-current="page". Flat in
-   the window, as on the owner's reference: no tile of its own, a hairline on its right. */
+/* The rail: five screens as icons in a column of glass, as on the design board (2026-12-17); each word stays in the
+   link for screen readers and as its tooltip (title). The screen on show carries aria-current="page" and a gold
+   fill with a dark icon. */
 .rail {
   grid-area: rail;
   align-self: start;
   position: sticky;
   top: 12px;
-  padding: 4px 12px 4px 0;
-  border-width: 0 1px 0 0;
-  border-color: var(--tile-border);
-  border-radius: 0;
-  background: none;
+  padding: 10px;
 }
 
 .rail-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -570,16 +679,18 @@ button {
 .rail-link {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
   position: relative;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: 10px;
+  width: 48px;
+  min-height: 48px;
+  padding: 0;
+  border-radius: 14px;
   color: var(--muted);
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease; /* not the words' colour: the gold fill switches at once */
 }
 
 .rail-link svg {
@@ -592,26 +703,23 @@ button {
 }
 
 .rail-link[aria-current="page"] {
-  background: var(--selected);
-  color: var(--text);
+  background: var(--chosen);
+  color: var(--accent-ink);
   font-weight: 700;
+  box-shadow: var(--chosen-glow);
 }
 
-/* The bar beside the screen on show: the mark is the bar and the bold word, not the colour alone. */
-.rail-link[aria-current="page"]::after {
-  content: "";
+/* The word of each screen: kept in the link (its name for screen readers), shown as the tooltip. */
+.rail-word {
   position: absolute;
-  top: 10px;
-  bottom: 10px;
-  right: -13px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--accent);
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.rail-link[aria-current="page"] svg {
-  color: var(--accent);
-}
 
 .rail-link:focus-visible {
   outline-offset: 2px;
@@ -661,6 +769,16 @@ button {
   font-size: 13px;
   font-weight: 600;
   color: var(--muted);
+}
+
+/* Words that lie on the window itself, not on a card: a soft dark edge keeps them readable where a gold coin, a
+   particle or its glow passes behind. Each element's own text-shadow, never a filter on an ancestor of a card. */
+.brand-name,
+.brand-sub,
+.screen-title,
+.screen-lead,
+.footer {
+  text-shadow: 0 0 2px var(--bg), 0 0 6px var(--bg);
 }
 
 /* The server runs another build than this page's: reload by hand. */
@@ -734,6 +852,7 @@ button {
   border-color: var(--tile-border);
   border-radius: 0;
   background: none;
+  box-shadow: none;
   font-size: 12px;
   color: var(--muted);
 }
@@ -1150,32 +1269,29 @@ button {
 .tile {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 14px 16px;
+  gap: 6px;
+  padding: 18px 20px;
 }
 
 .tile-label {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--dim);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .tile-value {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 22px;
-  line-height: 1.25;
-  font-weight: 600;
+  font-size: clamp(24px, 1.2vw + 16px, 30px); /* the design board's big numbers; smaller on a phone */
+  line-height: 1.2;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
 .tile-value.is-words {
   font-family: var(--font-text);
-  font-size: 18px;
-  line-height: 1.6;
+  font-size: clamp(17px, 1.2vw + 12px, 22px);
+  line-height: 1.35;
+  overflow-wrap: break-word; /* a word breaks only when it cannot fit on a line of its own */
 }
 
 .tile-sub {
@@ -1530,9 +1646,9 @@ button {
 .segmented {
   display: flex;
   gap: 4px;
-  padding: 3px;
+  padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--glass-well);
 }
 
@@ -1541,12 +1657,12 @@ button {
   height: 36px;
   padding: 0 14px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 10px;
   background: transparent;
   color: var(--muted);
   font-weight: 700;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease; /* not the words' colour: the gold fill switches at once */
 }
 
 .segmented button:hover {
@@ -1554,9 +1670,9 @@ button {
 }
 
 .segmented button[aria-pressed="true"] {
-  background: var(--selected);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--chosen);
+  color: var(--accent-ink);
+  box-shadow: var(--chosen-glow);
 }
 
 /* The plot is a dark, even well in the glass card: the canvas has no fill of its own (app.js initChart), and
@@ -1565,8 +1681,8 @@ button {
   position: relative;
   height: 400px;
   min-width: 0;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 12px;
+  border: 1px solid rgba(255, 228, 185, 0.08);
+  border-radius: 18px;
   background: var(--glass-plot);
   overflow: hidden;
 }
@@ -1718,7 +1834,7 @@ button {
 .swatch-cone {
   width: 14px;
   height: 10px;
-  background: linear-gradient(to right, #3a5f86, #8fb0ff);
+  background: linear-gradient(to right, #739dbe, #79d9c1); /* the cone's own bands (app.js CONE_BANDS) */
   clip-path: polygon(0 50%, 100% 0, 100% 100%);
 }
 /* «Таамгийн хүрээ»: a tile like the forecast's, not a solid block. */
@@ -1842,7 +1958,7 @@ button {
 #outlook-steps button[aria-pressed="true"] { border-color: #f498d0; background: #3b243a; }
 #outlook-steps button[aria-pressed="true"] span { color: #ffbbe8; }
 #outlook-help { border: 1px solid #80749f; border-radius: 50%; color: #dfd2ff; height: 26px; }
-#outlook-guide { margin: 0; padding: 7px 12px; border-top: 1px solid #34414b; max-height: 12vh; overflow: auto; }
+#outlook-guide { margin: 0; padding: 7px 12px; border-top: 1px solid var(--border); max-height: 12vh; overflow: auto; }
 @container (max-width: 900px) {
   .outlook-strip { grid-template-columns: repeat(3, auto) 26px; gap: 3px 7px; padding: 4px; }
   #outlook-steps { grid-column: 1 / -1; grid-row: 1; }
@@ -1931,7 +2047,8 @@ button {
   margin: 0;
 }
 
-/* The six intervals' buttons: the page's control look; the chosen one lit like a chosen segment. */
+/* The six intervals' buttons: the page's control look; the chosen one framed in the accent over a light fill
+   (--selected), not the gold --chosen fill: its BUY / SELL words keep their own colours. */
 .chart-signal-strip button {
   display: inline-flex;
   align-items: baseline;
@@ -2184,6 +2301,7 @@ button {
 .segmented button[aria-disabled="true"][aria-pressed="true"] {
   background: var(--raised);
   color: var(--muted);
+  box-shadow: none;
   opacity: 1;
 }
 
@@ -2810,7 +2928,7 @@ button {
   width: 100%;
   height: 44px;
   padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.4); /* a field's outline: 3:1 against its well */
+  border: 1px solid rgba(255, 236, 205, 0.4); /* a field's outline: 3:1 against its well */
   border-radius: 10px;
   background: var(--glass-well);
   color: var(--text);
@@ -3894,9 +4012,9 @@ html.chart-max body {
 }
 
 .tab[aria-selected="true"] {
-  background: var(--selected);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--chosen);
+  color: var(--accent-ink);
+  box-shadow: var(--chosen-glow);
 }
 
 .tab-dot {
@@ -3907,6 +4025,11 @@ html.chart-max body {
   height: 8px;
   border-radius: 50%;
   background: var(--warn);
+}
+
+/* On the gold fill of the chosen tab the amber dot needs a dark ring to stay seen. */
+.tab[aria-selected="true"] .tab-dot {
+  box-shadow: 0 0 0 2px var(--accent-ink);
 }
 
 .side-pane {
@@ -4468,7 +4591,7 @@ html.chart-max body {
 }
 
 .row-dialog::backdrop {
-  background: rgba(3, 10, 10, 0.62);
+  background: rgba(10, 6, 2, 0.62);
   -webkit-backdrop-filter: var(--glass-blur-soft);
   backdrop-filter: var(--glass-blur-soft);
 }
@@ -4598,7 +4721,7 @@ html.chart-max body {
 
 @media (max-width: 1100px) {
   .shell {
-    grid-template-columns: 184px minmax(0, 1fr);
+    grid-template-columns: 70px minmax(0, 1fr);
   }
 
   /* One column in the page order: the chart, the signal card (the product's core), then the analysis and the rest. */
@@ -4623,18 +4746,31 @@ html.chart-max body {
 
   .rail {
     position: static;
-    border-width: 0 0 1px;
-    padding: 0 0 8px;
+    justify-self: start;
+    max-width: 100%;
+    padding: 8px;
   }
 
-  /* The bar of the screen on show sits under its word when the rail is a row. */
-  .rail-link[aria-current="page"]::after {
-    top: auto;
-    right: 12px;
-    bottom: 2px;
-    left: 12px;
+  .rail-link[aria-current="page"] {
+    box-shadow: none; /* the scrolling row would cut the glow flat */
+  }
+
+  /* No tooltip on a touch screen: each word shows under its icon again. */
+  .rail-link {
     width: auto;
-    height: 2px;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 10px;
+  }
+
+  .rail-word {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip-path: none;
+    font-size: 11px;
   }
 
   .rail-list {
@@ -5050,7 +5186,7 @@ html.chart-max body {
 }
 
 .analysis-table tr.is-picked td {
-  background: linear-gradient(var(--history-fill), var(--history-fill)) var(--glass-dense);
+  background: linear-gradient(var(--accent-fill), var(--accent-fill)) var(--glass-dense);
 }
 
 .analysis-table tr.is-off .row-open {
@@ -5228,7 +5364,7 @@ html.chart-max body {
 }
 
 .targets-table tr.is-picked td {
-  background: linear-gradient(var(--history-fill), var(--history-fill)) var(--glass-dense);
+  background: linear-gradient(var(--accent-fill), var(--accent-fill)) var(--glass-dense);
 }
 
 .analysis-none {
