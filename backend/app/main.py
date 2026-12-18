@@ -68,6 +68,14 @@ MEDIA_TYPES = {
     ".svg": "image/svg+xml",
     ".txt": "text/plain; charset=utf-8",
 }
+# The largest request body any route reads (the login and the MT5 reading are a few hundred bytes). Larger ones
+# are refused with 413 before a route reads them, so a stranger cannot fill the laptop's memory (2026-12-17 audit).
+MAX_BODY_BYTES = 64 * 1024
+# Writes a browser sends from another site, or from another port of this host (Sec-Fetch-Site), are refused.
+WRITE_METHODS = {b"POST", b"PUT", b"PATCH", b"DELETE"}
+ALLOWED_FETCH_SITES = {b"same-origin", b"none"}
+TEST_EMAIL_SPACING = 60.0  # seconds between two test e-mails
+HSTS_NAME, HSTS_VALUE = "strict-transport-security", "max-age=31536000"
 SECURITY_HEADERS = {
     "content-security-policy": (
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
@@ -219,8 +227,10 @@ class SecurityHeaders:
     leaves with the headers.
     """
 
-    def __init__(self, app: Any) -> None:
+    def __init__(self, app: Any, https: bool = False) -> None:
         self.app = app
+        # Served over HTTPS (TRADEPILOT_COOKIE_SECURE): browsers are also told to use HTTPS only (HSTS, one year).
+        self.headers = {**SECURITY_HEADERS, **({HSTS_NAME: HSTS_VALUE} if https else {})}
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -236,7 +246,7 @@ class SecurityHeaders:
                 present = {name.lower() for name, _ in message.get("headers", [])}
                 extra = [
                     (name.encode(), value.encode())
-                    for name, value in SECURITY_HEADERS.items()
+                    for name, value in self.headers.items()
                     if name.encode() not in present
                 ]
                 message = {**message, "headers": [*message.get("headers", []), *extra]}
@@ -249,9 +259,64 @@ class SecurityHeaders:
                 raise
             log.exception("unhandled error on %s %r", scope.get("method"), scope.get("path"))
             headers = [(b"content-type", b"text/plain; charset=utf-8")]
-            headers += [(name.encode(), value.encode()) for name, value in SECURITY_HEADERS.items()]
+            headers += [(name.encode(), value.encode()) for name, value in self.headers.items()]
             await send({"type": "http.response.start", "status": 500, "headers": headers})
             await send({"type": "http.response.body", "body": b"Internal Server Error"})
+
+
+class RequestGuard:
+    """Pure ASGI, inside SecurityHeaders (its answers carry those headers):
+
+    - a body over ``MAX_BODY_BYTES`` is refused with 413: by its Content-Length before the route runs, or, when the
+      body comes in chunks, as soon as the route has read more than that;
+    - a write (POST, PUT, PATCH, DELETE) whose Sec-Fetch-Site says another site or another origin (such as another
+      port of this host) is refused with 403. Browsers send the header with every request; requests without it (a
+      script on this machine, an old browser) go on to the routes' own checks.
+    """
+
+    def __init__(self, app: Any, limit: int = MAX_BODY_BYTES) -> None:
+        self.app = app
+        self.limit = limit
+
+    async def _refuse(self, send: Any, status: int, detail: str) -> None:
+        body = json.dumps({"detail": detail}).encode()
+        headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
+        await send({"type": "http.response.start", "status": status, "headers": headers})
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = dict(scope.get("headers") or [])
+        if scope.get("method", "").encode() in WRITE_METHODS:
+            site = headers.get(b"sec-fetch-site")
+            if site is not None and site.lower() not in ALLOWED_FETCH_SITES:
+                await self._refuse(send, 403, "cross-site request")
+                return
+        length = headers.get(b"content-length")
+        if length is not None:
+            try:
+                size = int(length)
+            except ValueError:
+                await self._refuse(send, 400, "bad content-length")
+                return
+            if size > self.limit:
+                await self._refuse(send, 413, "request too large")
+                return
+        read = 0
+
+        async def counted() -> Any:
+            nonlocal read
+            message = await receive()
+            if message.get("type") == "http.request":
+                read += len(message.get("body", b""))
+                if read > self.limit:
+                    # An HTTPException passes FastAPI's body reading unchanged and becomes the 413 answer.
+                    raise HTTPException(status_code=413, detail="request too large")
+            return message
+
+        await self.app(scope, counted, send)
 
 
 class LoginBody(BaseModel):
@@ -297,9 +362,12 @@ def client_address(request: Any, trust_proxy: bool) -> str:
         if loopback and forwarded:
             last = forwarded.split(",")[-1].strip()
             try:
-                return str(ipaddress.ip_address(last))
+                address = ipaddress.ip_address(last)
             except ValueError:
                 return "forwarded:invalid"
+            # A scoped IPv6 address ("fe80::1%<any text>") is never what a proxy forwards: its text would reach the
+            # log as is (2026-12-17 review).
+            return "forwarded:invalid" if getattr(address, "scope_id", None) else str(address)
     return peer or "unknown"
 
 
@@ -663,7 +731,8 @@ def create_app(
         openapi_url=None,
         lifespan=lifespan,
     )
-    app.add_middleware(SecurityHeaders)
+    app.add_middleware(RequestGuard)  # inside SecurityHeaders: its 403 / 413 answers carry the security headers
+    app.add_middleware(SecurityHeaders, https=settings.cookie_secure)
     app.state.feed = feed
     app.state.chart = chart
     app.state.journal = journal
@@ -717,13 +786,17 @@ def create_app(
             trusted = auth.device_token_valid(request.cookies.get(auth.DEVICE_COOKIE), secret, now)
             wait = throttle.wait(now, address, trusted)
             if wait > 0:
+                log.warning("login refused for %s: too many wrong tries, %d s to wait", address, int(wait) + 1)
                 raise HTTPException(
                     status_code=429, detail="too many attempts", headers={"Retry-After": str(int(wait) + 1)}
                 )
             if not auth.verify_password(body.password, password_hash):
                 throttle.failed(now, address)
+                # Never the password: who tried and when (the line's own time), so guessing shows in the log.
+                log.warning("wrong password from %s", address)
                 raise HTTPException(status_code=401, detail="wrong password")
             throttle.succeeded(address)
+            log.info("login from %s", address)
         token = auth.new_token(secret, now, settings.session_hours)
         with revoked_lock:
             # A token names its expiry second: logged out and in again within one second, the new
@@ -1170,11 +1243,23 @@ def create_app(
         except mt5check.ReadingsUnavailable:
             raise readings_unavailable() from None
 
+    test_email_last = [-math.inf]  # monotonic time of the last test e-mail
+    test_email_lock = threading.Lock()
+
     @api.post("/notify/test")
     def notify_test() -> dict[str, Any]:
         snap = feed.snapshot()
         if not snap["email"]:
             raise HTTPException(status_code=409, detail="email is not configured")
+        # One test e-mail a minute at most: a button pressed again, or a script, never fills the inbox.
+        with test_email_lock:
+            now = _monotonic()
+            wait = test_email_last[0] + TEST_EMAIL_SPACING - now
+            if wait > 0:
+                raise HTTPException(
+                    status_code=429, detail="wait before the next test e-mail", headers={"Retry-After": str(int(wait) + 1)}
+                )
+            test_email_last[0] = now
         return {"ok": feed.send_test_email()}
 
     @api.get("/stream")

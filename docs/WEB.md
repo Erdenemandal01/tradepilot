@@ -180,7 +180,34 @@ How the login behaves:
 - Logging out removes the cookie from that browser and ends that session on
   the server as well: a copy of the token gets 401, and streams opened with
   it end (a chart stream within a second; the tick stream at its next tick or
-  keep-alive, without sending that tick).
+  keep-alive, without sending that tick). A token has one spelling only
+  (2026-12-17 audit): its expiry must be plain ASCII digits with no leading
+  zero, sign, underscore, space or other script's digits, so a copy written
+  another way (which `int()` would read as the same second) is no token at all.
+- Request bodies (2026-12-17 audit): at most 64 KiB (`MAX_BODY_BYTES`). A
+  larger Content-Length is answered 413 before any route runs; a body sent in
+  chunks is cut with 413 as soon as more than that has been read. A Content-Length
+  that is not a number is a 400.
+- Writes from another site (2026-12-17 audit): a POST, PUT, PATCH or DELETE whose
+  `Sec-Fetch-Site` is anything but `same-origin` or `none` (another site, or
+  another port of this host: `same-site`) is answered 403 before the route
+  runs. Browsers send the header with every request; a request without it (a
+  script on this PC, an old browser) goes on to the routes' own checks.
+- The log (2026-12-17 audit): a wrong password logs «wrong password from
+  <address>», a refused try «login refused for <address>: too many wrong tries,
+  N s to wait», a right one «login from <address>», each with the line's UTC
+  time. The password is never logged.
+- `POST /api/notify/test` sends at most one test e-mail a minute (429 with
+  `Retry-After` before that).
+- With `TRADEPILOT_COOKIE_SECURE=true` (the site is HTTPS) every answer also
+  carries `Strict-Transport-Security: max-age=31536000`.
+- New password hashes cost scrypt N = 2^14, r = 8, p = 5 (p = 1 before
+  2026-12-17): more work in the same 16 MiB, so a server still running older
+  code can check a password set now. A stored hash keeps the cost it was made
+  with; one asking for more than N = 2^17, r = 16 or p = 8 is refused without
+  being computed. `set_password` asks for at least 16 characters.
+- A forwarded address that is a scoped IPv6 address («fe80::1%text») counts as
+  `forwarded:invalid`: its text never reaches the log.
 
 Known limits, accepted for a one-owner site:
 

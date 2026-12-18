@@ -33,10 +33,11 @@ def test_the_right_password_verifies_against_its_hash():
 
 def test_the_hash_is_scrypt_with_its_cost_and_never_holds_the_password():
     scheme, n, r, p, salt, key = HASH.split("$")
-    assert (scheme, n, r, p) == ("scrypt", "16384", "8", "1")
+    # Changed on purpose (2026-12-17 audit): new hashes N=2**14, r=8, p=5 (p=1 before); a stored hash keeps its cost.
+    assert (scheme, n, r, p) == ("scrypt", "16384", "8", "5")
     assert PASSWORD not in HASH and "=" not in HASH
     # Computed here without auth.py: the key really is scrypt over password and salt.
-    expected = hashlib.scrypt(PASSWORD.encode("utf-8"), salt=SALT, n=2**14, r=8, p=1, dklen=32)
+    expected = hashlib.scrypt(PASSWORD.encode("utf-8"), salt=SALT, n=2**14, r=8, p=5, dklen=32)  # default maxmem
     assert base64.urlsafe_b64decode(key + "=") == expected
     assert base64.urlsafe_b64decode(salt + "==") == SALT
 
@@ -373,3 +374,44 @@ def test_the_remembered_addresses_are_bounded(monkeypatch):
     for k in range(200):
         throttle.failed(NOW + k, f"10.1.{k // 250}.{k % 250}")
     assert len(throttle._addresses) <= 50
+
+
+# --- 2026-12-17 audit: one spelling per token, a bounded stored-hash cost ----------------------------------------
+
+
+@pytest.mark.parametrize("prefix", ["0", "00", "+", " ", "\t"])
+def test_a_token_written_another_way_is_refused(prefix):
+    # int() reads all of these as the same expiry: a copy of a logged-out cookie written so must not work.
+    token = auth.new_token(SECRET, 1_000.0, 1)
+    raw, signature = token.split(".")
+    assert auth.token_valid(token, SECRET, 1_000.0) is True
+    assert auth.token_valid(f"{prefix}{raw}.{signature}", SECRET, 1_000.0) is False
+
+
+def test_underscores_and_other_scripts_digits_in_the_expiry_are_refused():
+    token = auth.new_token(SECRET, 1_000.0, 1)
+    raw, signature = token.split(".")
+    arabic = raw.translate(str.maketrans("0123456789", "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669"))
+    for spelled in (raw[:1] + "_" + raw[1:], arabic, raw + " "):
+        assert int(spelled) == int(raw)  # what made the copies work
+        assert auth.token_valid(f"{spelled}.{signature}", SECRET, 1_000.0) is False
+    assert auth.token_valid(f"0.{auth._sign(SECRET, 0)}", SECRET, -1.0) is False  # no expiry at or before 0
+
+
+def test_an_older_cheaper_hash_still_verifies_and_an_absurd_cost_is_refused_without_computing(monkeypatch):
+    old = hashlib.scrypt(PASSWORD.encode("utf-8"), salt=SALT, n=2**14, r=8, p=1, dklen=32)
+    stored = "$".join(["scrypt", "16384", "8", "1", auth._b64(SALT), auth._b64(old)])
+    assert auth.verify_password(PASSWORD, stored) is True  # the owner's hash made before 2026-12-17 keeps working
+    calls = []
+    monkeypatch.setattr(auth.hashlib, "scrypt", lambda *a, **k: calls.append(k) or b"")
+    for n, r, p in ((2**24, 8, 1), (2**14, 32, 1), (2**14, 8, 1000), (2**14, 0, 1), (2**14, 8, 0), (1, 8, 1)):
+        absurd = "$".join(["scrypt", str(n), str(r), str(p), auth._b64(SALT), auth._b64(old)])
+        assert auth.verify_password(PASSWORD, absurd) is False, (n, r, p)
+    assert calls == []
+
+
+def test_a_new_hash_needs_no_more_memory_than_the_standard_librarys_default():
+    # So a server still running the code from before 2026-12-17 (no maxmem) can check a password set now.
+    scheme, n, r, p, salt, key = auth.hash_password(PASSWORD, SALT).split("$")
+    expected = hashlib.scrypt(PASSWORD.encode("utf-8"), salt=SALT, n=int(n), r=int(r), p=int(p), dklen=32)
+    assert base64.urlsafe_b64decode(key + "=") == expected

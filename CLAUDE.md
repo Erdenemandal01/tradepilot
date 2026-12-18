@@ -122,6 +122,12 @@ Signals only. Full plan: docs/PLAN.md.
   (docs/WEB.md). The moving gold particles «Хөдөлгөөнт дэвсгэр» (`#bg-net`, app.js BG_NET: joined points, some
   glowing, all twinkling, and a rising dust) lie over the window and under the cards; decoration only, a switch on
   «Тохиргоо», still for reduced motion.
+- Web security (2026-12-17, from the 2026-12-16 audit): a session token has one spelling (plain ASCII expiry digits),
+  so a logged-out cookie written another way never works; request bodies over 64 KiB get 413 (main.RequestGuard, by
+  Content-Length or while chunks are read); writes whose Sec-Fetch-Site is not same-origin / none get 403; logins are
+  logged (address, never the password); one test e-mail a minute; HSTS with TRADEPILOT_COOKIE_SECURE=true; new password
+  hashes scrypt N=2^14 r=8 p=5 (older code can still check them), set_password asks for 16+ characters; .gitignore keeps every .env copy out (.env.example in).
+  Before Funnel is public again: docs/DEPLOY.md "Before Funnel is turned on again" (owner's steps).
 - One build: the server reads frontend/ once at start-up (main.read_frontend) and serves it from memory with
   ?v=<build> links, <meta name="tp-build"> and /api/state "build"; another build's ?v gets 404 other_build;
   Cache-Control no-store everywhere. Restart after any page change in the order stop, check out, start. A /static

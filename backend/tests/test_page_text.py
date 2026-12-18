@@ -1737,6 +1737,7 @@ def test_the_email_test_goes_through_the_shared_post_helper_and_says_when_the_re
         "  [{ status: 200, data: { ok: true } }, null], [{ status: 200, data: { ok: false } }, null],\n"
         "  [{ status: 200, data: null }, null], [{ status: 200, data: {} }, null], [{ status: 409, data: null }, null],\n"
         "  [{ status: 500, data: null }, null], [null, new Error('timeout')], [null, new TypeError('Failed to fetch')],\n"
+        "  [{ status: 429, data: null, retryAfter: 42 }, null], [{ status: 429, data: null }, null],\n"
         "];\n"
         "process.stdout.write(JSON.stringify(cases.map(function (c) { return emailTestWords(c[0], c[1]); })));\n"
     )
@@ -1748,6 +1749,9 @@ def test_the_email_test_goes_through_the_shared_post_helper_and_says_when_the_re
         assert words[1] == "bad" and "и-мэйл илгээгдсэн эсэх тодорхойгүй" in words[0], words
     assert got[6][0].startswith("Сервер 15 секундэд хариу өгсөнгүй")
     assert got[4] == ["И-мэйл тохируулаагүй байна.", "bad"] and got[5] == ["Илгээж чадсангүй (алдааны код 500).", "bad"]
+    # One test e-mail a minute (2026-12-17): a 429 says to wait, never that the sending failed.
+    assert got[8] == ["Туршилтын и-мэйл саяхан илгээсэн. 42 секундийн дараа дахин оролдоно уу.", "bad"]
+    assert got[9][0].startswith("Туршилтын и-мэйл саяхан илгээсэн. 60 секундийн")
 
 
 def mt5_script() -> str:

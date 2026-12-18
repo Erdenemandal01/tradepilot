@@ -21,8 +21,12 @@ DEVICE_COOKIE = "tp_device"
 DEVICE_DAYS = 90
 
 _SCHEME = "scrypt"
-_N, _R, _P = 2**14, 8, 1
+# New hashes (2026-12-17 audit): OWASP's N=2**14, r=8, p=5 (p=1 before). More parallelism, not more memory: it
+# stays inside the standard library's default 32 MiB, so a server still running older code can check it too.
+_N, _R, _P = 2**14, 8, 5
 _KEY_BYTES = 32
+# A stored hash asking for more than these is refused, not computed (scrypt's time grows with n * r * p).
+_MAX_SCRYPT_N, _MAX_SCRYPT_R, _MAX_SCRYPT_P = 2**17, 16, 8
 MAX_PASSWORD_BYTES = 1024  # refuse absurd inputs before hashing them
 
 
@@ -40,7 +44,7 @@ def hash_password(password: str, salt: bytes | None = None) -> str:
     if not secret or len(secret) > MAX_PASSWORD_BYTES:
         raise ValueError("the password must be 1 to 1024 bytes long")
     salt = salt if salt is not None else os.urandom(16)
-    key = hashlib.scrypt(secret, salt=salt, n=_N, r=_R, p=_P, dklen=_KEY_BYTES)
+    key = hashlib.scrypt(secret, salt=salt, n=_N, r=_R, p=_P, dklen=_KEY_BYTES, maxmem=_maxmem(_N, _R))
     return f"{_SCHEME}${_N}${_R}${_P}${_b64(salt)}${_b64(key)}"
 
 
@@ -54,10 +58,20 @@ def verify_password(password: str, stored: str) -> bool:
         expected = _unb64(key)
         if len(expected) != _KEY_BYTES:  # a cut-off hash must match nothing
             return False
-        actual = hashlib.scrypt(secret, salt=_unb64(salt), n=int(n), r=int(r), p=int(p), dklen=len(expected))
+        cost, block, par = int(n), int(r), int(p)
+        if not (2 <= cost <= _MAX_SCRYPT_N and 1 <= block <= _MAX_SCRYPT_R and 1 <= par <= _MAX_SCRYPT_P):
+            return False
+        actual = hashlib.scrypt(
+            secret, salt=_unb64(salt), n=cost, r=block, p=par, dklen=len(expected), maxmem=_maxmem(cost, block)
+        )
     except (ValueError, TypeError, MemoryError):
         return False
     return hmac.compare_digest(actual, expected)
+
+
+def _maxmem(n: int, r: int) -> int:
+    """Room for scrypt's memory (128 * r * n bytes) plus a margin: the standard library's default is 32 MiB."""
+    return 128 * r * n + 2**24
 
 
 def _sign(secret: str, expires: int, purpose: str = "session") -> str:
@@ -83,6 +97,10 @@ def _valid(token: str | None, secret: str, now: float, purpose: str) -> bool:
         raw, signature = token.split(".")
         expires = int(raw)
     except ValueError:
+        return False
+    # One spelling per token: int() also reads "0123", "+123", "1_23" and other scripts' digits, and a copy
+    # written so would pass the signature but not the list of tokens ended by "log out" (2026-12-17 audit).
+    if raw != str(expires) or expires <= 0:
         return False
     # Compared as bytes: a cookie may carry any characters.
     matches = hmac.compare_digest(signature.encode("utf-8"), _sign(secret, expires, purpose).encode("ascii"))
