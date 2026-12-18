@@ -114,15 +114,16 @@ def test_a_copy_of_the_example_file_keeps_every_other_setting(tmp_path):
     assert {name: getattr(loaded, name) for name in untouched} == {name: getattr(example, name) for name in untouched}
 
 
-@pytest.mark.parametrize("short", ["", "123456789", "есөн үсэг"])
+# Changed on purpose (2026-12-17 audit): at least 16 characters, as docs/DEPLOY.md asks (10 before).
+@pytest.mark.parametrize("short", ["", "123456789", "есөн үсэг", "fifteen chars!!"])
 def test_a_short_password_is_refused_before_anything_is_written(tmp_path, capsys, short):
-    assert len(short) < sp.MIN_LENGTH == 10
+    assert len(short) < sp.MIN_LENGTH == 16
     env = tmp_path / ".env"
     keyboard = Keyboard(short, short)
     assert sp.main(["--env", str(env)], ask=keyboard) == 1
     assert not env.exists()
     assert len(keyboard.prompts) == 1  # it does not go on to ask a second time
-    assert "10" in capsys.readouterr().err
+    assert "16" in capsys.readouterr().err
 
     env.write_text(f"{HASH_KEY}=old-hash\n", encoding="utf-8")
     assert run(env, short, short) == 1
@@ -140,9 +141,9 @@ def test_two_entries_that_differ_change_nothing(tmp_path, capsys):
     assert lines(env) == [f"{HASH_KEY}=old-hash", f"{SECRET_KEY}=old-secret"]
 
 
-@pytest.mark.parametrize("password", ["0123456789", "арван үсэг", "нууц үг 🔑 арван тэмдэгт"])
-def test_ten_characters_are_enough_in_any_script(tmp_path, password):
-    assert len(password) >= 10
+@pytest.mark.parametrize("password", ["0123456789abcdef", "арван зургаан үсэг", "нууц үг 🔑 арван зургаан тэмдэгт"])
+def test_sixteen_characters_are_enough_in_any_script(tmp_path, password):
+    assert len(password) >= 16
     env = tmp_path / ".env"
     assert run(env, password, password) == 0
     assert auth.verify_password(password, Settings(_env_file=env).password_hash.get_secret_value())

@@ -20,7 +20,7 @@ from typing import Callable
 
 from backend.app import auth
 
-MIN_LENGTH = 10
+MIN_LENGTH = 16  # docs/DEPLOY.md asks for 16 (10 before 2026-12-17)
 KEYS = ("TRADEPILOT_PASSWORD_HASH", "TRADEPILOT_SESSION_SECRET")
 
 

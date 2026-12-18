@@ -1,5 +1,8 @@
-# Secrets and local settings
+# Secrets and local settings: .env and every copy of it (.env.bak, .env.old, prod.env ...), but the example
 .env
+.env.*
+*.env
+!.env.example
 
 # Python
 __pycache__/

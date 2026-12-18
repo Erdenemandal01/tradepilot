@@ -15337,6 +15337,11 @@
     if (answer.status === 409) {
       return ['И-мэйл тохируулаагүй байна.', 'bad'];
     }
+    if (answer.status === 429) {
+      // One test e-mail a minute (the server's spacing): the last one may well have gone out.
+      const wait = isNum(answer.retryAfter) ? Math.max(1, Math.ceil(answer.retryAfter)) : 60;
+      return ['Туршилтын и-мэйл саяхан илгээсэн. ' + wait + ' секундийн дараа дахин оролдоно уу.', 'bad'];
+    }
     if (answer.status !== 200) {
       return ['Илгээж чадсангүй (алдааны код ' + answer.status + ').', 'bad'];
     }

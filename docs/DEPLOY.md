@@ -110,6 +110,22 @@ Browsers that still show the old page get «Шинэ хувилбар гарса
 reload button. (The release launcher outside the repository, `../run_release.py`, still describes
 checking out while the server runs; its docstring is the owner's to change.)
 
+## Before Funnel is turned on again (2026-12-17 audit)
+
+The server that runs now (`..\start_release.ps1`, outside the repository) is for this PC only: it does not set
+`TRADEPILOT_COOKIE_SECURE`. Before the site is public again, do these first:
+
+1. A new session secret and a new password of at least 16 characters (a copy of `.env` has been shared before; see
+   "After the .env was shared" below).
+2. `TRADEPILOT_COOKIE_SECURE=true` in the launcher that runs behind Funnel (as `deploy/windows/start_tradepilot.ps1`
+   sets it): the session cookie then never travels over plain HTTP, and every answer carries HSTS (one year).
+3. Only your own Windows account may read the project folder: the Desktop folder lets every local account change it
+   (the audit found `Users: Modify`). The owner decides and runs this himself, in PowerShell, for example:
+
+       icacls "<the folder that holds tradepilot and tradepilot-release>" /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F"
+
+   Check afterwards that the server still starts and can write `tradepilot\data\`.
+
 ## Turn Funnel on, check it, turn it off
 
     tailscale funnel --bg 8000        # public HTTPS -> 127.0.0.1:8000; --bg keeps it after a reboot

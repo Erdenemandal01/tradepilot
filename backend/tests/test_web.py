@@ -17,6 +17,7 @@ import os
 import re
 import threading
 from http.cookies import SimpleCookie
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterator
 
@@ -1015,3 +1016,116 @@ def test_a_stop_signal_ends_the_open_streams_before_the_servers_own_handler_runs
         assert signal.getsignal(signal.SIGINT) is servers_own
     finally:
         signal.signal(signal.SIGINT, before)
+
+
+# --- 2026-12-17 audit: body limit, other sites' writes, logged logins, the test e-mail spaced, HSTS --------------
+
+
+def test_a_logged_out_cookie_written_another_way_still_does_not_work(site):
+    s = site()
+    client = s.member()
+    token = client.cookies.get(auth.COOKIE)
+    assert client.post("/api/logout").status_code == 200
+    for copy in (token, "0" + token, "+" + token):
+        assert s.with_token(copy).get("/api/state").status_code == 401, copy
+
+
+def test_a_body_over_the_limit_is_refused_before_any_route_reads_it(site):
+    s = site()
+    visitor = s.visitor()
+    big = b'{"password": "' + b"x" * main.MAX_BODY_BYTES + b'"}'
+    response = visitor.post("/api/login", content=big, headers={"content-type": "application/json"})
+    assert response.status_code == 413 and response.json() == {"detail": "request too large"}
+    assert response.headers["x-frame-options"] == "DENY"  # answered inside the security headers
+    # The same body in chunks (no Content-Length): refused once more than the limit has been read.
+    chunks = iter([big[:40_000], big[40_000:]])
+    response = visitor.post("/api/login", content=chunks, headers={"content-type": "application/json"})
+    assert response.status_code == 413
+    # A normal login still works, and a bad Content-Length is refused.
+    assert login(visitor).status_code == 200
+    raw = visitor.post("/api/login", content=b"{}", headers={"content-type": "application/json", "content-length": "x"})
+    assert raw.status_code == 400 and raw.json() == {"detail": "bad content-length"}
+    # By its Content-Length alone: logout reads no body, yet a large one is refused before the route runs.
+    member = s.member()
+    assert member.post("/api/logout", content=b"x" * (main.MAX_BODY_BYTES + 1)).status_code == 413
+    assert member.get("/api/state").status_code == 200  # the logout never ran
+
+
+def test_the_body_limit_counts_across_chunks():
+    # Under uvicorn a chunked upload arrives as many messages; the guard counts their total, not each one.
+    seen = []
+
+    async def inner(scope, receive, send):
+        while True:
+            message = await receive()
+            seen.append(len(message.get("body", b"")))
+            if not message.get("more_body"):
+                break
+
+    async def chunks():
+        for _ in range(3):
+            yield {"type": "http.request", "body": b"x" * 40, "more_body": True}
+        yield {"type": "http.request", "body": b"", "more_body": False}
+
+    source = chunks()
+
+    async def receive():
+        return await anext(source)
+
+    guard = main.RequestGuard(inner, limit=100)
+    scope = {"type": "http", "method": "POST", "headers": []}
+    with pytest.raises(main.HTTPException) as caught:
+        asyncio.run(guard(scope, receive, None))
+    assert caught.value.status_code == 413 and seen == [40, 40]  # refused on the third chunk, not before
+
+
+@pytest.mark.parametrize("fetch_site", ["cross-site", "same-site", "CROSS-SITE"])
+def test_a_write_from_another_site_or_port_is_refused(site, fetch_site):
+    s = site()
+    member = s.member()
+    for path in ("/api/login", "/api/logout", "/api/mt5-check", "/api/notify/test"):
+        response = member.post(path, json={}, headers={"sec-fetch-site": fetch_site})
+        assert response.status_code == 403 and response.json() == {"detail": "cross-site request"}, path
+    assert s.notifier.sent == []
+    # Reading is not a write, and the page's own writes (same-origin) and typed addresses (none) pass.
+    assert member.get("/api/health", headers={"sec-fetch-site": fetch_site}).status_code == 200
+    visitor = s.visitor()
+    assert visitor.post("/api/login", json={"password": PASSWORD}, headers={"sec-fetch-site": "same-origin"}).status_code == 200
+    assert member.post("/api/logout", headers={"sec-fetch-site": "none"}).status_code == 200
+
+
+def test_logins_show_in_the_log_with_the_address_and_never_the_password(site, caplog):
+    s = site()
+    caplog.set_level("INFO", logger="tradepilot.web")
+    assert login(s.visitor(), "a wrong guess 123").status_code == 401
+    assert login(s.visitor()).status_code == 200
+    lines = [record.getMessage() for record in caplog.records if record.name == "tradepilot.web"]
+    assert any(line.startswith("wrong password from ") for line in lines)
+    assert any(line.startswith("login from ") for line in lines)
+    assert not any("a wrong guess 123" in line or PASSWORD in line for line in lines)
+
+
+def test_test_emails_are_spaced_a_minute_apart(site, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(main, "_monotonic", lambda: clock[0])
+    s = site()
+    member = s.member()
+    assert member.post("/api/notify/test").json() == {"ok": True}
+    again = member.post("/api/notify/test")
+    assert again.status_code == 429 and again.headers["retry-after"] == "61"
+    clock[0] += main.TEST_EMAIL_SPACING
+    assert member.post("/api/notify/test").json() == {"ok": True}
+    assert len(s.notifier.sent) == 2
+
+
+def test_https_sites_tell_browsers_to_stay_on_https(site):
+    plain = site().visitor().get("/api/health")
+    assert "strict-transport-security" not in plain.headers
+    secure = site(cookie_secure=True).visitor().get("/api/health")
+    assert secure.headers["strict-transport-security"] == "max-age=31536000"
+
+
+def test_every_copy_of_the_env_file_stays_out_of_git_but_the_example():
+    lines = (Path(__file__).resolve().parents[2] / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert {".env", ".env.*", "*.env", "!.env.example"} <= set(lines)
+    assert set_password.MIN_LENGTH == 16  # docs/DEPLOY.md asks for 16 characters
