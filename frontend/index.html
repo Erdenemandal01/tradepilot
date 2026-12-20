@@ -345,7 +345,7 @@
 <p id="range-cone-targets" hidden></p>
 <p class="range-cone-guide">Өнгөт бүс сүүлийн хаалтаас эхэлнэ. Доторх ногоон бүс түүхэн хаалтуудын голын 50%-ийг, цэнхэр нь 80%-ийг, гаднах нь 95%-ийг хамарна. Таамаг асаалттай үед ягаан шугам загварын тооцоог харуулна. Унтраавал цайвар тасархай шугамаар медианыг зурна. Бодит хаалт хүрээнээс гарч болно.</p>
 <p id="range-cone-touch-guide" class="range-cone-guide" hidden>Хүрэлтийн хувьд дээд, доод түвшний аль нэгийг хугацааны дотор шүргээд буцсан хөдөлгөөн ч тоологдоно.</p>
-<p id="range-cone-check" hidden></p>
+<p id="range-cone-check" class="range-cone-guide">Анхаар: Binance XAUUSDT дээрх өмнөх шалгалтад (2026.09.01–12.12, өдөр бүр 00:00 UTC, 103 удаа, M1–H4 график) энэ зургийн 50 / 80 / 95%-ийн бүсүүд нэрлэсэн хувиасаа цөөн хаалтыг багтаасан (тайлан: docs/reports/2026-12-14-chart-ranges.md). Бусад интервалд хэмжээгүй. Хэмжсэн бүртгэлтэй хүрээг доорх «Хэлбэлзлийн хүрээ» самбараас харна уу.</p>
 </details>
 </section>
 <p id="chart-signal-status" class="chart-signal-status" role="status" hidden></p>
@@ -452,8 +452,22 @@
 </section>
 </div>
 
-<!-- Under the chart, in its column on a desktop: the next news and the newest signals. -->
+<!-- Under the chart, in its column on a desktop: «Таамаг» across it, the next news and the newest signals, and
+     «Хэлбэлзлийн хүрээ» across it last. -->
 <div class="live-lower">
+<!-- «Таамаг» (GET /api/ledger/latest): what each model wrote at the newest M15 close, beside its measured record.
+     Measurement only: it never creates, flips, blocks or grades a signal. -->
+<section id="predict" class="card panel predict-card" aria-labelledby="predict-title">
+<div class="panel-head">
+<h2 id="predict-title" class="label">Таамаг</h2>
+<span class="tag tag-warn" title="Загваруудын тооцоо ба хэмжсэн бүртгэл: дохио биш, зөвлөгөө биш">Туршилтын</span>
+<span id="predict-chip"></span>
+</div>
+<p id="predict-meta" class="panel-note"></p>
+<div id="predict-body" class="predict-body"><div class="empty">Ачаалж байна</div></div>
+<p class="panel-note">Таамаг бүрийг M15 лаа хаагдсанаас хойш 60 секундийн дотор нэг удаа бичээд дараа нь өөрчлөхгүй; хугацаа нь дуусахад тухайн эх үүсвэрийн хаагдсан лаагаар нэг удаа онооно. Сервер ажилласан цагт л бичигдэнэ. «Саармаг» гэдэг нь сүүлийн 90 хоногт ийм хугацаанд гарсан хөдөлгөөний хамгийн жижиг гуравны нэгээс бага хөдөлгөөн. Хүрээ нь зорилт биш: өнгөрсөн хөдөлгөөний 68% ба 95% нь багтсан зай; 4 ба 24 цагийн 95% хүрээ цөөн тооны бие даасан үе дээр тулгуурласан тул ойролцоо. «Энгийн давтамж» бол таамаг биш, харьцуулах суурь. Магадлал бүрийн хажууд хэмжсэн бүртгэл нь бий; AI-ийн итгэл биш. Зах зээл хаалттай (байж магадгүй) цагт таамаг бичихгүй. Дохио биш, зөвлөгөө биш.</p>
+<a class="card-link" href="#research">Таамгийн бүртгэл →</a>
+</section>
 <section id="news-tile" class="card tile news-card" aria-labelledby="news-tile-title">
 <h2 id="news-tile-title" class="tile-label">Дараагийн мэдээ</h2>
 <div id="news-next-value" class="tile-value">—</div>
@@ -477,6 +491,33 @@
 <div id="recent-msg" class="result" role="status"></div>
 <p class="panel-note">Сервер тэр даруй зарласан сүүлийн 3 дохио (журналаас), симуляцын төлөвтэй: бодит арилжаа биш. Мөр дээр дарвал график тэр дохионы цаг руу очиж орох бүс, TP, SL-ийг зурна.</p>
 <a class="card-link" href="#history">Бүх дохионы түүх →</a>
+</section>
+<!-- «Хэлбэлзлийн хүрээ» (GET /api/vol-cone): a view only; it never feeds the signal rule. -->
+<section id="volcone" class="card panel volcone-card" aria-labelledby="volcone-title">
+<div class="panel-head">
+<h2 id="volcone-title" class="label">Хэлбэлзлийн хүрээ</h2>
+<span class="tag tag-warn" title="Түүхэн хэлбэлзлээс тооцсон статистик хүрээ: дохио биш, зорилт биш">Туршилтын</span>
+</div>
+<div class="volcone-controls">
+<span id="volcone-horizon-label" class="filter-label">Хугацаа</span>
+<div id="volcone-horizon" class="segmented seg-small" role="group" aria-labelledby="volcone-horizon-label">
+<button type="button" data-horizon="4h" aria-pressed="true">4 цаг</button>
+<button type="button" data-horizon="24h" aria-pressed="false">24 цаг</button>
+<button type="button" data-horizon="7d" aria-pressed="false">7 хоног</button>
+</div>
+<span id="volcone-lookback-label" class="filter-label">Түүхийн загвар</span>
+<div id="volcone-lookback" class="segmented seg-small" role="group" aria-labelledby="volcone-lookback-label">
+<button type="button" data-lookback="3m" aria-pressed="true">3 сар</button>
+<button type="button" data-lookback="1y" aria-pressed="false">1 жил</button>
+<button type="button" data-lookback="long" aria-pressed="false">Урт хугацаа</button>
+</div>
+</div>
+<p id="volcone-meta" class="panel-note"></p>
+<div id="volcone-body" class="volcone-body"><div class="empty">Ачаалж байна</div></div>
+<p id="volcone-rule" class="panel-note volcone-rule"><strong>Хүрээ нь зорилт биш.</strong> 68% гэдэг нь сонгосон түүхэн дэх ижил урттай, зах зээлийн ижил төлөвт эхэлсэн үеүдийн 100 хаалтын 68 нь энэ хүрээнд багтсан гэсэн үг. Ирээдүйд мөн тийм байна гэсэн амлалт биш: бодитоор хэд нь багтсаныг дээрх бүртгэл харуулна. Ханш хүрээний захад хүрнэ гэсэн үг биш; хүрээнээс гарч ч болно.</p>
+<p class="panel-note">Дээд (↑) ба доод (↓) хагас нь нэг тархалтын хоёр тал. Аль тал руу явахыг таамагладаггүй: дохио биш.</p>
+<p class="panel-note">Түүхэн шалгалт: өнгөрсөн өгөгдөл дээр давтан тооцсон дүн. Загварыг сонгохдоо энэ өгөгдлийн нэг хэсгийг урьдчилан харсан тул батлах нотолгоо биш. Шууд бүртгэл: хүрээг хугацаа эхлэхэд нэг удаа бичиж, дууссаны дараа бодит хаалтаар нэг удаа үнэлдэг; батлах эсвэл няцаах нотолгоо зөвхөн эндээс хуримтлагдана. Бичлэг зөвхөн сервер ажиллаж байсан цагт үүснэ. «Бүх хугацаанд дотор» гэдэг нь ханш хугацааны туршид эцсийн хүрээний хоёр хязгаараас нэг ч удаа гараагүйг хэлнэ: хаалтын хувиас үргэлж бага байна.</p>
+<p class="panel-note">Тооцоо: энэ эх үүсвэрийн хаагдсан M15 лааны хаалтаас, сонгосон түүхийн доторх, зах зээлийн ижил төлөвт (нээлттэй, эсвэл амралтын өдөр ба баяраар хаалттай) эхэлсэн бүх үеийн ижил хугацааны дараах өөрчлөлтийг (логарифм өгөөж) авч, 2.5, 16, 50, 84, 97.5 дахь хувийн цэгийг одоогийн хаалтад үржүүлнэ. Хэвийн тархалт гэж үздэггүй. Өдрийн цаг, мэдээ, хэлбэлзлийн өндөр намыг ялгадаггүй: идэвхтэй цагт хүрээ нарийн, тайван цагт өргөн гарч болно. Зах зээл хаалттай цагт сүүлийн хаалтын үнийг уншина. 3 сар = 13 долоо хоног, 1 жил = 52 долоо хоног, Урт хугацаа = эх үүсвэрийн бүх түүх (2 жилээс доошгүй).</p>
 </section>
 </div>
 
@@ -726,6 +767,28 @@
 <span class="tag tag-neutral">Бүх хугацаа · зөвхөн зарласан дохио</span>
 </div>
 <div id="quality-body" class="quality-body" aria-live="off"><div class="empty">Ачаалж байна</div></div>
+</section>
+
+<!-- «Таамгийн бүртгэл» (GET /api/ledger): the live, write-once record of each model per horizon, scored against the
+     climatology baseline; the level-hit record (GET /api/analysis "live_record") beside it, never added to it. -->
+<section id="research-ledger" class="card panel research-ledger" aria-labelledby="research-ledger-title">
+<div class="panel-head">
+<h2 id="research-ledger-title" class="label">Таамгийн бүртгэл</h2>
+<span class="tag tag-neutral">Шууд бүртгэл · түүхэн шалгалт биш</span>
+</div>
+<div class="analysis-window-row">
+<span id="ledger-horizon-label" class="filter-label">Таамгийн хугацаа</span>
+<div id="ledger-horizon" class="segmented seg-small" role="group" aria-labelledby="ledger-horizon-label">
+<button type="button" data-horizon="15m" aria-pressed="false">15 минут</button>
+<button type="button" data-horizon="1h" aria-pressed="true">1 цаг</button>
+<button type="button" data-horizon="4h" aria-pressed="false">4 цаг</button>
+<button type="button" data-horizon="24h" aria-pressed="false">24 цаг</button>
+</div>
+</div>
+<div id="ledger-body" class="ledger-body" aria-live="off"><div class="empty">Ачаалж байна</div></div>
+<h3 class="analysis-sub">Түвшинд хүрэх магадлалын бүртгэл</h3>
+<div id="ledger-level" class="ledger-level" aria-live="off"><div class="empty">Ачаалж байна</div></div>
+<p class="panel-note">Энд зөвхөн энэ серверийн шууд бичсэн таамаг ба бодит хаалт байна: сервер ажилласан цагийнх л. Түүхэн шалгалтын (backtest) ба walk-forward-ын тоо энд ороогүй: тэдгээр нь «Түүхэн шалгалт (backtest)», «Таамгийн үнэлгээ» хэсэгт тусдаа. Эх үүсвэр бүр өөрийн бүртгэлтэй; өөр эх үүсвэрийн мөрийг хэзээ ч нийлүүлэхгүй. Дүгнэлтийн дүрмийг эхний мөр бичигдэхээс өмнө тогтоосон. Дараалсан таамгийн хугацаа давхцдаг тул мөрийн тоо нь бодит нотолгооноос их мэт харагдана. «Хамгийн их хувьтай ангилал» нь тооцооны дүн; «M15 таамаг»-ын хувьд загварын өөрийн үг биш. Шалгуурыг нэг удаа давах нь нотолгоо биш: цөөн долоо хоногтой үед санамсаргүй давах магадлал нэрлэсэн 2.5%-иас өндөр. Түвшинд хүрэх магадлалын бүртгэл нь «Зах зээлийн шинжилгээ» хэсгийн загварын өөрийн шууд бүртгэл: өөр асуулт, өөр дүрэмтэй тул дээрх хүснэгттэй нийлүүлэхгүй.</p>
 </section>
 </section>
 

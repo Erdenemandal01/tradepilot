@@ -142,6 +142,8 @@ def site(tmp_path, monkeypatch):
                 # Never the digest or headline files in data/ on this PC (Phase 8).
                 "digest_path": str(tmp_path / "news_digests.db"),
                 "headlines_path": str(tmp_path / "news_headlines.db"),
+                # Never the prediction ledger in data/ on this PC (backup.PATH_SETTINGS names it: test_backup).
+                "prediction_ledger_path": str(tmp_path / "prediction_ledger.db"),
             }
             settings = Settings(_env_file=None, **{**base, **values})
         source = FakeSource(UP, cursor, FakeClock(opens_at(cursor - 1) + 3))

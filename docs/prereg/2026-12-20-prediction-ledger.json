@@ -1,0 +1,62 @@
+{
+  "name": "2026-12-20-prediction-ledger",
+  "title": "The prediction ledger («Таамаг» / «Таамгийн бүртгэл»), rule ledger-1",
+  "rule": "ledger-1",
+  "written": "2026-12-20, before any ledger row existed anywhere",
+  "label": "Measurement only: nothing here creates, flips, blocks, grades or announces a signal; not financial advice",
+  "calendar_sha256": "c1c8ce8e3a836694c786255da732d2f1a453ba4138174ad3bf205b2f64b735e2",
+  "frozen": {
+    "RULE": "ledger-1",
+    "TIMEFRAME": "M15",
+    "STEP": 900,
+    "HORIZONS": {
+      "15m": 900,
+      "1h": 3600,
+      "4h": 14400,
+      "24h": 86400
+    },
+    "LOOKBACK_S": 7776000,
+    "MIN_SAMPLES": 3000,
+    "SPAN_SLACK_S": 345600,
+    "NEUTRAL_SHARE": [
+      1,
+      3
+    ],
+    "QUANTILES": [
+      0.025,
+      0.16,
+      0.5,
+      0.84,
+      0.975
+    ],
+    "THIN_TAIL_SLOTS": 400,
+    "MAX_WRITE_DELAY_S": 60,
+    "BASELINE": "climatology",
+    "BASELINE_VERSION": "1",
+    "RIDGE": "ridge_m15",
+    "RIDGE_VERSION_PREFIX": "1",
+    "RIDGE_POINT": {
+      "15m": 0,
+      "1h": 3
+    },
+    "RIDGE_PROB_HORIZON": "1h",
+    "RIDGE_BAND_LEVEL": 0.8,
+    "RIDGE_MAPPING": "binary_up_with_baseline_neutral",
+    "MIN_WEEKS": 8,
+    "MIN_SCORED": 2000,
+    "MIN_SLOTS": 100,
+    "DRAWS": 10000,
+    "SEED": 20261220,
+    "RELIABILITY_BINS": 20,
+    "MIN_BIN_N": 100,
+    "WEEK": 604800,
+    "MONDAY": 345600,
+    "VERDICT_PASSED": "passed",
+    "VERDICT_NOT_PASSED": "not_passed",
+    "CALENDAR_LABEL": "New York hours with US summer time and CME's gold holiday schedule (Christmas, New Year and Good Friday closed; early closes on Christmas Eve and US holidays); MOT Capital's own calendar not confirmed",
+    "CALENDAR_SPAN": [
+      1767225600,
+      1861920000
+    ]
+  }
+}

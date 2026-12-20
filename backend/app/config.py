@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     # Neither is in git (data/ is ignored).
     levelprob_model_path: str = "data/levelprob_model.json"
     level_predictions_path: str = "data/level_predictions.db"
+    # The prediction ledger («Таамаг», «Таамгийн бүртгэл»; GET /api/ledger/latest, GET /api/ledger;
+    # backend/app/ledger.py): what each model said at every closed M15 candle and what the price really did,
+    # written once, scored under the frozen pre-registration docs/prereg/2026-12-20-prediction-ledger.*.
+    # SQLite, its own file; written only while the live feed runs and the pre-registration is frozen.
+    prediction_ledger_path: str = "data/prediction_ledger.db"
 
     # The signal journal (SQLite, standard library): one row per sent signal with its simulated
     # outcome ("Симуляц"). It survives a restart. Not in git (data/ is ignored).

@@ -293,6 +293,24 @@ Price difference: in Phase 3 record the source price next to the broker's
 MT5 price 20 times and report the mean and maximum difference. If the
 difference is larger than the entry zone, change the source.
 
+Prediction ledger (built 2026-12-20; `core/retdist.py`, `core/ledger.py`,
+`backend/app/ledger.py`, docs/WEB.md "The prediction ledger"): a live,
+write-once record of what each model says at every closed M15 candle about
+the price 15 min, 1 h, 4 h and 24 h later, written within 60 s of the close
+and settled once from the same feed's closed candle. Models: a climatology
+baseline (the last 90 days' moves over that horizon; "neutral" is their
+smallest third) and the ridge forecast at 15 min and 1 h; "the price stays"
+and "one third each" are the references. Scored with the three-class Brier
+score and its skill against the baseline and against thirds, the hit rates
+beside the constant calls, range coverage and the central error. One record
+per feed, model version and horizon, never pooled. The reading rule is
+pre-registered (`docs/prereg/2026-12-20-prediction-ledger.*`; no row is
+written before the owner's freeze): nothing is concluded before 8 weeks,
+2,000 scored rows and 100 non-overlapping slots; then one frozen evaluation,
+"passed the pre-set bar" or not, never "confirmed", and a pass changes
+nothing that is announced. It measures; it is not a new model, and section 2
+stays as it is.
+
 Past results do not prove future profit.
 
 ## 7. API and notifications
@@ -605,13 +623,26 @@ panels").
   interval is not the M15 signal rule's; «Туршилтын таамаг» off by default, with «давуу тал
   батлагдаагүй» while the measured record shows no edge; the signal card says what, why and
   when, with the details in one closed «Үндэслэл»; «Дараагийн мэдээ» and «Сүүлийн дохио»
-  (announced, «Симуляц») under it.
+  (announced, «Симуляц») under it. Since 2026-12-20 «Таамаг» comes first under the chart, across
+  its column: what each model wrote at the newest M15 close for 15 min, 1 h, 4 h and 24 h, the
+  climatology baseline labelled as a comparison and not a forecast, every percentage beside its
+  measured record, «давуу тал батлагдаагүй» until the ledger's pre-set bar is passed (docs/WEB.md
+  "The prediction ledger").
+- «Хэлбэлзлийн хүрээ» (2026-12-20), last under the chart, full width: a volatility cone of the
+  feed's own closed M15 closes for 4 h, 24 h and 7 days under three lookbacks (3 сар, 1 жил, Урт
+  хугацаа), built from windows that started in the same market state, always beside how often
+  the price really closed inside it (the exploratory back-test and the pre-registered forward
+  log, each per market state, never pooled); «Хүрээ нь зорилт биш», a view only, no coverage
+  figure typed into the page (docs/WEB.md "The volatility cone"). The chart's older range cone
+  («Дараагийн үнийн хүрээ», `/api/range-cone`) stays as it is until it is moved to this model.
 - «Дохионы түүх»: named filters; counts from the server over every filtered row, «Зарласан»
   and «Дахин тооцсон» apart, never one blended win rate; 50 rows a page with «Цааш»; a row
   dialog with «График дээр харах», which refuses another feed in words.
 - «Судалгаа»: «Давуу тал батлагдаагүй · симуляц, бодит арилжаа биш»; backtest, E1, grades
   and the forecast's record, with n and 95% intervals only where the API gives them, else
-  «интервал тооцоогүй · n = X».
+  «интервал тооцоогүй · n = X». Since 2026-12-20 «Таамгийн бүртгэл» comes last: the ledger's live
+  record per horizon and model beside the climatology baseline, with the level-hit model's own
+  live record beside it and never added to it; no back-test figure is blended in.
 - «Календарь»: the release time, the watch window and the filter's mode apart; an event
   dialog with the real fields; the sources line; the AI digest as a fold.
 - «Тохиргоо»: notifications and sound, the manual MT5 Bid/Ask check and its readings, a data

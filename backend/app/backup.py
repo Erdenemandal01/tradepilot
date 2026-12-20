@@ -60,6 +60,7 @@ BUSY_TIMEOUT = 30.0  # waits for a writer of the live file to finish its transac
 PATH_SETTINGS = (
     "journal_path",
     "level_predictions_path",
+    "prediction_ledger_path",
     "news_audit_path",
     "digest_path",
     "headlines_path",

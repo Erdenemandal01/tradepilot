@@ -5577,3 +5577,172 @@ html.chart-max body {
 .quality-body.is-stale .quality-callouts {
   opacity: 0.7;
 }
+
+/* «Хэлбэлзлийн хүрээ» (GET /api/vol-cone): full width under the chart's lower cards. */
+.volcone-card {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.volcone-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.volcone-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.volcone-table {
+  font-variant-numeric: tabular-nums;
+}
+
+.volcone-rule {
+  padding: 10px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: 10px;
+  background: var(--warn-fill);
+}
+
+.volcone-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.volcone-body p {
+  margin: 0;
+}
+
+.volcone-body.is-stale .volcone-plot,
+.volcone-body.is-stale .table-wrap {
+  opacity: 0.7;
+}
+
+/* ---------- «Таамаг» (GET /api/ledger/latest) and «Таамгийн бүртгэл» (GET /api/ledger), 2026-12-20 ---------- */
+
+/* «Таамаг»: across the chart's column, above the next news; one cell per horizon, wrapping when the column is narrow. */
+.predict-card {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.predict-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+  gap: 10px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.predict-body > .empty,
+.predict-body > .panel-error,
+.predict-body > .predict-note {
+  grid-column: 1 / -1;
+}
+
+.predict-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--inset);
+}
+
+.predict-cell p,
+.predict-note {
+  margin: 0;
+}
+
+.predict-head {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.predict-model {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.predict-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.predict-line {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* One class a line: glyph and word, the percentage, and a bar whose length repeats the number. */
+.predict-prob {
+  display: grid;
+  grid-template-columns: 7em 4.5em minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.predict-bar {
+  display: block;
+  width: 100%;
+  height: 8px;
+}
+
+.predict-body.is-stale .predict-cell {
+  opacity: 0.7;
+}
+
+/* «Таамгийн бүртгэл»: full width after «Дохионы чанар»; the table scrolls sideways inside its wrapper. */
+.research-ledger {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ledger-body,
+.ledger-level {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.ledger-body p,
+.ledger-level p {
+  margin: 0;
+}
+
+.ledger-table {
+  min-width: 1080px;
+}
+
+.ledger-plot svg {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+}
+
+.ledger-body.is-stale .table-wrap,
+.ledger-body.is-stale .ledger-plot,
+.ledger-level.is-stale .table-wrap {
+  opacity: 0.7;
+}

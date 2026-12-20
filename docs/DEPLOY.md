@@ -187,7 +187,9 @@ right; the older program cannot read the migrated file.
 ## Backups of the data (2026-12-16)
 
 The records in `data\` cannot be downloaded again: the signal journal (with the E1 and S1 experiments),
-the chart paper account, the level predictions, the news audit and digests, the hand-typed MT5 readings.
+the chart paper account, the level predictions, the news audit and digests, the hand-typed MT5 readings,
+and since 2026-12-20 the prediction ledger (`prediction_ledger.db`) and the cone's forward log
+(`cone_forecasts.db`): a row that is lost can never be written again.
 `.gitignore` keeps them out of git, so `git clean -fdx`, a deleted folder or a disk fault would end them.
 
 **The server makes the backups itself** when `TRADEPILOT_BACKUP_DIR` names a folder (empty: off). One
@@ -203,6 +205,9 @@ Not copied: `.env` (keep your password somewhere else; `set_password` writes a n
 histories (downloaded again), the logs, the journal's migration copies, anything in a subfolder.
 Kept: the newest backup of each of the last 14 days and 8 weeks (`TRADEPILOT_BACKUP_KEEP_DAILY`,
 `TRADEPILOT_BACKUP_KEEP_WEEKLY`); nothing else in the folder is touched. A day's backup is about 4 MB.
+The cone's files sit at the top of `data\` and are copied too: the forward log, the back-test record
+(`volcone_record.json`) and the candle store `volcone_candles.db`. The store could be rebuilt from Binance,
+but it is copied all the same and adds about 4 MB a year of history to each backup (an estimate).
 A failed backup is a system alert on the page (and an e-mail with SMTP set up), tried again an hour later.
 «Тохиргоо» → «Өгөгдлийн төлөв» → «Нөөц хуулбар» shows the last whole backup and the folder.
 
@@ -222,6 +227,72 @@ By hand, with the server running or not (`--list` shows the backups):
 3. Copy the file from the backup folder into `data\`. Take every file you restore from the same backup
    folder: they were copied within seconds of each other.
 4. Start the server and check the dashboard's history.
+
+## The volatility cone and the prediction ledger (2026-12-20)
+
+This version brings «Хэлбэлзлийн хүрээ» (docs/WEB.md "The volatility cone") and «Таамаг» / «Таамгийн бүртгэл»
+(docs/WEB.md "The prediction ledger"). Both only measure; neither touches a signal. Neither writes a forward row
+before its pre-registration is frozen, so the code can run before the freeze: the panels then say «Шууд бүртгэл
+эхлээгүй.» and «Бүртгэлийн дүрэм (урьдчилсан бүртгэл) хараахан батлагдаагүй тул таамаг бичихгүй.»
+
+After the merge, in this order:
+
+1. **Read and approve both pre-registrations**: `docs\prereg\2026-12-20-volcone-v1.md` and
+   `docs\prereg\2026-12-20-prediction-ledger.md` (each with its `.json`). They fix what is claimed, the model, the
+   reading rule and what was looked at before. A change to a text is made now, before its `.sha256` exists; after
+   the freeze a change needs a new model version (the cone) or a new rule id (the ledger).
+2. **The freeze: write the two `.sha256` files** in `docs\prereg\`, as plain text (ASCII or UTF-8, with or without a
+   BOM; UTF-16 with a BOM, which PowerShell 5.1's `>` writes, is read too, as by the S1 reader).
+   - `2026-12-20-volcone-v1.sha256`: the three lines that
+
+         .venv\Scripts\python.exe -m backend.scripts.evaluate_volcone --hashes
+
+     prints in the `tradepilot` folder (a `#` line with the informational hash of `core/volcone.py`, then the
+     LF-form hashes of the `.md` and the `.json`; the cone accepts the LF form only), then a line
+     `frozen <YYYY-MM-DD hh:mm:ss> UTC`.
+   - `2026-12-20-prediction-ledger.sha256`, in the S1 file's format: `<sha256>  2026-12-20-prediction-ledger.md`,
+     `<sha256>  2026-12-20-prediction-ledger.json`, `frozen <UTC time>`. Any line-ending form of a hash is accepted,
+     so `(Get-FileHash docs\prereg\2026-12-20-prediction-ledger.md -Algorithm SHA256).Hash.ToLower()` will do.
+     Anything else only as a `#` comment: a hash line naming a file that is not in `docs\prereg` stops the ledger
+     (`prereg_mismatch`). Once the first ledger row exists, never rewrite the `.md`'s line, not even to another
+     line-ending form of the same text: the server compares it with the hash stored with its first row
+     (`prereg_changed`, and nothing more is written).
+
+   Commit both files. The server reads them from the checkout it runs from (on this PC
+   `..\tradepilot-release\docs\prereg`), so they reach it with the release checkout of the next step.
+3. **Restart** in the order stop, check out, start ("Page changes need a restart" above): the new page, the two
+   new threads and the frozen files come only with a restart.
+4. On the first start with the live feed nothing is to be done by hand:
+   - the cone's candle store `data\volcone_candles.db` fills itself through the source's history call: on Binance
+     about 27 or 28 calls in a few minutes (at most 120 a day; a 418 or 429 pauses it for at least 15 minutes, also
+     across a restart). Its state is in `/api/vol-cone` → `history.fill` and on the panel's fill line;
+   - the ledger loads the last 90 days of M15 candles at every start (about 6 Binance requests, also before the
+     freeze);
+   - the cone's forward rows begin at the next origin: 4 h at 00, 04, 08, 12, 16 and 20 UTC (08:00, 12:00, 16:00,
+     20:00, 00:00, 04:00 in Ulaanbaatar), 24 h at 04:00 UTC (12:00 in Ulaanbaatar), 7 d on Monday 04:00 UTC. Ledger
+     rows begin at the next M15 close with the feed ok and the market open. Rows exist only for moments at which
+     the server runs: both records are a sample of its hours.
+5. **Run the cone's back-test once**, when the fill is done (`history.fill.state` "idle" and `exhausted` true), in
+   the `tradepilot` folder (the one whose `data\` the server uses; `..\start_release.ps1` sets it), with the server
+   running or not:
+
+       .venv\Scripts\python.exe -m backend.scripts.evaluate_volcone --source binance --symbol XAUUSDT
+
+   It opens `data\volcone_candles.db` read-only and writes `data\volcone_record.json` (whole or not at all) and
+   `docs\reports\<date>-volcone-backtest.md` (about 20 s for a year of candles). The server picks the record up
+   without a restart. From another folder pass `--store` and `--out` pointing at the server's `data\`: by default the
+   script uses the `data\` of its own checkout. Run it again whenever a newer back-test is wanted; the back-test is
+   exploratory, the forward log is the evidence.
+6. **Check**: `/api/vol-cone?horizon=4h` answers `status` "ready", «3 сар» and «1 жил» available and «Урт хугацаа»
+   unavailable (`history_too_short`: Binance's history is too short before 2027-12-09), `prereg.sha256` set, the
+   records' `forward.available` true and, after step 5, `record_file.available` true. `/api/ledger/latest` shows
+   `prereg.ok` true and `writer.state` "writing" (on a weekend its `status` stays "unavailable" with
+   `market_closed`). Before the freeze both say `no_prereg`.
+
+New files in `data\`, all in the daily backups: `volcone_candles.db`, `cone_forecasts.db` (with the first forward
+row), `volcone_record.json` (from the script) and `prediction_ledger.db` (with the first ledger row;
+`TRADEPILOT_PREDICTION_LEDGER_PATH`). Do not edit or delete them by hand: the tables refuse changes, and a lost
+forward row or ledger row can never be written again.
 
 ## Turning the AI digest on (Phase 8)
 
