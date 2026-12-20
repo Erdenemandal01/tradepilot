@@ -46,6 +46,7 @@ from backend.app.core import quality as qual
 from backend.app.core import rangecone
 from backend.app.datasource import DataSource, DataSourceError, make_source
 from backend.app.forecast import Forecaster
+from backend.app.ledger import Feed as LedgerFeed, LedgerService
 from backend.app.live import HIGHER, LiveFeed
 from backend.app.news import make_calendar
 from backend.app.news.audit import NewsAudit
@@ -57,6 +58,7 @@ from backend.app.panels import BacktestView, SwingView, backtest_status, stats_b
 from backend.app.position_cutover import legacy_position
 from backend.app.runlog import BEAT_SECONDS, RunLog, gap_words
 from backend.app.timeframe_positions import TimeframePositions
+from backend.app.volcone_service import HORIZONS as VOLCONE_HORIZONS, VolConeService
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 STATIC_DIR = FRONTEND_DIR / "static"
@@ -589,6 +591,29 @@ def create_app(
         # The M15 candles the levels come from (the feed keeps history_candles): a model fitted on another window is refused.
         level_window=level_window(settings.history_candles),
     )
+    # The prediction ledger («Таамаг», «Таамгийн бүртгэл»; GET /api/ledger/latest, GET /api/ledger): its own thread
+    # and file. It reads the feed through four read-only callables (never feed.tick) and writes only while the live
+    # feed runs and the pre-registration is frozen. Measurement only: it never reaches a signal, card or e-mail.
+    ledger = LedgerService(
+        feed.frame, feed.prediction, lambda: feed.health()["feed"], feed.now,
+        feed=LedgerFeed(price_source.name, price_source.symbol, settings.signal_timeframe),
+        path=settings.prediction_ledger_path,
+        fetch_history=price_source.fetch_history, fetch_range=price_source.fetch_range,
+        live=lambda: feed.running,
+    )
+    # «Хэлбэлзлийн хүрээ» (GET /api/vol-cone): its own thread and files beside the journal. A view only: it reads
+    # the feed's candles and never reaches the signal rule, the journal or the notifier.
+    cone_dir = Path(settings.journal_path).parent
+    volcone = VolConeService(
+        feed.frame,
+        feed.now,
+        feed_status=lambda: feed.health()["feed"],
+        source=price_source,
+        store_path=cone_dir / "volcone_candles.db",
+        log_path=cone_dir / "cone_forecasts.db",
+        record_path=cone_dir / "volcone_record.json",
+        live=lambda: feed.running,
+    )
     # Backups of the data files that cannot be rebuilt, on their own thread (TRADEPILOT_BACKUP_DIR; empty: off).
     # A failed backup is a system alert of the feed: on the page and, with SMTP set up, by e-mail.
     backup = BackupService(
@@ -639,6 +664,8 @@ def create_app(
             for worker in digest_threads:
                 worker.start()
         analysis_thread = None
+        ledger_thread = None
+        volcone_thread = None
         if feed_on:
             def run_feed_with_positions() -> None:
                 # Fix the cutover time before starting ingestion. On a temporary old-journal lock
@@ -665,6 +692,10 @@ def create_app(
             thread.start()
             analysis_thread = threading.Thread(target=analysis.run, args=(stop,), name="analysis", daemon=True)
             analysis_thread.start()
+            ledger_thread = threading.Thread(target=ledger.run, args=(stop,), name="ledger", daemon=True)
+            ledger_thread.start()
+            volcone_thread = threading.Thread(target=volcone.run, args=(stop,), name="volcone", daemon=True)
+            volcone_thread.start()
         runlog_thread = None
         if feed_on:
             try:
@@ -711,6 +742,12 @@ def create_app(
             if analysis_thread is not None:
                 analysis_thread.join(timeout=2)  # a candle request in flight ends by its own timeout (daemon thread)
             analysis.close()
+            if ledger_thread is not None:
+                ledger_thread.join(timeout=2)  # a history load in flight ends by its own timeout (daemon thread)
+            ledger.close()
+            if volcone_thread is not None:
+                volcone_thread.join(timeout=2)  # a history call in flight ends by its own timeout (daemon thread)
+            volcone.close()
             if calendar_thread is not None:
                 calendar_thread.join(timeout=2)  # a request in flight ends by its own timeout (daemon thread)
             for worker in digest_threads:
@@ -742,6 +779,8 @@ def create_app(
     app.state.digest = digest
     app.state.headlines = headlines
     app.state.analysis = analysis
+    app.state.ledger = ledger
+    app.state.volcone = volcone
     app.state.timeframe_positions = timeframe_positions
     app.state.backup = backup
     app.state.runlog = runlog
@@ -1088,6 +1127,14 @@ def create_app(
             raise HTTPException(status_code=422, detail="4h is supported on minute charts only")
         return timeframe_positions.range_cone(tf, four_hour=horizon == "4h")
 
+    @api.get("/vol-cone")
+    def vol_cone(horizon: str = "4h") -> dict[str, Any]:
+        """«Хэлбэлзлийн хүрээ»: every lookback's cone for one horizon with its measured records (docs/WEB.md
+        "The volatility cone"). It never changes a signal."""
+        if horizon not in VOLCONE_HORIZONS:
+            raise HTTPException(status_code=422, detail="horizon 4h, 24h or 7d")
+        return volcone.block(horizon)
+
     @api.get("/outcomes")
     def outcomes(
         period: str = "7d", side: str = "all", origin: str = "all", limit: int | None = None, before: str | None = None
@@ -1157,6 +1204,30 @@ def create_app(
                 status_code=503, detail={"code": "analysis_unavailable"}, headers={"Retry-After": "10"}
             ) from None
         return Response(body, media_type="application/json")
+
+    def ledger_answer(kind: str) -> Response:
+        # Strict JSON bytes from the ledger's last check: 200 in every state it knows, including no file. Only an
+        # unexpected error costs this route a 503 ledger_unavailable; a request never writes or asks the source.
+        try:
+            body = ledger.payload(kind)
+        except Exception as error:  # noqa: BLE001 - never another route's problem
+            log.warning("ledger: not available: %s", type(error).__name__)
+            raise HTTPException(
+                status_code=503, detail={"code": "ledger_unavailable"}, headers={"Retry-After": "10"}
+            ) from None
+        return Response(body, media_type="application/json")
+
+    @api.get("/ledger/latest")
+    def ledger_latest() -> Response:
+        """«Таамаг»: what each model says now at 15 min, 1 h, 4 h and 24 h, with its record (docs/WEB.md "The
+        prediction ledger"). Measurement only: it never changes a signal."""
+        return ledger_answer("latest")
+
+    @api.get("/ledger")
+    def ledger_record() -> Response:
+        """«Таамгийн бүртгэл»: every model's scored record per horizon beside the climatology baseline, under the
+        frozen reading rule (docs/WEB.md "The prediction ledger"). Measurement only: it never changes a signal."""
+        return ledger_answer("record")
 
     @api.post("/mt5-check")
     def mt5_check(body: Mt5CheckBody, request: Request) -> Any:

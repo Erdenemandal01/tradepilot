@@ -939,7 +939,7 @@ def test_the_live_screen_has_its_chart_tools_card_order_and_lower_cards():
                   "forecast-toggle", "tf-note", "chart-notes", "reasons-fold"):
         assert TREE.screen_of(ident) == "live", ident
     links = {n["attrs"]["href"]: n["text"].strip() for n in TREE.nodes if n["tag"] == "a" and "card-link" in n["attrs"].get("class", "")}
-    assert links == {"#calendar": "Календарь нээх →", "#history": "Бүх дохионы түүх →"}
+    assert links == {"#calendar": "Календарь нээх →", "#history": "Бүх дохионы түүх →", "#research": "Таамгийн бүртгэл →"}
     assert "Симуляц" in TREE.by_id("recent")["text"] and "бодит арилжаа биш" in TREE.by_id("recent")["text"]
     assert "Зөвхөн зарласан" in TREE.by_id("today-source")["text"] and "журналаас" in TREE.by_id("today-source")["text"]
     assert "Өнөөдрийн дохио" in TREE.by_id("today-tile")["text"]
@@ -1666,7 +1666,7 @@ def test_the_research_calendar_and_settings_screens_have_their_parts():
     # «Судалгаа»: the backtest first, then E1, the grades and the forecast's record, under the lead line; «Дохионы чанар»
     # (S1 beside C0, 2026-12-10) full width under them.
     research = [n["attrs"]["id"] for n in TREE.nodes if n["tag"] == "section" and n["attrs"].get("id", "").startswith("research-")]
-    assert research == ["research-bt", "research-e1", "research-grades", "research-forecast", "research-quality"]
+    assert research == ["research-bt", "research-e1", "research-grades", "research-forecast", "research-quality", "research-ledger"]
     for ident in ("research-forecast", "forecast-eval", "bt", "out-shadow", "out-grades"):
         assert TREE.screen_of(ident) == "research", ident
     assert "Давуу тал батлагдаагүй · симуляц, бодит арилжаа биш" in PAGE

@@ -283,6 +283,9 @@ no server than a half-read build); a missing page answers 404.
 | `GET /api/swing` | the next-swing view, see "Next swing" |
 | `GET /api/backtest` | the Phase 4 backtest summary, see "Backtest" |
 | `GET /api/analysis?window=30m\|1h\|4h` | the «Зах зээлийн шинжилгээ» panel: structure per timeframe, zones, the SMC layers (`smc`, `kill_zones`; view only), the M15 targets with their hit probabilities, see "Market analysis"; `window` defaults to `1h`, 422 for another; 503 `{"detail": {"code": "analysis_unavailable"}}` with `Retry-After: 10` while no analysis has succeeded yet |
+| `GET /api/vol-cone?horizon=4h\|24h\|7d` | «Хэлбэлзлийн хүрээ» (2026-12-20): the volatility cone of every lookback for one horizon, with its back-test and forward records per market state, see "The volatility cone"; `horizon` defaults to `4h`, 422 for another; otherwise always 200 (a missing cone or lookback says why); a view only |
+| `GET /api/ledger/latest` | «Таамаг» (2026-12-20): what each model wrote at the newest M15 close for 15 min, 1 h, 4 h and 24 h, beside its measured record, see "The prediction ledger"; 200 in every state the ledger knows (no file included); 503 `{"detail": {"code": "ledger_unavailable"}}` with `Retry-After: 10` only on an unexpected error |
+| `GET /api/ledger` | «Таамгийн бүртгэл» (2026-12-20): every model's scored record per horizon beside the climatology baseline, under the frozen reading rule, see "The prediction ledger"; 200 / 503 as for `/api/ledger/latest` |
 | `POST /api/mt5-check` | compares MT5 prices typed by hand with the source's bid / ask, see "MT5 price check" |
 | `GET /api/mt5-checks` | the recent readings and the progress toward 20 readings in 6 hours |
 
@@ -674,8 +677,13 @@ from before is kept):
   With it on, the card's lines say «Дохио TP» / «Дохио SL». The study status lines under the chart word the same
   results as «5/5 BUY (дохио биш)» and «Шүүсэн 5/5 (дохио биш)».
 - «Эргэлт» (`tradepilot.chart.turns`), below.
-- «Дараагийн үнийн хүрээ», the range cone (`tradepilot.chart.rangeCone`). Its button title gives the measured
-  «80%» coverage on M1–H4 (CONE_COVERED, Binance XAUUSDT: 68–75 of 103 closes) or says it was not measured.
+- «Дараагийн үнийн хүрээ», the range cone (`tradepilot.chart.rangeCone`). Since 2026-12-20 no coverage figure is
+  typed into the page (`CONE_COVERED` is gone): its button title and the fixed sentence under the chart
+  (`#range-cone-check`) give the scope of the old check (Binance XAUUSDT, 2026-09-01 to 12-12, daily at 00:00 UTC,
+  103 closes, M1–H4: the 50 / 80 / 95% bands held fewer closes than their names;
+  docs/reports/2026-12-14-chart-ranges.md), say that other intervals were not measured, and point to the
+  «Хэлбэлзлийн хүрээ» panel for a range with a measured record ("The volatility cone"). The overlay itself is
+  unchanged.
 
 Selective mode (`TRADEPILOT_SELECTIVE_ONLY=true`): the admitted plans are the announced signals. Their arrows and
 boxes are drawn whatever the toggle says, in plain words («BUY · Орох бүс …»), and the interval note names M1, M5,
@@ -718,6 +726,237 @@ while a background reader loads up to ten days plus alignment history.
 This authenticated endpoint uses the chart interval supplied in `tf` (default `H1`). Each response identifies the source, symbol and interval. On success, `as_of` and `anchor` give the UTC time and price of the latest confirmed close. `samples` counts complete historical paths, `horizon_steps` counts projected candles, and `horizon_seconds` measures the actual time to the endpoint. The points start at step zero and carry their UTC times and closing-price quantiles `p025, p10, p25, p50, p75, p90, p975`. The H1 response retains its original 24-hour fields. Weeks use Monday UTC and calendar projections follow actual month boundaries.
 
 The enabled overlay follows chart interval changes. Its terminal 80% interval supplies the upper and lower targets. Each target reports the number and fraction of paths whose highs or lows reached the corresponding relative level before the horizon elapsed. An unavailable response supplies a reason, including insufficient history or stale data. The forecast draws from historical candles on the active feed and is independent of paper entries. [Horizons and empirical evaluation](reports/2026-12-14-chart-ranges.md)
+
+## The volatility cone (`GET /api/vol-cone`, 2026-12-20)
+
+«Хэлбэлзлийн хүрээ»: a volatility cone made from the feed's own closed M15 candles, always shown beside how often the
+price really closed inside it. A view only: it never feeds the live rule C0, S1, E1, the journal, e-mails,
+notifications or the chart, and it is not a target. Code: `backend/app/core/volcone.py` (the maths, pure),
+`backend/app/volcone_store.py` (candle store), `backend/app/volcone_log.py` (forward log),
+`backend/app/volcone_service.py` (thread and answer), `backend/scripts/evaluate_volcone.py` (back-test). Model
+version 1 is pre-registered in `docs/prereg/2026-12-20-volcone-v1.md` and `.json` (a test compares the `.json` with
+the code's constants). It is frozen when the owner writes `2026-12-20-volcone-v1.sha256` (docs/DEPLOY.md); until then
+the server writes no forward row. The chart's range cone (`GET /api/range-cone`, above) is another method and stays as
+it is until it is moved to this model (not decided).
+
+The model (version 1; every constant is in the pre-registration, and any change needs version 2):
+
+- One distribution per horizon, lookback and market state: the percentiles 2.5, 16, 50, 84 and 97.5 (NumPy's linear
+  interpolation) of overlapping log returns of closes, each turned into a price as `anchor * exp(q)`. Bands 68%
+  (p16 to p84) and 95% (p025 to p975), plus the median. No normal distribution is assumed, and nothing is
+  conditioned on the hour, the weekday, news or the level of volatility.
+- Horizons in calendar time: 4 h (16 steps of 15 min), 24 h (24 steps of 1 h), 7 d (28 steps of 6 h).
+- Lookbacks: «3 сар» 91 days, «1 жил» 364 days, «Урт хугацаа» all the history the feed has, served only from 728
+  days (Binance XAUUSDT starts on 2025-12-11, so not before 2027-12-09 there).
+- Market state at a time t: "closed" when `core.sessions.calendar_closed` has the market closed at t and still one
+  hour later (so the one-hour daily break counts as open), else "open". A cone's samples are the windows of its
+  lookback whose origin is in the same state as the cone's own origin and whose whole path ends by `as_of`. Why: a
+  24/7 feed mixes quiet weekend windows with weekday ones; pooled, the "68%" band held only 57.6% of open-market
+  closes in the explored period.
+- The value at a time T is the last close at or before T. A missing candle is expected when the calendar has that
+  quarter hour closed, and a hole when it has it open; a sample that ends in a hole is dropped; nothing is stitched
+  or interpolated.
+- No look-ahead: a cone at `as_of` reads only the candles closed by then (their prices, times and count, the
+  `history` fields too). Tests compare the full history, the history cut at `as_of` and the history with every later
+  candle scrambled, on synthetic candles and on a slice of the real archive.
+- Too little history is unavailable with its reason, never a shorter window; the first failing check wins:
+
+  | Check | `reason` | Extra fields |
+  | --- | --- | --- |
+  | the lookback lies inside the history (long: at least 728 days of it) | `history_too_short` | `have_days` (rounded down to 0.1), `need_days` |
+  | at least 40 windows that do not overlap (greedy count from the earliest origin) | `too_few_independent` | `independent`, `need` |
+  | at most 2% of the lookback's open-market quarter hours without a candle | `history_holes` | `missing_open_share` |
+  | at least 1,000 valid samples at every step | `too_few_samples` | `samples`, `need` |
+
+  So 3 months never serves the 7-day cone (13 windows). Below 200 non-overlapping windows a model is served with
+  `tail_weak` and the page says that the 95% edge is weak (on Binance today: 3m / 24 h, 1y / 7 d and the 3m / 4 h
+  closed state). On a feed with closed-market gaps (no candle while the calendar has the market closed) almost every
+  candle closes in the open state, so its closed-state cone is unavailable: with 3m by `too_few_independent` (the
+  check comes first; about 13 Friday closes), with 1y by `too_few_samples`. This case is checked on synthetic candles
+  with such gaps (backend/tests/test_volcone.py).
+- `touches_closed`: the horizon holds calendar-closed time (always at 24 h and 7 d). A sentence on the page only.
+
+Two records, kept per market state of the origin and never pooled. A series is (feed, model version,
+pre-registration hash, horizon, lookback, market state); lookbacks, horizons, feeds and states are never added
+together.
+
+- **The back-test** (exploratory). `python -m backend.scripts.evaluate_volcone` walks the fixed origins below through
+  the stored candles (`--store`, the server's candle store opened read-only: the verified range that holds the newest
+  candle; or `--csv` candle files, whose whole span counts as verified). Each cone is made from the candles closed by
+  its origin and settled by the forward log's rule. It writes `data/volcone_record.json` whole or not at all (a
+  temporary file, then a replace) and a Mongolian report `docs/reports/<date>-volcone-backtest.md`; `--hashes` prints
+  the pre-registration's hash lines. Origins from 2026-06-01 to 2026-12-13 UTC (the explored period: scored while the
+  model was being chosen) are also counted apart. Every back-test figure from before the freeze is exploratory, not
+  confirmation. The server re-reads the file when its size or time changes (no restart) and uses it only when
+  `core.volcone.check_record` accepts it (kind, version, model version, feed and calendar label match, and every count
+  is consistent); otherwise the reason is `invalid_record`, `other_feed` or `other_model`.
+- **The forward log** (`data/cone_forecasts.db`). Origins are fixed and never overlap inside a series: 4 h at 00, 04,
+  08, 12, 16 and 20 UTC; 24 h at 04:00 UTC (12:00 in Ulaanbaatar); 7 d on Monday 04:00 UTC. The running server writes
+  one row per available lookback at most 60 s after the origin's close (`made_at`, checked by the table), and only
+  while the live feed runs, its status is `ok` and the pre-registration is frozen with its `.md` and `.json` still
+  matching their LF-form hash lines (checked again whenever one of the three files changes; a row carries the `.md`'s
+  hash). A row keeps the origin's market state, the anchor, the five terminal prices, `samples` and `independent`. A
+  row not written in that minute is never written, so rows exist only for origins at which the server ran. After its
+  horizon a row is settled once from the same feed's verified candles (`core.volcone.settle`): **closed inside** 68 /
+  95 (the last close at or before the end lies in the band; the edges count as inside) and, apart from it, **stayed
+  inside** (no candle's high or low left the terminal band's edges during the horizon: lower by construction; null
+  with reason `path_hole` when an open-market candle of the path is missing). Unscorable rows are counted and shown,
+  never dropped: `no_candles` (an open-market candle before the end is missing inside a verified range),
+  `no_history_call` (the source has no history call and the live frame no longer reaches the row), `source_silent`
+  (at least 3 failed history calls for the row and 7 days since the first of them; a burst of failures after a long
+  stop gives nothing up). Write once, settle once, never delete: the table enforces it (the unique key, the CHECK on
+  `made_at`, triggers), not only the caller.
+- **Reading rule**, per series: one frozen evaluation the first time the series has at least 300 scored rows from at
+  least 12 UTC weeks. Week-block bootstrap (2,000 draws, seed 20261221), the 95% percentile interval of the share
+  inside; `ok` when the nominal share lies inside the interval (no difference detected, not a confirmation), `narrow`
+  when the interval lies below it, `wide` when above. It is stored with the origin hours it rests on and never
+  changed (the table refuses it). Before the gate: counts only, no verdict. The running counts stay visible after it.
+- The server sends counts and bootstrap intervals, never a coverage rate; the page works out the percentage.
+
+What was seen before the freeze (exploratory: 91-day lookback, the M15 archive, origins 2026-06-01 to 2026-11-23, the
+design review's run): same-state samples, 4 h open market 505 of 747 closes in the 68% band (67.6%) and 717 of 747 in
+the 95% band (96.0%); 4 h closed market 197 / 303 (65.0%) and 277 / 303 (91.4%); 24 h open market 85 / 125 (68.0%)
+and 119 / 125 (95.2%). The build's re-run on the archive gave the same closed-market and 24 h counts, and 750
+four-hour open-market origins instead of 747 (three origins of 2026-11-23 included). By origin hour the 4 h "68%" band held 50.4% of
+closes for 12:00 UTC origins and 86.1% for 20:00 UTC ones: the cone does not know the hour, and the page shows the
+table by origin hour. Full list: the pre-registration's section 3.
+
+The candle store (`data/volcone_candles.db`): every closed M15 candle the feed listed, from the live frame or from the
+source's history call, per (source, symbol, timeframe). A stored candle is never overwritten (a later, different
+value is counted in its `conflicts` and logged once). Verified ranges `[start, stop)` are where the source was read
+in full: a missing candle inside one is definitive, outside one it is unknown and asks for a history call. The fill
+makes at most one history call per check and none within 2 s of the last, 14 days (1,344 quarter hours, one request
+on Binance) per call: first the ranges that due forward rows need, then gaps between verified ranges, then older
+chunks, back 10 years at most or until an empty older chunk marks the source exhausted (looked at again after 7
+days). At most 120 calls per feed and UTC day; after a 418 or 429 no call for 15 minutes (the source's `Retry-After`
+when longer, at most an hour), after any other failure 60 s. The count and the waits are kept in the file, so a
+restart neither resets the cap nor repeats a refused call early. A source without a history call (Twelve Data) is
+`unsupported` for the life of the process: the store then holds only what the live frame brings. On Binance XAUUSDT
+the first fill is about 27 or 28 calls (a few minutes). The calls use the live feed's address at the source and stop
+at the first refusal.
+
+The three files sit beside the journal (`Path(settings.journal_path).parent`, `data\` by default), as
+`server_runs.db` does; there is no new setting. Building the service touches no file and reading never creates one:
+the store is created only while the live feed runs, the forward log with its first row, the record file only by the
+script. The daily backups copy all three (docs/DEPLOY.md). Two feeds in one file never mix: another feed starts its
+own records, and its old pending rows settle only when the server runs on that feed again.
+
+The thread (`volcone`, started with the live feed; every 5 s):
+
+1. stores the live frame's closed candles;
+2. makes at most one history call for the fill;
+3. works out the cones of the three horizons when the newest closed candle changed (or older candles arrived, at
+   most every 60 s), from the stored verified run that holds the newest candle; without the live feed from the
+   frame's closed candles alone, the store not opened;
+4. writes the forward rows of an origin that is due;
+5. settles the due rows (at most 200 a check) or gives them up;
+6. freezes the evaluations whose gate is met, and reads the log's summary and the record file.
+
+A failure is logged at most every 300 s and stays in the service: the last good state is served. A request answers
+from memory and never calls the source; without the thread (tests, the feed off) a request makes a read-only check at
+most every 5 s (the first request waits for it).
+
+Answer (`horizon` `4h` (default) | `24h` | `7d`; 422 for another; otherwise always 200; prices are the feed's own):
+
+```
+feed             {source, symbol, timeframe: "M15"}: the server's one feed; the page refuses another
+model_version    1
+status           "ready": the feed is ok and the cone is of a close less than 900 + 180 s old, or every
+                 quarter hour since that close is calendar-closed
+                 "stale": a cone exists but that rule fails; the last cone is still served
+                 "warming_up": no cone yet and the feed is starting
+                 "unavailable": no cone and the feed is not starting
+reason           null; with "stale": "feed_late" | "feed_down" | "feed_not_running" (also while the
+                 feed is starting) | "old_candle"; with "unavailable": "no_candles" | "feed_down" | "failed"
+horizon, horizon_seconds, step_seconds, steps
+                 "4h" 14400 900 16 | "24h" 86400 3600 24 | "7d" 604800 21600 28
+as_of            close time of the anchor candle; null without a cone
+anchor           that candle's close; null without a cone
+end_time         as_of + horizon_seconds; null without a cone
+state            "open" | "closed": the market state at as_of; null without a cone
+touches_closed   bool; null without a cone
+calendar         core.sessions.CALENDAR_LABEL
+history          {first_time, last_time, candles, span_days, missing_open}: the candles the cone was made
+                 from (closed by as_of only); nulls and 0 without a cone
+  fill           the store's {state: "idle" | "filling" | "capped" | "paused" | "unsupported", supported,
+                 calls_today, cap_per_day: 120, exhausted, wait_until}; "paused" while wait_until lies ahead,
+                 after a refused call and after a failed one alike, so the page's words name neither
+record_file      {available, reason, generated_at, data_last_time, explored: {from, to}}
+prereg           {file: "2026-12-20-volcone-v1.md", sha256 (null until frozen), reason: null |
+                 "no_prereg" | "prereg_changed"}
+gate             {min_scored: 300, min_weeks: 12}
+next_origin      the next forward-log origin of this horizon
+models           "3m", "1y", "long", each:
+  lookback, lookback_days     91.0, 364.0, the span for long (null for an unavailable long)
+  state, available, reason    reason null, one of the four checks, or "no_candles" when there is no cone at all
+  window_start, origins, samples (valid at the last step), independent, tail_weak, missing_open_share
+  have_days, need_days, need  the extra fields of an unavailable model's reason
+  points         steps + 1 points {step, time, p025, p16, p50, p84, p975}, every price at step 0 equal to
+                 the anchor; [] when unavailable
+  end            the last point's five prices, or null
+  record         {open: {backtest, forward}, closed: {backtest, forward}}, also for an unavailable model:
+    backtest     {available: true, reason: null, from, to, rows, n, pending, unscorable, inside68, inside95,
+                 n_path, stayed68, stayed95, since, last, weeks, interval68, interval95 ([lo, hi] from 12
+                 weeks on, else null), explored: {n, inside68, inside95}, by_origin_hour: {"04": {n,
+                 inside68, inside95}, ...}}, or {available: false, reason: "no_record" |
+                 "invalid_record" | "other_feed" | "other_model" | "not_measured"}
+    forward      the same counts from the forward log (without from, to and explored) plus gate_met,
+                 evaluation, other_versions, other_prereg (rows of another model version or
+                 pre-registration, counted only there), or {available: false, reason: "no_prereg" |
+                 "prereg_changed" | "log_unavailable"}
+      evaluation null until frozen, then {evaluated_at, last_as_of, n, weeks, inside68, inside95,
+                 interval68: [lo, hi], interval95: [lo, hi], verdict68, verdict95: "ok" | "narrow" |
+                 "wide", hours: {"04": 210, "08": 95}}
+```
+
+### The panel on the page («Хэлбэлзлийн хүрээ», `section#volcone`)
+
+The last card of `.live-lower`: full width under «Сүүлийн дохио» on «Шууд самбар», with the «Туршилтын» badge
+(«Түүхэн хэлбэлзлээс тооцсон статистик хүрээ: дохио биш, зорилт биш»).
+
+- Two switches, both kept in this browser: «Хугацаа» (4 цаг / 24 цаг / 7 хоног, `tradepilot.volcone.horizon`; asks
+  for that horizon at once) and «Түүхийн загвар» (3 сар / 1 жил / Урт хугацаа, `tradepilot.volcone.lookback`; every
+  lookback comes in the one answer, so it redraws and asks nothing).
+- The meta line («Эх үүсвэр: … · M15 хаалт {as_of} → {end} … · суурь үнэ …») with the market state («Зах зээлийн
+  төлөв: нээлттэй.» / «… хаалттай (амралтын өдөр, баяр).»), the samples line («… түүхэн жишээ · давхцахгүй … үе ·
+  …-ээс») and, when `touches_closed`, «Энэ хугацаанд алтны зах зээлийн хаалттай цаг (амралтын өдөр, завсарлага)
+  орно.»
+- The plot: one SVG (`role="img"`, its label the two ranges and the median): one distribution in two halves, the
+  upper half (p50 to p84, p84 to p975) in the up colour and the lower half in the down colour, the median dashed, the
+  anchor a dot; the right edge says «95% ↑ …», «68% ↑ …», «Төв …», «68% ↓ …», «95% ↓ …» and the halves «↑ өсөх тал» /
+  «↓ буурах тал», so colour never carries the meaning alone.
+- The table: «Хүрээ», «Доод хязгаар», «Дээд хязгаар», «Түүхэн шалгалт: хаалт дотор», «Шууд бүртгэл: хаалт дотор»,
+  «Шууд бүртгэл: бүх хугацаанд дотор», rows 68% and 95%; the record columns are the served cone's market state's (the
+  caption says which). A count reads «{hit} / {n} ({pct}%)», under 20 rows «{hit} / {n} · цөөн тул хувь тооцоогүй», at
+  0 rows «0 үнэлэгдсэн», with the server's interval («бутстрап завсар …») or «завсар тооцоогүй · n = …»; the forward
+  cells add the pending and unscorable counts. A record that is not there is its reason in words, never 0.
+- Lines: «Төв (медиан) …: өмнөх хаалтуудын дунд утга, таамаг биш.»; «95%-ийн зах сул: давхцахгүй … үе л бий.» when
+  `tail_weak`; the back-test period with its explored part (the 68% and the 95% counts); the forward log's start and
+  next origin (the next origin only for a lookback with a cone, since no forward row is written without one); before
+  the gate «Дүгнэлт хийхэд эрт: … / 300 үнэлэгдсэн, … / 12 долоо хоног.», a line of its own when
+  the gate is met but nothing is frozen yet, and the frozen evaluation only with its n, weeks, origin hours and
+  intervals («нэрлэсэн хувиас ялгаа илрээгүй» / «хүрээ нарийн гарсан» / «хүрээ өргөн гарсан»); the other market
+  state's record on a line apart; rows of other versions or pre-registrations, not counted; for 4 h the table by
+  origin hour («Эхэлсэн цагаар (4 цагийн хүрээ)», in the display zone).
+- The fixed notes: «Хүрээ нь зорилт биш.» with what 68% means; the halves are two sides of one distribution («Аль тал
+  руу явахыг таамагладаггүй: дохио биш.»); the back-test against the forward log («батлах эсвэл няцаах нотолгоо
+  зөвхөн эндээс хуримтлагдана»); the method.
+- States: «Ачаалж байна» before the first answer; the shared error line, or «Хуучирсан» over the dimmed old cone, with
+  «Дахин оролдох»; an answer held of another feed or horizon is not drawn; `warming_up` «Лааны түүхийг ачаалж
+  байна.» with the fill line; `unavailable` «Эх үүсвэрийн M15 лаа одоогоор алга.» and the reason in words; `stale`
+  «Ханшийн мэдээлэл хоцорсон: …» with the reason, dimmed; an unavailable model «Түүх хүрэлцэхгүй: …» with the stored
+  history span and the fill state, no plot and no prices, the record columns kept.
+- Checks (`readVolCone`): the feed, the horizon, the status, the three lookbacks and the gate; for a cone `as_of` on
+  a quarter hour, `end_time`, the steps, the points (times, the five prices in order, step 0 at the anchor, `end`
+  equal to the last point); every record's counts (0 <= inside68 <= inside95 <= n, stayed68 <= stayed95 <= n_path
+  <= n, stayed <= inside) and intervals; a frozen evaluation without hours, or whose verdict disagrees with its own
+  interval, is refused. A failed check is a failed request.
+- Requests: every 60 s and 5 s after each M15 close while «Шууд самбар» shows and the feed is known; at once for
+  another horizon.
+
+Tests: backend/tests/test_volcone.py, test_volcone_store.py, test_volcone_log.py, test_volcone_service.py,
+test_evaluate_volcone.py, test_volcone_prereg.py, test_volcone_web.py, test_page_volcone.py (no coverage figure is
+typed into the page).
 
 ## The forecast (`prediction` in `GET /api/state`)
 
@@ -2390,6 +2629,284 @@ with `tf` and `supported`, `targets` null or an object); another shape is a fail
   and the primitive maps up to 24 boxes per frame (12 holding, 12 broken). A failure is this panel's only:
   the chart, the candles and the streams never wait for it.
 
+## The prediction ledger (`GET /api/ledger`, `GET /api/ledger/latest`, 2026-12-20)
+
+«Таамаг» on «Шууд самбар» and «Таамгийн бүртгэл» on «Судалгаа». At every closed M15 candle the server writes, once,
+what each model says about the price 15 min, 1 h, 4 h and 24 h ahead; after each horizon it records, once, what the
+same feed's closed candle really did; it scores each model beside a climatology baseline under a reading rule frozen
+before the first row. The ledger measures; it is not a new model. Its first job is to say in numbers what the models
+are worth live (the ridge forecast's own walk-forward record does not beat "the price stays", "The forecast" above)
+and to be the bar a future model must clear. Measurement only: nothing it computes reaches a signal, a card, an
+e-mail, a notification or a chart marker, and C0, S1, E1, the level-hit record, `/api/state`, `/api/stats`,
+`/api/backtest` and `/api/analysis` are unchanged by it.
+
+Code: `backend/app/core/retdist.py` (return samples, quantiles, dead zone, class shares; pure),
+`backend/app/core/ledger.py` (the rule; pure), `backend/app/ledger.py` (store and service). Rule `ledger-1`,
+pre-registered in `docs/prereg/2026-12-20-prediction-ledger.md` and `.json` (the `.json`'s `frozen` block equals
+`core.ledger.FROZEN` key for key and carries the calendar's fingerprint). File `data/prediction_ledger.db`
+(`TRADEPILOT_PREDICTION_LEDGER_PATH`), in the daily backups.
+
+Writing:
+
+- The origin T is the close time of the newest closed M15 candle of the feed's own frame. Rows are written only
+  when the live feed runs, its status (`feed.health()["feed"]`) is `ok`, the pre-registration check passes (below),
+  the 90-day history is loaded, no candle of the frame opens after T, and 0 <= stamp − T <= 60 s, where the stamp is
+  the feed's clock read again just before the write transaction. A row not written in that minute is never written:
+  no back-fill. `written_at` is the stamp (checked by the table); `written_wall`, the PC's clock beside it, is for
+  audit only. The service reads the feed through its frame, its forecast block, `health()` and its clock only; it
+  never calls `feed.tick()`, so it cannot change the feed's status, alerts or version.
+- Horizons are calendar time: 900, 3,600, 14,400 and 86,400 s after T.
+- Closed market: a candle `[a, a + 900)` is a market candle when `core.sessions.calendar_open(a)`. A case (T, h)
+  exists only when the origin candle, the candle after it (so one could act) and the outcome candle are all market
+  candles; otherwise no row (`origin_closed`, `end_closed`). A horizon may span the daily break or a holiday halt; no
+  row spans a weekend; Friday origins have no 24 h row. Binance's weekend candles exist but get no rows. The calendar
+  is the assumed CME one, not MOT Capital's.
+- Prices: `ref_price` is the origin candle's close as the feed listed it; the outcome is the close of the same feed's
+  closed M15 candle that closes exactly at T + h (no interpolation, no neighbouring candle, no other feed).
+- Neutral («Саармаг»): `dead_zone` is the 1/3 quantile of |log return| in the baseline's own 90-day sample for that
+  horizon; up when r > dead_zone, down when r < −dead_zone, neutral otherwise (the edge is neutral). On recent Binance
+  data about ±2 USD at 15 min, ±4 at 1 h, ±9 at 4 h and ±26 at 24 h.
+
+Models:
+
+- `climatology` («Энгийн давтамж (сүүлийн 90 хоног)»), version "1", the baseline, not a forecast: the empirical
+  distribution of log returns over h from every eligible pair (s, s + h) with T − 90 d <= s <= T − h, from candles
+  closed by T. It gives `p_up`, `p_neutral` (1/3 by construction), `p_down`, the prices q025, q16, q50, q84 and q975
+  (`ref_price * exp(quantile)`: the 68% range q16 to q84, the 95% range q025 to q975), `n_samples`, `sample_from` and
+  `sample_slots` (non-overlapping horizon slots in the sample). No row of any model at a case without at least 3,000
+  samples and candles that cover the lookback (they start no later than T − 90 d + 4 d and no two neighbours are
+  more than 4 d apart): `insufficient_history`; `degenerate_sample` when the dead zone is 0. Below 400 slots
+  (`thin_tail`) the 95% range rests on few independent pieces (about 9 to 10 per tail at 4 h, 1 to 2 at 24 h) and the
+  page calls it «ойролцоо» with the slot count. The baseline row of a case is computed once and stored; every other
+  model of that case maps against the stored row.
+- `ridge_m15` («M15 таамаг (60 минутын загвар)»), version "1.<trained_at>" (a retrained model starts its own record):
+  exactly the forecast block the page was shown (`feed.prediction()`), used only when it was made on this origin and
+  price. 1 h: the central value is the line's 4th close, the native band its 10% to 90% band (nominal 0.80), and the
+  probabilities a frozen mapping `binary_up_with_baseline_neutral`: neutral is the stored baseline row's, up = (1 −
+  neutral) × u and down = (1 − neutral) × (1 − u), with u = `up_probability` (the chance that the close is above the
+  base at all). 15 min: the first point's central value and band, no probabilities. No 4 h or 24 h row. u and the
+  forecast's own word are kept raw (`detail`). The mapped vector's largest class is a computed figure, not the
+  forecast's word.
+- References that are not rows, computed at scoring time: "price stays" (central value = `ref_price`) and "thirds"
+  (1/3 each). Thirds is there because at 24 h the drift-carrying baseline scored slightly worse than thirds on
+  history.
+- A future model is one more producer with its own id, plus a dated addendum to the pre-registration before its
+  first row.
+
+Settlement: the service keeps a candle memory of 92 days, loaded through the source's history call at start (about 6
+requests of 1,500 candles on Binance; retried after 60 s doubling to 900 s, after a 418 / 429 after `Retry-After`
+or 900 s) and merged with the feed's frame; it is loaded again when the frame no longer joins it. The load runs
+whenever the live feed runs, also before the freeze. A due case is scored when its outcome candle is in the memory
+(`via` "feed" or "history"); otherwise one `fetch_range` asks for the outcome candle and the seven after it (at most 5
+asks a check, once an hour per case). A case becomes unscorable only on a positive finding: `no_candle` (the same
+answer lists a later candle but not this one), `out_of_reach` (the source has no history call and the candle is
+older than the memory), `inconsistent_case` (the case's rows disagree on `ref_price` or `dead_zone`). A failed
+request, an empty answer or a candle not yet closed leaves the case pending; nothing is given up by time, but cases
+still pending 7 days after their end are counted as `overdue`. A source without a history call (Twelve Data) is
+`history_unsupported`: no baseline, so no rows.
+
+Write-once: the tables `predictions`, `outcomes`, `evaluations` and `meta` refuse every UPDATE and DELETE by trigger;
+inserts use `ON CONFLICT … DO NOTHING` (a row that breaks a CHECK raises and writes nothing of its batch); the
+connection runs with recursive triggers on, so a replacing insert would fire the delete trigger; the probability
+triple and the native band are all or none (with explicit NOT NULL checks, since SQLite lets a CHECK that is NULL
+pass). That is "write-once by triggers and a single writer", not tamper-proof: a dropped trigger or a replaced file is
+not stopped. A file of a newer schema is refused (`newer_schema`). Every table carries (source, source_symbol,
+timeframe) and every query filters on it: another feed's rows are kept, counted as `other_feeds` and never scored or
+settled with this feed's candles; a new feed starts from zero, and a feed that returns continues its own record.
+
+Pre-registration interlock: no row unless `docs/prereg/2026-12-20-prediction-ledger.sha256` exists and names the
+`.md`, the `.json` and every addendum with hashes they have (in any line-ending form), the `.json`'s `frozen` equals
+`core.ledger.FROZEN`, its `calendar_sha256` equals the fingerprint of `sessions.calendar_open` over 2026 to 2028
+worked out at start (so a change of the calendar's code stops the writing even when its label stays), and the `.md`'s
+hash line equals the one stored with the first row under the rule (`meta` `prereg.ledger-1`; else `prereg_changed`:
+a changed rule needs a new rule id). Reading and scoring existing rows work without it.
+
+Scores, per (feed, rule, model, model version, horizon), on paired rows (scored cases with this model's row and the
+stored baseline row):
+
+- Brier over three classes (0 to 2; thirds score exactly 2/3); skill = 1 − ΣBrier / ΣBrier of the reference, against
+  climatology and against thirds (the baseline only against thirds).
+- The largest class (the strictly largest probability; none when it is shared), its hit rate per class and overall,
+  beside `base_rates`: what "always up" or "always down" would have scored on the same rows.
+- Coverage of the 68% and 95% ranges, and of a native band at its own level; the central error `mae` beside
+  `mae_stay` ("price stays") and `mae_gain` = `mae_stay` − `mae`.
+- Reliability: per class, 20 bins of the predicted probability. The live "measured beside" figure is the observed
+  frequency of the row's largest class in its bin from the model's own live record, shown from 100 rows of that bin
+  (rows overlap).
+- Disagreement: the total variation distance between probability vectors (0 = the same, 1 = opposite), a description
+  only.
+- Week blocks start on Monday 00:00 UTC; `slots` are the distinct `origin_time // horizon`. Intervals come from a
+  week-block bootstrap (10,000 draws, seed 20261220, the same picks for every statistic of one record) and only from
+  8 weeks on; else null. The evaluation records the NumPy version.
+
+Reading rule: per (model, version, horizon) the gate is at least 8 distinct weeks AND 2,000 scored paired rows AND 100
+distinct slots. Before it there is no verdict and the page says «давуу тал батлагдаагүй» with n. At the first check
+after the gate holds, one evaluation is computed on the rows settled by then and frozen in `evaluations`; it is never
+recomputed (it can be redone offline from the same rows). A model with probabilities passes when the lower ends of
+the 95% intervals of its skill against climatology AND against thirds are both above 0; a model with a central value
+only (ridge at 15 min) when the lower end of `mae_gain`'s interval is above 0. The baseline gets no evaluation. The
+words are `passed` / `not_passed`, on the page «шалгуур давсан» / «шалгуурыг даваагүй», never "confirmed": with few
+weeks the interval is too narrow (in the design's simulation a model without skill passed in about 6% of cases at 8
+weeks and 3 to 4% at 30, not 2.5%), and each (model, version, horizon) is a test of its own (today two: ridge at 1 h
+and at 15 min; every retrained version adds two). At the minimum gate mostly a large edge can pass. A pass changes no
+rule and nothing announced: it is a reason for a fresh pre-registered confirmation. Expected time to the gate: about 8
+weeks at 24/7 uptime (24 h about 20 weeks for its 100 slots); at the 17.6% uptime of mid-December 2026, 27 to 33
+weeks. Rows exist only for the hours the server ran: the record is a sample of its uptime, not of the market.
+
+The thread (`ledger`, started with the live feed; every 5 s): merge the frame into the memory, load the history when
+due, write the current origin's rows while its minute lasts (again on every check until every expected model has
+written), settle due cases (paging past stuck ones, so one never hides a later case), freeze the evaluations whose
+gate is met (only in a check that wrote outcomes, or the first one), and rebuild the records (at most every 30 s)
+and the latest state. A request answers from the last check's state as strict JSON and never writes, settles, loads
+history or asks the source; without the thread (tests, the feed off) it makes a read-only check at most every 5 s.
+A failure is logged by the error's type only and costs only these panels.
+
+Both answers start with:
+
+```
+updated_at       the service's last check (the feed's clock); null while its first check runs
+feed             {source, symbol, timeframe}: the page refuses another feed's answer
+rule             "ledger-1"
+prereg           {file: "2026-12-20-prediction-ledger.md", sha256 (null until frozen), ok}
+writer           {state, reason, history: {loaded, candles, from}, skipped}
+  state          "writing" | "waiting" | "off" ("off" for not_running, the three pre-registration
+                 reasons, history_unsupported and newer_schema)
+  reason         null | "not_running" | "no_prereg" | "prereg_mismatch" | "prereg_changed" |
+                 "history_loading" | "history_failed" | "history_unsupported" | "feed_not_ok" |
+                 "no_candles" (also a feed whose timeframe is not M15) | "newer_schema"
+  skipped        market-open origins left unwritten while the feed was live, by their waiting reason
+                 or "late" (in memory only; the off reasons are not counted)
+```
+
+`GET /api/ledger/latest` («Таамаг») adds:
+
+```
+status           "ready": the newest rows belong to the feed's newest closed candle; "stale": the last
+                 check is more than 60 s old or failed; "unavailable"
+reason           with "unavailable": the writer's reason, or "market_closed" | "late" |
+                 "insufficient_history" | "degenerate_sample" | "waiting_first_close" | "no_candles"
+origin_time, last_close, written_at
+horizons         the four, each {horizon, horizon_s, target_time, eligible, skip_reason, ref_price,
+                 dead_zone, neutral_low, neutral_high (the neutral band in prices), disagreement, models}
+  skip_reason    "origin_closed" | "end_closed"; for an eligible horizon without a baseline row its
+                 reason ("insufficient_history" | "degenerate_sample")
+  models         every model with a record at this horizon, listed also when it has no row now (its
+                 prediction fields are then null; so an ineligible horizon still lists its models), and a
+                 model whose first row is newer than the records; a model that never had a row there is
+                 not listed. Each {model, model_version, baseline, p: {up, neutral, down}, largest, native:
+                 {up_probability, direction, mapping}, range: {q025, q16, q50, q84, q975}, band: {low,
+                 high, level}, n_samples, sample_from, sample_slots, thin_tail, measured: {class, lo, hi,
+                 observed, count, enough} (null without a largest class), record}
+  record         {scored, pending, unscorable, weeks, slots, brier, brier_reference, reference
+                 ("climatology", or "thirds" for the baseline), skill, skill_lo, skill_hi, coverage:
+                 [{level, n, inside, share}], gate_met, verdict, verdict_at}
+```
+
+While the service's first check is still running the answer is short: `updated_at` null, `status` "unavailable",
+`reason` "history_loading" (the thread runs) or "not_running", no horizons.
+
+`GET /api/ledger` («Таамгийн бүртгэл») adds:
+
+```
+status           "ready" | "empty" (no row of this feed and rule yet)
+reading_rule     {min_weeks: 8, min_scored: 2000, min_slots: 100, draws: 10000, seed: 20261220,
+                 bins: 20, min_bin_n: 100}
+counts           {written, cases, scored, pending, overdue, unscorable, unscorable_by_reason, via: {feed,
+                 history}, other_feeds, other_rules, other_versions}; null in an empty record
+since, until     the first and the last origin of this feed and rule
+horizons         the four, each {horizon, horizon_s, records}; one record per current model and version:
+  {model, model_version, baseline, mapping, rows: {scored, pending, unscorable}, since, until, weeks, slots,
+   probability    {n, brier, brier_baseline, brier_thirds, skill, skill_lo, skill_hi, skill_thirds,
+                 skill_thirds_lo, skill_thirds_hi, calls: {up | neutral | down: {n, hits}, none}, hit_rate,
+                 base_rates, reliability: {up | neutral | down: [{lo, hi, mean_predicted, observed,
+                 count}]}}, null without probabilities (brier_baseline and the skill against it null for
+                 the baseline),
+   range          {n, mae, mae_stay, mae_gain, mae_gain_lo, mae_gain_hi, coverage: [{level, n, inside,
+                 share, lo, hi}]}, null without a central value,
+   disagreement   {n, mean, max, against: "climatology"}, null for the baseline,
+   gate_met, verdict ("passed" | "not_passed" | null), evaluation}
+  evaluation     null until frozen (always for the baseline), then {rule, computed_at, prereg_sha256, test:
+                 "brier_skill" | "mae_gain", numpy, n, weeks, slots, from, to, skill, skill_lo, skill_hi,
+                 skill_thirds, skill_thirds_lo, skill_thirds_hi, mae_gain, mae_gain_lo, mae_gain_hi,
+                 verdict}
+```
+
+Rounding: probabilities, shares, Brier and skill to 6 places, prices to 2, `dead_zone` to 9, the central errors
+(`mae`, `mae_stay`, `mae_gain` and its bounds) to 4 (at 2 a gain of 0.001 would read 0). The database keeps the
+unrounded values. Nothing is filled in: a number that cannot be computed is null.
+
+### The panels on the page
+
+«Таамаг» (`section#predict`, the first card of `.live-lower`: across the chart's column above «Дараагийн мэдээ»;
+the «Туршилтын» badge; a chip «давуу тал батлагдаагүй», or «шалгуур давсан · баталгаа биш» only when a current model's
+frozen verdict is `passed`). The meta line («M15 хаалт … · эх үүсвэр … · жишиг үнэ … · бичсэн …»), then one cell per
+horizon (they wrap on a narrow column): the heading («1 цаг · 15:45-д дуусна»), the neutral band («Саармаг: … – …
+дотор хаагдвал»), and per model its name (the baseline with «харьцуулах суурь, таамаг биш»); three lines «▲ Өсөх», «■
+Саармаг», «▼ Буурах», each with its percentage and a bar (an SVG `rect`: the glyph, the word and the number carry the
+meaning, never the colour); for the mapped model its own number and word («Энэ загвар өөрөө ганц тоо өгдөг: …»); the
+range line, with «ойролцоо: 90 хоногт давхцаагүй … үе л бий» on the 95% range when `thin_tail`; the native band
+(«80% зурвас (нэрлэсэн) …»); the measured-beside line («Ийм магадлалыг урьд хэлэхэд бодитоор биелсэн нь: …% (n = …)»
+from 100 rows, else «Ийм магадлалын хэмжилт хүрэлцэхгүй: n = …»); and the record line with n and the verdict words.
+No percentage is drawn without its measured record: when `measured` is null (the two largest classes tie) the
+percentages give way to words saying that no measured frequency came. Under the cells the disagreement line
+(«Загваруудын зөрүү … (0 = ижил, 1 = эсрэг) · тайлбар төдий, дохио биш», or that one model is not enough). A horizon
+that is not eligible shows its skip words; an eligible one without a baseline row its reason; a model listed without
+a row at this close says so. The fixed note: written once within 60 s of the close, scored once; only while the
+server ran; what «Саармаг» is; a range is not a target; «Энгийн давтамж» is a comparison, not a forecast; no rows in
+closed hours; «Дохио биш, зөвлөгөө биш.» The link «Таамгийн бүртгэл →» opens «Судалгаа».
+
+«Таамгийн бүртгэл» (`section#research-ledger`, last on «Судалгаа», full width after «Дохионы чанар»; the badge
+«Шууд бүртгэл · түүхэн шалгалт биш»):
+
+- «Таамгийн хугацаа»: 15 минут / 1 цаг (default) / 4 цаг / 24 цаг, kept in this browser
+  (`tradepilot.ledger.horizon`); the answer holds all four, so a switch redraws and asks nothing.
+- The reading-rule line («Дүгнэлт хийхэд: 8 долоо хоног, 2,000 оноосон таамаг, 100 давхцаагүй үе хэрэгтэй. Одоогоор:
+  …»).
+- One table row per model (sticky first column, as `.quality-table`): «Загвар», «Оноосон (n)», «Brier (бага нь
+  сайн)», «Суурийн Brier», «Давуу байдал» (the skill to 4 decimals with its interval, or «интервал тооцоогүй · n = …»,
+  and the comparison against thirds), «Хамгийн их хувьтай ангилал таарсан», «Өсөх хамгийн их байхад таарсан»,
+  «Буурах хамгийн их байхад таарсан» (each beside the constant call's rate, «бүгдэд «өсөх» гэвэл …»), «68% хүрээнд»,
+  «95% хүрээнд» («өгдөггүй» for a model without that range), «Төвийн алдаа», «Ханш байрандаа гэвэл», «Зөрүү»,
+  «Дүгнэлт» (before the gate «давуу тал батлагдаагүй · n = …»; once frozen «шалгуурыг даваагүй (нэг удаа, …-нд
+  тогтоосон)» or «урьдчилан тогтоосон шалгуурыг давсан (…) · нотолгоо биш: шинэ бүртгэлээр дахин шалгана»; the
+  baseline «харьцуулах суурь»). A record with nothing scored shows dashes. The native 80% band's coverage is a line
+  under the table.
+- The counts line («Бичсэн … · оноосон … · хүлээгдэж буй … · оноох боломжгүй … (лаа байхгүй … · …) · өмнөх
+  хувилбарын … · өөр эх үүсвэрийн …», with the overdue cases when there are any) and the pre-registration line (the
+  file, the first 12 hex characters of its hash, the rule).
+- The reliability plot of one model (the first model other than the baseline with probabilities at this horizon,
+  else the baseline): an SVG with axes 0 to 100% and the diagonal, one point per bin (a triangle up, a square or a
+  triangle down by class, its size by the square root of the count, a `<title>` each, `role="img"`), and the same
+  bins as a table in the fold «Хүснэгтээр харах».
+- «Түвшинд хүрэх магадлалын бүртгэл»: the level-hit model's own live record (`live_record` of
+  `GET /api/analysis?window=1h`, all three windows), drawn as served, one row per window («Цонх», «Шийдэгдсэн» with
+  the pending and excluded counts, «Магадлалтай (n)», «Brier», «Суурийн Brier», «Давуу байдал», «Долоо хоног»,
+  «Дүгнэлт» in that record's own words «батлагдсан» / «батлагдаагүй»). A different question under a different rule:
+  never summed or averaged with the ledger, and the note says why.
+- The fixed note: only this server's live rows (no back-test or walk-forward figure: those are in «Түүхэн шалгалт
+  (backtest)» and «Таамгийн үнэлгээ»); one record per feed; the rule was fixed before the first row; overlapping rows
+  make the count look larger than the evidence; the largest class is computed, not the forecast's word; one pass is
+  no proof.
+
+The page computes no statistic: it formats what the server sent. It refuses an answer of another feed and one that
+contradicts itself: a probability triple that does not sum to 1 within 0.001, hits above n, a share other than
+inside / n (beyond 0.000001), percentiles out of order, or a pass without its numbers (in the latest answer a
+`passed` without `gate_met` and `verdict_at`; in the record a negative lower bound with `passed`, or `not_passed`
+with every bound above 0; a bound of exactly 0 is taken, since the server rounds after deciding). It takes the
+server's starting answers (`updated_at` null, `counts` null). States: «Ачаалж байна» before the first answer; the
+shared error line or «Хуучирсан» with «Дахин оролдох» (503 `ledger_unavailable`: «Сервер таамгийн бүртгэлийг одоогоор
+уншиж чадахгүй байна (503).»); a stale latest answer dimmed under «Сервер таамгийг шинэчлээгүй байна (сүүлд …).»;
+`unavailable`: the reason's words, no probabilities, the records still shown; whether a case is current is read from
+`origin_time` (a number), not from the status word, so a stale answer over an unavailable one (`origin_time` null,
+`eligible` null) is taken and shows the stale line and the reason's words; a `ready` answer without `origin_time` is
+refused; «Хоосон: оноосон таамаг хараахан алга.»
+only after a successful empty answer. Requests: «Таамаг» every 60 s and 5 s after each M15 close while «Шууд самбар»
+shows; «Таамгийн бүртгэл» every 120 s and the level-hit record every 300 s while «Судалгаа» shows; all of them once
+the feed is known. Back-test and live numbers are never blended: this card holds live rows only.
+
+Tests: backend/tests/test_retdist.py, test_ledger_core.py, test_ledger_store.py, test_ledger_service.py,
+test_ledger_prereg.py, test_ledger_web.py, test_page_ledger.py.
+
 ## MT5 price check (`POST /api/mt5-check`, `GET /api/mt5-checks`)
 
 The owner reads XAUUSD's bid and ask in the MOT Capital MT5 terminal and
@@ -2806,9 +3323,9 @@ with the words under the icons under 860 px) links the screens:
 
 | Hash | Screen | What it holds |
 | --- | --- | --- |
-| `#live` (default) | «Шууд самбар» | chart, signal card / swing tabs, «Зах зээлийн шинжилгээ», «Дараагийн мэдээ», «Сүүлийн дохио», tiles |
+| `#live` (default) | «Шууд самбар» | chart, signal card / swing tabs, «Зах зээлийн шинжилгээ», «Таамаг» (2026-12-20), «Дараагийн мэдээ», «Сүүлийн дохио», «Хэлбэлзлийн хүрээ» (2026-12-20), tiles |
 | `#history` | «Дохионы түүх» | the journal's simulated outcomes, the row dialog, the reference log fold |
-| `#research` | «Судалгаа» | backtest, E1, grades, the forecast's record, «Дохионы чанар» (S1, 2026-12-10) |
+| `#research` | «Судалгаа» | backtest, E1, grades, the forecast's record, «Дохионы чанар» (S1, 2026-12-10), «Таамгийн бүртгэл» (2026-12-20) |
 | `#calendar` | «Календарь» | the economic calendar, the event dialog, the AI digest fold |
 | `#settings` | «Тохиргоо» | notifications and sound, MT5 Bid/Ask check, data status, alerts, test e-mail |
 
@@ -2818,8 +3335,9 @@ takes the focus on a change of screen; the rail link of the screen on show has
 `aria-current="page"`. Old addresses (`#chart`, `#outcomes`, …) and unknown ones
 open «Шууд самбар» (replaced in the address bar); the skip link's `#main` keeps
 the screen. The streams and the panel polling run on every screen; which panels
-are asked for follows the screen (the outcomes while «Дохионы түүх» shows, the
-grades, E1 and «Дохионы чанар» while «Судалгаа» shows, the MT5 list when «Тохиргоо» opens; the
+are asked for follows the screen (the outcomes while «Дохионы түүх» shows, «Таамаг» and
+«Хэлбэлзлийн хүрээ» while «Шууд самбар» shows, the grades, E1, «Дохионы чанар» and «Таамгийн бүртгэл» while
+«Судалгаа» shows, the MT5 list when «Тохиргоо» opens; the
 swing view, the news, the marker groups, «Сүүлийн дохио», today's count, the
 backtest and both streams always). There is one chart: leaving «Шууд самбар»
 captures its view (and leaves full screen), coming back puts it back once the
@@ -2839,11 +3357,14 @@ interval, a view only; "The page and the chart" below). The right column: «Од
 (what, why in one line, when it is checked again; the score, five conditions, H1
 score, RSI / ATR and the filter only in the closed «Үндэслэл» fold, remembered)
 and «Дараагийн swing», and under them «Зах зээлийн шинжилгээ» ("Market analysis" above, "The panel on the
-page"). Under the chart (in one column: after the analysis card) «Дараагийн мэдээ» (with «Дэлгэрэнгүй», the
+page"). Under the chart (in one column: after the analysis card) «Таамаг» across the chart's column
+(2026-12-20; `/api/ledger/latest`, every 60 s and 5 s after each M15 close while «Шууд самбар» shows; "The
+prediction ledger" above, with «Таамгийн бүртгэл →»), «Дараагийн мэдээ» (with «Дэлгэрэнгүй», the
 event's dialog, and «Календарь нээх →»), «Сүүлийн дохио»
 (`/api/outcomes?origin=announced&limit=3`, «Симуляц», «Бүх дохионы түүх →»; a
 row, or its time button, moves the chart to that signal unless its feed differs,
-said in words). The tiles (price, «Өнөөдрийн дохио» from the journal: today
+said in words), and last, full width, «Хэлбэлзлийн хүрээ» (2026-12-20; `/api/vol-cone?horizon=…`, every 60 s and
+5 s after each M15 close while «Шууд самбар» shows, at once for another horizon; "The volatility cone" above). The tiles (price, «Өнөөдрийн дохио» from the journal: today
 and announced only, rule status) stand above the chart. Chart colours (the canvas cannot read the CSS
 variables, so app.js repeats them): up candles #32c8ac, down #f47787, the
 forecast pink #ffa0dd, an old signal's focus lines blue #8fb0ff (never purple, never the gold), the
@@ -2923,6 +3444,14 @@ closing line (not a guarantee, no conclusion before 100 closed S1, the live rule
 The answer is shape-checked and drawn only when `announced` is false; the failure states are the
 shared ones below.
 
+«Таамгийн бүртгэл» (2026-12-20; `section#research-ledger`, last on the screen, full width after «Дохионы чанар»;
+`/api/ledger` every 120 s and the level-hit record from `/api/analysis?window=1h` every 300 s while «Судалгаа» shows;
+"The prediction ledger" above): the horizon switch, the reading rule, the table per model with n, Brier, skill
+against the baseline and against thirds, hit rates beside the constant call's, range coverage, the central error
+beside "the price stays", disagreement and the verdict («давуу тал батлагдаагүй» before the gate), the counts and the
+pre-registration lines, the reliability plot with its table, and the level-hit model's own live record beside it,
+never added to it. Live rows only: no back-test figure is blended in.
+
 «Календарь». The calendar card (above, "News": the provider and the sources
 line, the mode badge, the status, the table with the window column, the event
 dialog, the audit rows) and the AI digest as a fold.
@@ -2948,7 +3477,12 @@ shows), the marker groups (`/api/outcomes?period=7d&side=all&origin=all`, every
 after each M15 close and when the card's signal changes), `/api/news` (every 60 s
 and when the snapshot's news summary changes), `/api/stats`, E1 and «Дохионы чанар» (`/api/quality`;
 every 120 s while «Судалгаа» shows), `/api/backtest` (once, then every 30 min), `/api/analysis` (while «Шууд
-самбар» shows: every 60 s, after each M15 close, at once for another window). The MT5
+самбар» shows: every 60 s, after each M15 close, at once for another window), «Таамаг» (`/api/ledger/latest`; while
+«Шууд самбар» shows: every 60 s and 5 s after each M15 close), «Хэлбэлзлийн хүрээ» (`/api/vol-cone?horizon=…`; while
+«Шууд самбар» shows: every 60 s and 5 s after each M15 close, at once for another horizon; a lookback switch asks
+nothing), «Таамгийн бүртгэл» (`/api/ledger`, every 120 s) and the level-hit record beside it
+(`/api/analysis?window=1h`, every 300 s) while «Судалгаа» shows (these four only once the feed is known, since an
+answer of another feed is refused). The MT5
 readings list (`/api/mt5-checks`) is numbered too: «Тохиргоо» opening asks at
 most every 10 s, and a check that was saved (or perhaps saved, or answered with a
 body the page cannot read) asks again at once even while an older request is on
@@ -2967,7 +3501,7 @@ as empty or 0:
 
 Every answer is checked before anything is drawn from it (the snapshot, the
 candles, each outcomes page, the swing view, the backtest, the stats, the news,
-the marker groups, the MT5 list); one of another shape is a failure. The failed
+the marker groups, the MT5 list, the cone, both ledger answers); one of another shape is a failure. The failed
 request is asked again after the server's `Retry-After` (5 s to 5 min) or 30 s.
 The test e-mail goes through the shared POST helper with the same 15 s limit; a
 200 whose body cannot be read, a time-out or a lost connection say that it is

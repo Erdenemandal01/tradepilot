@@ -101,6 +101,7 @@
     tab: 'tradepilot.side.tab', // 'swing' | 'signal': the right panel's open tab
     swingLines: 'tradepilot.swing.lines', // '1': the swing levels are drawn on the chart
     analysisWindow: 'tradepilot.analysis.window', // «Зах зээлийн шинжилгээ»: the targets' window, '30m' | '1h' | '4h'
+    ledgerHorizon: 'tradepilot.ledger.horizon', // «Таамгийн бүртгэл»: '15m' | '1h' | '4h' | '24h'
     outPeriod: 'tradepilot.outcomes.period',
     outSide: 'tradepilot.outcomes.side',
     outOrigin: 'tradepilot.outcomes.origin', // 'announced' | 'all'
@@ -4967,11 +4968,6 @@
     M1: 240, M2: 120, M3: 80, M5: 48, M10: 24, M15: 16, M30: 8, M45: 6,
     H1: 24, H2: 12, H3: 8, H4: 6, D1: 7, W1: 4, MN1: 3, MN3: 2, MN6: 2, MN12: 1,
   };
-  // Closes inside the nominal 80% band at 103 held-out UTC midnights on Binance XAUUSDT.
-  const CONE_COVERED = {
-    M1: 68, M2: 68, M3: 68, M5: 68, M10: 68, M15: 68, M30: 68, M45: 72,
-    H1: 75, H2: 75, H3: 75, H4: 75,
-  };
 
   function coneDuration(tf) {
     const steps = CONE_STEPS[tf];
@@ -5577,11 +5573,11 @@
     if (button) {
       button.disabled = !on && !tfSupported(tf);
       button.setAttribute('aria-pressed', String(daily ? week.open && week.bands : on));
-      // Experimental and not a signal (2026-12-16); its measured «80%» coverage (CONE_COVERED) where there is one.
-      const covered = CONE_COVERED[tf];
-      button.title = 'Туршилт, дохио биш: ' + tf + ' график дээр ' + label + ' харах.' + (Number.isInteger(covered)
-        ? ' Binance XAUUSDT-ийн шалгалтад «80%»-ийн хүрээнд 103 хаалтын ' + covered + ' нь багтсан.'
-        : ' Энэ интервалд хамралтыг хэмжээгүй.');
+      // Experimental and not a signal (2026-12-16). No coverage figure is typed here: the measured record is the
+      // server's, on the «Хэлбэлзлийн хүрээ» panel (GET /api/vol-cone).
+      button.title = 'Туршилт, дохио биш: ' + tf + ' график дээр ' + label + ' харах.' +
+        ' Binance XAUUSDT дээрх өмнөх шалгалтад (M1–H4, 103 удаа) эдгээр бүс нэрлэсэн хувиасаа цөөн хаалтыг багтаасан;' +
+        ' бусад интервалд хэмжээгүй. Хэмжсэн бүртгэлтэй хүрээг «Хэлбэлзлийн хүрээ» самбараас харна уу.';
     }
     setText($('range-cone-label'), label);
     show($('range-cone-summary'), on);
@@ -5638,13 +5634,6 @@
     show($('range-cone-ranges'), Boolean(drawn));
     show($('range-cone-targets'), Boolean(drawn && drawn.targets.length));
     show($('range-cone-touch-guide'), Boolean(drawn && drawn.targets.length));
-    const covered = drawn && drawn.feed.source === 'binance' && drawn.feed.symbol === 'XAUUSDT' ? CONE_COVERED[tf] : null;
-    const checked = $('range-cone-check');
-    show(checked, Number.isInteger(covered));
-    if (Number.isInteger(covered)) {
-      setText(checked, 'Binance XAUUSDT · ' + tf + ' · 2026.09.01–12.12-ны өдөр бүрийн 00:00 UTC шалгалтад 80%-ийн ' +
-        'хүрээнд 103 хаалтын ' + covered + ' нь багтсан (' + (100 * covered / 103).toFixed(1) + '%).');
-    }
     if (drawn) {
       const end = drawn.points[drawn.horizon_steps];
       for (const [coverage, lo, hi] of [[50,'p25','p75'], [80,'p10','p90'], [95,'p025','p975']]) {
@@ -6243,6 +6232,7 @@
   const PANEL_EVERY_MS = {
     outcomes: 60000, legs: 120000, swing: 120000, backtest: 1800000, grades: 120000, recent: 60000, today: 60000,
     e1: 120000, quality: 120000, positions: 10000, paper: 15000,
+    ledgerNow: 60000, ledger: 120000, levelrec: 300000,
   };
   // «Шууд самбар»: the newest announced signals («Сүүлийн дохио», /api/outcomes limit) and today's count from
   // the journal (the same rows as «Дохионы түүх» with «Өнөөдөр» and «Зөвхөн зарласан»).
@@ -6288,6 +6278,12 @@
     e1: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
     // «Дохионы чанар» on «Судалгаа»: GET /api/quality (all time, both sides; S1 is observed only, never announced).
     quality: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
+    // «Таамаг» on «Шууд самбар»: GET /api/ledger/latest (each model's newest rows beside its measured record).
+    ledgerNow: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
+    // «Таамгийн бүртгэл» on «Судалгаа»: GET /api/ledger (the scored records per horizon and model).
+    ledger: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
+    // The level-hit record beside it: GET /api/analysis?window=1h "live_record" (all three windows in every answer).
+    levelrec: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '' },
     legs: { map: new Map(), recent: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0 },
     positions: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null },
     swing: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, signalKey: null, viewKey: '', detailsOpen: false },
@@ -6430,6 +6426,9 @@
     }
     if (error.code === 'analysis_unavailable') {
       return 'Сервер шинжилгээг хараахан гаргаж амжаагүй байна (503).';
+    }
+    if (error.code === 'ledger_unavailable') {
+      return 'Сервер таамгийн бүртгэлийг одоогоор уншиж чадахгүй байна (503).';
     }
     if (error.status === 503) {
       return 'Сервер энэ хэсгийг одоогоор өгч чадахгүй байна (503).';
@@ -6844,6 +6843,7 @@
     pollPositionStudy();
     pollRangeCone();
     pollWeek();
+    pollVolCone();
     // «Шууд самбар»: the three newest announced signals and today's count, asked for on every screen
     // (small answers: limit) so the screen is current the moment it shows.
     const recent = panels.recent;
@@ -6927,6 +6927,26 @@
       }).then(function () {
         safe(renderBacktest);
         safe(renderRules);
+      });
+    }
+    // «Таамаг» while «Шууд самбар» shows; «Таамгийн бүртгэл» and the level-hit record beside it while «Судалгаа» shows.
+    // Each answer is refused when it is another feed's, so they are asked for once the feed is known.
+    const ledgerNow = panels.ledgerNow;
+    if (screenShown('live') && state.source.name && panelDue(ledgerNow, PANEL_EVERY_MS.ledgerNow)) {
+      runPanelJob(ledgerNow, LEDGER_LATEST_URL, takeLedgerLatest).then(function () {
+        safe(renderPredict); // the answer, or the error line
+      });
+    }
+    const ledger = panels.ledger;
+    if (wantsGrades() && state.source.name && panelDue(ledger, PANEL_EVERY_MS.ledger)) {
+      runPanelJob(ledger, LEDGER_URL, takeLedger).then(function () {
+        safe(renderLedger);
+      });
+    }
+    const levelrec = panels.levelrec;
+    if (wantsGrades() && state.source.name && panelDue(levelrec, PANEL_EVERY_MS.levelrec)) {
+      runPanelJob(levelrec, LEVELREC_URL, takeLevelRecord).then(function () {
+        safe(renderLedgerLevel);
       });
     }
     // «Зах зээлийн шинжилгээ» while «Шууд самбар» shows: every 60 s, after each M15 close, at once for another window.
@@ -8712,6 +8732,1070 @@
     more.error = null;
     safe(renderOutcomes);
     safe(panelTick);
+  }
+
+  // ----- «Таамаг» ба «Таамгийн бүртгэл» (GET /api/ledger/latest, GET /api/ledger)
+
+  /*
+   * The prediction ledger (backend/app/ledger.py; docs/WEB.md "The prediction ledger"). At each closed M15 candle the
+   * server writes, once, what each model says about the price 15 min, 1 h, 4 h and 24 h ahead; after each horizon it
+   * scores the row once from the same feed's closed candle, beside the climatology baseline («Энгийн давтамж»), under a
+   * reading rule frozen before the first row. The page computes no statistic: it formats what the server sent. It
+   * refuses an answer of another feed and one that contradicts itself (a probability triple that does not sum to 1,
+   * hits over n, a share that is not inside / n, percentiles out of order, a pass without the numbers that make it
+   * one). A pass is «шалгуур давсан», never a confirmation. Measurement only: nothing here reaches a signal, a card, an
+   * e-mail, a notification or the chart. The level-hit record beside it (GET /api/analysis "live_record") is that
+   * model's own, under its own rule, and is never added to these numbers.
+   */
+  const LEDGER_LATEST_URL = '/api/ledger/latest';
+  const LEDGER_URL = '/api/ledger';
+  const LEVELREC_URL = '/api/analysis?window=1h'; // its "live_record" holds all three windows whatever window= says
+  const LEDGER_HORIZONS = ['15m', '1h', '4h', '24h'];
+  const LEDGER_SECONDS = { '15m': 900, '1h': 3600, '4h': 14400, '24h': 86400 };
+  const LEDGER_WORDS = { '15m': '15 минут', '1h': '1 цаг', '4h': '4 цаг', '24h': '24 цаг' };
+  const LEDGER_OF = { '15m': '15 минутын', '1h': '60 минутын', '4h': '4 цагийн', '24h': '24 цагийн' };
+  // The three classes: glyph, word and colour together (the word and the number carry the meaning, never the colour).
+  const LEDGER_CLASSES = [['up', '▲', 'Өсөх', 'tone-up'], ['neutral', '■', 'Саармаг', 'tone-muted'], ['down', '▼', 'Буурах', 'tone-down']];
+  const LEDGER_MODELS = { climatology: 'Энгийн давтамж (сүүлийн 90 хоног)', ridge_m15: 'M15 таамаг (60 минутын загвар)' };
+  const LEDGER_DIRECTIONS = { up: 'өсөх', down: 'буурах', flat: 'тодорхойгүй' };
+  const LEDGER_REFERENCES = { climatology: 'энгийн давтамж', thirds: 'гуравны нэг' };
+  const LEDGER_MIN_BIN_N = 100; // core.ledger.MIN_BIN_N: a measured-beside frequency is shown from this many rows on
+  // Why no row is written (writer.reason, or the latest answer's reason while it is unavailable).
+  const LEDGER_REASONS = {
+    not_running: 'Шууд урсгал ажиллаагүй байна: шинэ таамаг бичихгүй, өмнөх бүртгэлийг харуулж байна.',
+    no_prereg: 'Бүртгэлийн дүрэм (урьдчилсан бүртгэл) хараахан батлагдаагүй тул таамаг бичихгүй.',
+    prereg_mismatch: 'Урьдчилсан бүртгэлийн .sha256 файл .md / .json файлууд эсвэл кодтой таарахгүй байна: таамаг бичихгүй.',
+    prereg_changed: 'Урьдчилсан бүртгэл эхний мөр бичигдсэнээс хойш өөрчлөгдсөн байна: таамаг бичихгүй.',
+    history_loading: 'Сүүлийн 90 хоногийн лааг эх үүсвэрээс татаж байна.',
+    history_failed: 'Сүүлийн 90 хоногийн лааг татаж чадсангүй: энгийн давтамж тооцох боломжгүй. Дахин оролдоно.',
+    history_unsupported: 'Энэ эх үүсвэр түүхэн лаа өгдөггүй: энгийн давтамж тооцох боломжгүй.',
+    insufficient_history: 'Түүх хүрэлцэхгүй тул таамаг бичээгүй.',
+    degenerate_sample: 'Сүүлийн 90 хоногийн хөдөлгөөн тооцоонд тохирохгүй тул таамаг бичээгүй.',
+    market_closed: 'Зах зээл хаалттай (байж магадгүй): хаалттай цагт таамаг бичихгүй.',
+    feed_not_ok: 'Ханшийн урсгал хэвийн биш тул таамаг бичихгүй.',
+    no_candles: 'Лаа хараахан ирээгүй байна.',
+    late: 'Энэ лааны таамгийг хаалтаас хойш 60 секундэд бичиж амжаагүй: дараагийн M15 хаалтыг хүлээнэ.',
+    waiting_first_close: 'Дараагийн M15 лаа хаагдахад эхний таамаг бичигдэнэ.',
+    newer_schema: 'Бүртгэлийн файл шинэ хувилбарынх тул уншиж чадсангүй.',
+  };
+  const LEDGER_SKIP = {
+    end_closed: 'Төгсгөл нь зах зээл хаалттай цагт таарах тул энэ хугацаанд таамаг бичээгүй.',
+    origin_closed: 'Зах зээл хаалттай цагт таамаг бичихгүй.',
+  };
+  const LEDGER_UNSCORABLE = { no_candle: 'лаа байхгүй', out_of_reach: 'хүрэх боломжгүй', inconsistent_case: 'зөрчилтэй тохиолдол' };
+  const LEDGER_LEVEL_WINDOWS = [['30m', '30 минут'], ['1h', '1 цаг'], ['4h', '4 цаг']];
+  const ledgerView = { horizon: storedChoice(STORE.ledgerHorizon, LEDGER_HORIZONS, '1h') };
+
+  function ledgerCount(value) {
+    return Number.isSafeInteger(value) && value >= 0;
+  }
+
+  function ledgerShare(value) {
+    return isNum(value) && value >= 0 && value <= 1;
+  }
+
+  /* A number the server may leave out: null (or absent) or finite. */
+  function ledgerMaybe(value) {
+    return value === null || value === undefined || isNum(value);
+  }
+
+  function ledgerSameFeed(data) {
+    return data.feed.source === state.source.name && data.feed.symbol === state.source.symbol;
+  }
+
+  /* {up, neutral, down}: three shares that sum to 1 within 0.001, or null (a model without probabilities). */
+  function ledgerTripleOk(p) {
+    if (p === null || p === undefined) {
+      return true;
+    }
+    return typeof p === 'object' && ledgerShare(p.up) && ledgerShare(p.neutral) && ledgerShare(p.down) &&
+      Math.abs(p.up + p.neutral + p.down - 1) <= 0.001;
+  }
+
+  /* The five percentiles: those given are prices in ascending order (a model without one gives null). */
+  function ledgerRangeOk(range) {
+    if (range === null || range === undefined) {
+      return true;
+    }
+    if (typeof range !== 'object') {
+      return false;
+    }
+    let last = -Infinity;
+    for (const key of ['q025', 'q16', 'q50', 'q84', 'q975']) {
+      const value = range[key];
+      if (value === null || value === undefined) {
+        continue;
+      }
+      if (!isNum(value) || value <= 0 || value < last) {
+        return false;
+      }
+      last = value;
+    }
+    return true;
+  }
+
+  /* Coverage per level: inside <= n and the share exactly inside / n (to the server's 6 decimals). */
+  function ledgerCoverageOk(list) {
+    return Array.isArray(list) && list.every(function (c) {
+      if (!c || typeof c !== 'object' || !isNum(c.level) || c.level <= 0 || c.level >= 1 || !ledgerCount(c.n) ||
+          !ledgerCount(c.inside) || c.inside > c.n || !ledgerMaybe(c.lo) || !ledgerMaybe(c.hi)) {
+        return false;
+      }
+      return c.n === 0 ? c.share === null || c.share === undefined : isNum(c.share) && Math.abs(c.share - c.inside / c.n) <= 0.000001;
+    });
+  }
+
+  /* The lower bounds a verdict rests on: both skills' (brier_skill) or the central error's (mae_gain); null: unknown. */
+  function ledgerLowerBounds(e) {
+    if (e.test === 'brier_skill') {
+      return isNum(e.skill_lo) && isNum(e.skill_thirds_lo) ? [e.skill_lo, e.skill_thirds_lo] : null;
+    }
+    if (e.test === 'mae_gain') {
+      return isNum(e.mae_gain_lo) ? [e.mae_gain_lo] : null;
+    }
+    return null;
+  }
+
+  /* The one frozen evaluation of a (model, version, horizon): its verdict is the one its own numbers give. A pass
+     needs every lower bound above 0 (the server rounds them, so a bound shown as 0 may be a pass, a negative never);
+     «not passed» with every lower bound above 0 contradicts itself too. */
+  function ledgerEvaluationOk(e) {
+    if (e === null || e === undefined) {
+      return true;
+    }
+    if (typeof e !== 'object' || !isNum(e.computed_at) || !ledgerCount(e.n) || !ledgerCount(e.weeks) || !ledgerCount(e.slots) ||
+        (e.test !== 'brier_skill' && e.test !== 'mae_gain')) {
+      return false;
+    }
+    const bounds = ledgerLowerBounds(e);
+    if (e.verdict === 'passed') {
+      return bounds !== null && bounds.every(function (lo) { return lo >= 0; });
+    }
+    return e.verdict === 'not_passed' && !(bounds !== null && bounds.every(function (lo) { return lo > 0; }));
+  }
+
+  /* The record beside a live row (GET /api/ledger/latest): counts, the reading rule's state, a verdict only once frozen. */
+  function ledgerLiveRecordOk(r, baseline) {
+    if (!r || typeof r !== 'object' || !['scored', 'pending', 'unscorable', 'weeks', 'slots'].every(function (key) {
+      return ledgerCount(r[key]);
+    })) {
+      return false;
+    }
+    if (!['brier', 'brier_reference', 'skill', 'skill_lo', 'skill_hi'].every(function (key) { return ledgerMaybe(r[key]); }) ||
+        (r.coverage !== undefined && !ledgerCoverageOk(r.coverage)) || typeof r.gate_met !== 'boolean') {
+      return false;
+    }
+    const verdict = r.verdict === undefined ? null : r.verdict;
+    if (verdict === null) {
+      return true;
+    }
+    // A verdict exists only after the gate, frozen at a known time; the baseline never gets one.
+    return !baseline && (verdict === 'passed' || verdict === 'not_passed') && r.gate_met && isNum(r.verdict_at);
+  }
+
+  /* The common head of both answers: this feed (never another's), the rule, the pre-registration and the writer. */
+  function ledgerHeadOk(body) {
+    const feed = body.feed;
+    const prereg = body.prereg;
+    const writer = body.writer;
+    return Boolean(feed) && typeof feed === 'object' && feed.source === state.source.name && feed.symbol === state.source.symbol &&
+      feed.timeframe === 'M15' && ledgerMaybe(body.updated_at) && typeof body.rule === 'string' && Boolean(prereg) &&
+      typeof prereg === 'object' && typeof prereg.ok === 'boolean' && (prereg.sha256 === null || typeof prereg.sha256 === 'string') &&
+      (prereg.file === null || typeof prereg.file === 'string') && Boolean(writer) && typeof writer === 'object' &&
+      ['writing', 'waiting', 'off'].indexOf(writer.state) !== -1 && (writer.reason === null || typeof writer.reason === 'string');
+  }
+
+  /* A model's row at a current horizon: its probabilities, largest class, range, native band and measured-beside line. */
+  function ledgerRowOk(m) {
+    const p = m.p === undefined ? null : m.p;
+    if (!ledgerTripleOk(p) || !ledgerRangeOk(m.range)) {
+      return false;
+    }
+    const largest = m.largest === undefined ? null : m.largest;
+    if (largest !== null && (p === null || ['up', 'neutral', 'down'].indexOf(largest) === -1 ||
+        !['up', 'neutral', 'down'].every(function (name) { return p[largest] >= p[name]; }))) {
+      return false;
+    }
+    const band = m.band;
+    if (band !== null && band !== undefined && (typeof band !== 'object' || !isNum(band.low) || !isNum(band.high) ||
+        band.low > band.high || !isNum(band.level) || band.level <= 0 || band.level >= 1)) {
+      return false;
+    }
+    const native = m.native;
+    if (native !== null && native !== undefined && (typeof native !== 'object' || !ledgerShare(native.up_probability))) {
+      return false;
+    }
+    const measured = m.measured;
+    if (measured !== null && measured !== undefined && (typeof measured !== 'object' ||
+        ['up', 'neutral', 'down'].indexOf(measured.class) === -1 || !ledgerShare(measured.lo) || !ledgerShare(measured.hi) ||
+        measured.lo >= measured.hi || !ledgerCount(measured.count) || typeof measured.enough !== 'boolean' ||
+        !(measured.observed === null || ledgerShare(measured.observed)) || (measured.enough && measured.observed === null))) {
+      return false;
+    }
+    return m.thin_tail === null || m.thin_tail === undefined || typeof m.thin_tail === 'boolean';
+  }
+
+  /* An answer that carries a current case: decided from the case (its origin_time), not from the status word, since
+     "stale" only says the server's last check is old and can sit on an unavailable answer (origin_time null). */
+  function ledgerCurrent(data) {
+    return data.status !== 'unavailable' && isNum(data.origin_time);
+  }
+
+  /* A horizon whose rows are drawn: a current answer, an eligible case and the baseline row's reference price (an
+     eligible case can still lack its baseline row, e.g. insufficient history; its skip_reason then says why). */
+  function ledgerHorizonShown(data, h) {
+    return ledgerCurrent(data) && h.eligible === true && h.ref_price !== null && h.ref_price !== undefined;
+  }
+
+  /* A GET /api/ledger/latest answer checked before anything is drawn from it; anything else throws (a failure, never empty). */
+  function ledgerLatestAnswer(body) {
+    const refuse = function () {
+      throw new Error('ledger latest: not the expected answer');
+    };
+    if (!body || typeof body !== 'object' || !ledgerHeadOk(body) || ['ready', 'stale', 'unavailable'].indexOf(body.status) === -1 ||
+        !(body.reason === null || body.reason === undefined || typeof body.reason === 'string') || !Array.isArray(body.horizons) ||
+        (body.status === 'ready' && !isNum(body.origin_time))) {
+      refuse();
+    }
+    // a stale answer over an unavailable one has no case (origin_time null) and may carry eligible null
+    const current = ledgerCurrent(body);
+    const seen = [];
+    for (const h of body.horizons) {
+      if (!h || typeof h !== 'object' || LEDGER_HORIZONS.indexOf(h.horizon) === -1 || seen.indexOf(h.horizon) !== -1 ||
+          h.horizon_s !== LEDGER_SECONDS[h.horizon] || !Array.isArray(h.models) ||
+          (current ? typeof h.eligible !== 'boolean' : !(h.eligible === null || h.eligible === undefined || typeof h.eligible === 'boolean'))) {
+        refuse();
+      }
+      seen.push(h.horizon);
+      const shown = ledgerHorizonShown(body, h);
+      if (shown && (!isNum(h.ref_price) || h.ref_price <= 0 || !isNum(h.dead_zone) || h.dead_zone <= 0 || !isNum(h.neutral_low) ||
+          !isNum(h.neutral_high) || h.neutral_low > h.neutral_high || !isNum(h.target_time) ||
+          (isNum(body.origin_time) && h.target_time !== body.origin_time + h.horizon_s) ||
+          !(h.disagreement === null || h.disagreement === undefined || ledgerShare(h.disagreement)))) {
+        refuse();
+      }
+      for (const m of h.models) {
+        if (!m || typeof m !== 'object' || typeof m.model !== 'string' || !m.model || typeof m.model_version !== 'string' ||
+            typeof m.baseline !== 'boolean' || !ledgerLiveRecordOk(m.record, m.baseline) || (shown && !ledgerRowOk(m))) {
+          refuse();
+        }
+      }
+    }
+    return body;
+  }
+
+  /* One record of GET /api/ledger: hits never over n, shares that are inside / n, a verdict only with its evaluation. */
+  function ledgerRecordOk(r) {
+    if (!r || typeof r !== 'object' || typeof r.model !== 'string' || !r.model || typeof r.model_version !== 'string' ||
+        typeof r.baseline !== 'boolean' || !r.rows || typeof r.rows !== 'object' || !ledgerCount(r.rows.scored) ||
+        !ledgerCount(r.rows.pending) || !ledgerCount(r.rows.unscorable) || !ledgerCount(r.weeks) || !ledgerCount(r.slots) ||
+        typeof r.gate_met !== 'boolean') {
+      return false;
+    }
+    const p = r.probability;
+    if (p !== null && p !== undefined) {
+      if (typeof p !== 'object' || !ledgerCount(p.n) || !['brier', 'brier_baseline', 'brier_thirds', 'skill', 'skill_lo', 'skill_hi',
+        'skill_thirds', 'skill_thirds_lo', 'skill_thirds_hi', 'hit_rate'].every(function (key) { return ledgerMaybe(p[key]); })) {
+        return false;
+      }
+      const calls = p.calls;
+      if (!calls || typeof calls !== 'object' || !ledgerCount(calls.none)) {
+        return false;
+      }
+      let n = 0;
+      let hits = 0;
+      for (const name of ['up', 'neutral', 'down']) {
+        const c = calls[name];
+        if (!c || !ledgerCount(c.n) || !ledgerCount(c.hits) || c.hits > c.n) {
+          return false;
+        }
+        n += c.n;
+        hits += c.hits;
+      }
+      if (isNum(p.hit_rate) && (n === 0 || Math.abs(p.hit_rate - hits / n) > 0.000001)) {
+        return false;
+      }
+      if (p.base_rates !== null && p.base_rates !== undefined && !ledgerTripleOk(p.base_rates)) {
+        return false;
+      }
+      const bins = p.reliability;
+      if (bins !== null && bins !== undefined && (typeof bins !== 'object' || !['up', 'neutral', 'down'].every(function (name) {
+        return bins[name] === undefined || (Array.isArray(bins[name]) && bins[name].every(function (b) {
+          return Boolean(b) && ledgerShare(b.lo) && ledgerShare(b.hi) && b.lo < b.hi && ledgerShare(b.mean_predicted) &&
+            ledgerShare(b.observed) && ledgerCount(b.count) && b.count > 0;
+        }));
+      }))) {
+        return false;
+      }
+    }
+    const range = r.range;
+    if (range !== null && range !== undefined && (typeof range !== 'object' || !ledgerCount(range.n) ||
+        !['mae', 'mae_stay', 'mae_gain', 'mae_gain_lo', 'mae_gain_hi'].every(function (key) { return ledgerMaybe(range[key]); }) ||
+        !ledgerCoverageOk(range.coverage || []))) {
+      return false;
+    }
+    const d = r.disagreement;
+    if (d !== null && d !== undefined && (typeof d !== 'object' || !ledgerCount(d.n) ||
+        !(d.mean === null || ledgerShare(d.mean)) || !(d.max === null || ledgerShare(d.max)))) {
+      return false;
+    }
+    const verdict = r.verdict === undefined ? null : r.verdict;
+    const evaluation = r.evaluation === undefined ? null : r.evaluation;
+    if (!ledgerEvaluationOk(evaluation)) {
+      return false;
+    }
+    if (verdict === null) {
+      return evaluation === null;
+    }
+    // «passed» or «not_passed» only with the frozen evaluation that says so (and never for the baseline).
+    return !r.baseline && r.gate_met && evaluation !== null && evaluation.verdict === verdict;
+  }
+
+  /* A GET /api/ledger answer checked before anything is drawn from it; anything else throws. */
+  function ledgerRecordAnswer(body) {
+    const refuse = function () {
+      throw new Error('ledger: not the expected answer');
+    };
+    if (!body || typeof body !== 'object' || !ledgerHeadOk(body) || ['ready', 'empty'].indexOf(body.status) === -1) {
+      refuse();
+    }
+    const rule = body.reading_rule;
+    const counts = body.counts;
+    if (!rule || typeof rule !== 'object' || !['min_weeks', 'min_scored', 'min_slots', 'draws', 'bins', 'min_bin_n'].every(function (key) {
+      return Number.isSafeInteger(rule[key]) && rule[key] > 0;
+    }) || !ledgerMaybe(body.since) || !ledgerMaybe(body.until) || !Array.isArray(body.horizons)) {
+      refuse();
+    }
+    // The counts: none before the store was first read (an empty answer only), else every one of them.
+    if (counts === null || counts === undefined) {
+      if (body.status !== 'empty') {
+        refuse();
+      }
+    } else if (typeof counts !== 'object' || !['written', 'cases', 'scored', 'pending', 'overdue', 'unscorable', 'other_feeds',
+      'other_rules', 'other_versions'].every(function (key) { return ledgerCount(counts[key]); })) {
+      refuse();
+    } else {
+      for (const part of ['unscorable_by_reason', 'via']) {
+        const table = counts[part];
+        if (table !== undefined && table !== null && (typeof table !== 'object' ||
+            !Object.keys(table).every(function (key) { return ledgerCount(table[key]); }))) {
+          refuse();
+        }
+      }
+    }
+    const seen = [];
+    for (const h of body.horizons) {
+      if (!h || typeof h !== 'object' || LEDGER_HORIZONS.indexOf(h.horizon) === -1 || seen.indexOf(h.horizon) !== -1 ||
+          h.horizon_s !== LEDGER_SECONDS[h.horizon] || !Array.isArray(h.records) || !h.records.every(ledgerRecordOk)) {
+        refuse();
+      }
+      seen.push(h.horizon);
+    }
+    return body;
+  }
+
+  function takeLedgerLatest(body) {
+    panels.ledgerNow.data = ledgerLatestAnswer(body);
+  }
+
+  function takeLedger(body) {
+    panels.ledger.data = ledgerRecordAnswer(body);
+  }
+
+  /* The level-hit record: GET /api/analysis checked by its own reader, this feed only; only what the card draws is kept. */
+  function takeLevelRecord(body) {
+    const answer = analysisAnswer(body, '1h');
+    const source = answer.source;
+    if (!source || typeof source !== 'object' || source.source !== state.source.name || source.symbol !== state.source.symbol) {
+      throw new Error('levelrec: another feed');
+    }
+    const record = answer.live_record;
+    if (!record || typeof record !== 'object' || Array.isArray(record)) {
+      throw new Error('levelrec: not the expected answer');
+    }
+    panels.levelrec.data = { updated_at: answer.updated_at, source: { source: source.source, symbol: source.symbol }, live_record: record };
+  }
+
+  function ledgerReasonWords(reason) {
+    return pick(LEDGER_REASONS, reason) || 'Таамаг одоогоор бичигдэхгүй байна.';
+  }
+
+  function ledgerModelName(model) {
+    return pick(LEDGER_MODELS, model) || model;
+  }
+
+  /* One class of a model's probabilities: glyph and word, the percentage, and a bar whose width repeats the number. */
+  function predictProb(kind, share) {
+    const row = el('div', 'predict-prob');
+    const bar = document.createElementNS(SVG_NS, 'svg');
+    bar.setAttribute('class', 'predict-bar');
+    bar.setAttribute('viewBox', '0 0 100 8');
+    bar.setAttribute('preserveAspectRatio', 'none');
+    bar.setAttribute('aria-hidden', 'true');
+    bar.setAttribute('focusable', 'false');
+    const track = document.createElementNS(SVG_NS, 'rect');
+    track.setAttribute('width', '100');
+    track.setAttribute('height', '8');
+    track.setAttribute('fill', COLOR.raised);
+    const fill = document.createElementNS(SVG_NS, 'rect');
+    fill.setAttribute('width', (share * 100).toFixed(1));
+    fill.setAttribute('height', '8');
+    fill.setAttribute('fill', kind[0] === 'up' ? COLOR.up : kind[0] === 'down' ? COLOR.down : COLOR.muted);
+    bar.append(track, fill);
+    row.append(el('span', kind[3], kind[1] + ' ' + kind[2]), el('span', 'num', fmtPct(share, 1)), bar);
+    return row;
+  }
+
+  function predictRange(m) {
+    const r = m.range && typeof m.range === 'object' ? m.range : {};
+    const parts = [];
+    if (isNum(r.q16) && isNum(r.q84)) {
+      parts.push('68% хүрээ ' + fmtPrice(r.q16) + ' – ' + fmtPrice(r.q84));
+    }
+    if (isNum(r.q025) && isNum(r.q975)) {
+      const thin = m.thin_tail === true ? '(ойролцоо: 90 хоногт давхцаагүй ' + countOf(m.sample_slots) + ' үе л бий) ' : '';
+      parts.push('95% хүрээ ' + thin + fmtPrice(r.q025) + ' – ' + fmtPrice(r.q975));
+    }
+    if (m.band) {
+      parts.push(fmtPct(m.band.level, 0) + ' зурвас (нэрлэсэн) ' + fmtPrice(m.band.low) + ' – ' + fmtPrice(m.band.high) +
+        (isNum(r.q50) ? ' · төв шугам ' + fmtPrice(r.q50) : ''));
+    } else if (isNum(r.q50)) {
+      parts.push('төв ' + fmtPrice(r.q50));
+    }
+    return parts.join(' · ');
+  }
+
+  /* «Шууд бүртгэл: …» under a model's row: n, the Brier score beside its reference (or the baseline's coverage), the verdict. */
+  function predictRecord(m) {
+    const r = m.record;
+    if (r.scored === 0) {
+      return 'Шууд бүртгэл: оноосон таамаг хараахан алга (n = 0)' + (r.pending > 0 ? ' · хүлээгдэж буй ' + fmtCount(r.pending) : '');
+    }
+    const parts = ['Шууд бүртгэл: оноосон n = ' + fmtCount(r.scored)];
+    const coverage = (r.coverage || []).filter(function (c) { return c.n > 0; }).map(function (c) {
+      return fmtPct(c.level, 0) + (m.baseline ? ' хүрээнд ' : ' зурвасанд ') + fmtPct(c.share, 1);
+    });
+    if (m.baseline) {
+      if (coverage.length) {
+        parts.push(coverage.join(', ') + ' багтсан');
+      }
+      parts.push('энэ бол харьцуулах суурь');
+    } else {
+      if (isNum(r.brier)) {
+        const reference = pick(LEDGER_REFERENCES, r.reference) || DASH;
+        parts.push('Brier ' + r.brier.toFixed(4) + ' (' + (isNum(r.brier_reference) ? reference + ' ' + r.brier_reference.toFixed(4) + '; ' : '') +
+          'бага нь сайн)');
+      } else if (coverage.length) {
+        parts.push(coverage.join(', ') + ' багтсан');
+      }
+      parts.push(predictVerdict(r.verdict, r.verdict_at));
+    }
+    if (r.pending > 0) {
+      parts.push('хүлээгдэж буй ' + fmtCount(r.pending));
+    }
+    if (r.unscorable > 0) {
+      parts.push('оноох боломжгүй ' + fmtCount(r.unscorable));
+    }
+    return parts.join(' · ');
+  }
+
+  /* The frozen verdict in words: never «батлагдсан»; a pass is a reason for a fresh test, not a proof. */
+  function predictVerdict(verdict, at) {
+    const when = '(нэг удаа, ' + (isNum(at) ? fmtDate(at) : DASH) + '-нд тогтоосон)';
+    if (verdict === 'passed') {
+      return 'урьдчилан тогтоосон шалгуурыг давсан ' + when + ' · нотолгоо биш: шинэ бүртгэлээр дахин шалгана';
+    }
+    if (verdict === 'not_passed') {
+      return 'шалгуурыг даваагүй ' + when;
+    }
+    return 'давуу тал батлагдаагүй';
+  }
+
+  function predictModel(h, m, shown) {
+    const box = el('div', 'predict-model');
+    const name = el('p', 'predict-name', ledgerModelName(m.model));
+    if (m.baseline) {
+      name.append(' · ', el('span', 'tag tag-neutral', 'харьцуулах суурь, таамаг биш'));
+    }
+    box.appendChild(name);
+    if (shown) {
+      const p = m.p || null;
+      if (p && m.measured) {
+        for (const kind of LEDGER_CLASSES) {
+          box.appendChild(predictProb(kind, p[kind[0]]));
+        }
+      } else if (p) {
+        // A percentage is never drawn without its measured frequency beside it (none when the largest class is shared).
+        box.appendChild(el('p', 'predict-line', 'Энэ магадлалын хэмжсэн давтамж ирээгүй тул хувийг харуулахгүй.'));
+      } else if (!m.range && !m.band) {
+        box.appendChild(el('p', 'predict-line', 'Энэ M15 хаалтад энэ загвар таамаг бичээгүй.'));
+      } else {
+        box.appendChild(el('p', 'predict-line', 'Энэ загвар энэ хугацаанд магадлал өгдөггүй.'));
+      }
+      if (m.native) {
+        box.appendChild(el('p', 'predict-line', 'Энэ загвар өөрөө ганц тоо өгдөг: ' + (pick(LEDGER_OF, h.horizon) || '') +
+          ' дараах хаалт одоогийнхоос өндөр байх магадлал ' + fmtPct(m.native.up_probability, 1) + '. Гурван ангиллын хувь нь ' +
+          'түүнийг суурийн «саармаг» хувьтай хослуулсан тооцоо; загварын өөрийн үг: ' +
+          (pick(LEDGER_DIRECTIONS, m.native.direction) || DASH) + '.'));
+      }
+      const range = predictRange(m);
+      if (range) {
+        box.appendChild(el('p', 'predict-line', range));
+      }
+      if (p && m.measured) {
+        const seen = m.measured;
+        box.appendChild(el('p', 'predict-line', seen.enough
+          ? 'Ийм магадлалыг урьд хэлэхэд бодитоор биелсэн нь: ' + fmtPct(seen.observed, 1) + ' (n = ' + fmtCount(seen.count) + ')'
+          : 'Ийм магадлалын хэмжилт хүрэлцэхгүй: n = ' + fmtCount(seen.count) + ' (' + LEDGER_MIN_BIN_N + '-аас эхэлж харуулна)'));
+      }
+    }
+    box.appendChild(el('p', 'predict-line', predictRecord(m)));
+    return box;
+  }
+
+  function predictCell(data, h, now) {
+    const box = el('div', 'predict-cell');
+    const current = ledgerCurrent(data);
+    const shown = ledgerHorizonShown(data, h);
+    box.appendChild(el('p', 'predict-head', LEDGER_WORDS[h.horizon] + (current && isNum(h.target_time) ? ' · ' +
+      fmtStamp(h.target_time, now) + '-д дуусна' : '')));
+    if (current && !shown) {
+      box.appendChild(el('p', 'predict-line', pick(LEDGER_SKIP, h.skip_reason) || pick(LEDGER_REASONS, h.skip_reason) ||
+        'Энэ хугацаанд таамаг бичээгүй.'));
+    } else if (shown) {
+      box.appendChild(el('p', 'predict-line', 'Саармаг: ' + fmtPrice(h.neutral_low) + ' – ' + fmtPrice(h.neutral_high) + ' дотор хаагдвал'));
+    }
+    for (const m of h.models) {
+      box.appendChild(predictModel(h, m, shown));
+    }
+    if (shown) {
+      box.appendChild(el('p', 'predict-line', isNum(h.disagreement)
+        ? 'Загваруудын зөрүү ' + h.disagreement.toFixed(2) + ' (0 = ижил, 1 = эсрэг) · тайлбар төдий, дохио биш'
+        : 'Загваруудын зөрүү: энэ хугацаанд магадлал өгдөг загвар ганц тул тооцохгүй'));
+    }
+    return box;
+  }
+
+  /* «Таамаг» on «Шууд самбар»: loading, a failure with or without an earlier answer, another feed, the server's stale
+     and unavailable states (the records still shown), one cell per horizon. */
+  function renderPredict() {
+    const job = panels.ledgerNow;
+    const box = $('predict-body');
+    if (!box) {
+      return;
+    }
+    const data = job.data;
+    const key = JSON.stringify([data, job.error, job.okServer, state.offset, state.source.name, state.source.symbol]);
+    if (key === job.viewKey) {
+      return;
+    }
+    job.viewKey = key;
+    const meta = $('predict-meta');
+    const chip = $('predict-chip');
+    const held = data && ledgerSameFeed(data) ? data : null;
+    box.classList.toggle('is-stale', Boolean(held && (job.error || held.status === 'stale')));
+    if (chip) {
+      const passed = Boolean(held) && held.horizons.some(function (h) {
+        return h.models.some(function (m) { return !m.baseline && m.record.verdict === 'passed'; });
+      });
+      chip.className = held ? (passed ? 'tag tag-neutral' : 'tag tag-warn') : '';
+      setText(chip, held ? (passed ? 'шалгуур давсан · баталгаа биш' : 'давуу тал батлагдаагүй') : '');
+    }
+    if (!held) {
+      setText(meta, '');
+      if (job.error) {
+        box.replaceChildren(panelErrorNode(job, 'Таамгийг авч чадсангүй.'));
+      } else {
+        box.replaceChildren(el('div', 'empty', data ? 'Эх үүсвэр солигдсон: шинэ эх үүсвэрийн таамгийг хүлээж байна.' : 'Ачаалж байна'));
+      }
+      return;
+    }
+    const now = nowSeconds();
+    const nodes = [];
+    if (job.error) {
+      nodes.push(staleNode(job, 'Таамгийг шинэчилж чадсангүй.'));
+    }
+    const current = ledgerCurrent(held);
+    const first = held.horizons.find(function (h) { return h.eligible === true && isNum(h.ref_price); });
+    const facts = [];
+    if (current && isNum(held.origin_time)) {
+      facts.push('M15 хаалт ' + fmtStamp(held.origin_time, now));
+    }
+    facts.push('эх үүсвэр ' + sourceFull());
+    if (current && first) {
+      facts.push('жишиг үнэ ' + fmtPrice(first.ref_price));
+    }
+    facts.push(current && isNum(held.written_at) ? 'бичсэн ' + fmtStampSec(held.written_at, now) : 'шалгасан ' + fmtStampSec(held.updated_at, now));
+    setText(meta, facts.join(' · '));
+    if (held.status === 'stale') {
+      nodes.push(el('p', 'predict-note tone-warn', 'Сервер таамгийг шинэчлээгүй байна (сүүлд ' + fmtStamp(held.updated_at, now) + ').'));
+    }
+    if (!current) {  // also under a stale line: the server's last known reason why no prediction is current
+      nodes.push(el('p', 'predict-note tone-warn', ledgerReasonWords(held.reason || held.writer.reason)));
+    }
+    const horizons = LEDGER_HORIZONS.map(function (name) {
+      return held.horizons.find(function (h) { return h.horizon === name; });
+    }).filter(Boolean);
+    if (!horizons.some(function (h) { return h.models.length > 0; })) {
+      nodes.push(el('div', 'empty', 'Хоосон: бичсэн таамаг хараахан алга.'));
+    } else {
+      for (const h of horizons) {
+        nodes.push(predictCell(held, h, now));
+      }
+    }
+    box.replaceChildren.apply(box, nodes);
+  }
+
+  /* «+0.0003 · 95% (ойролцоо): −0.0021…+0.0030», or «интервал тооцоогүй · n = …» while the server gives none. */
+  function ledgerWithInterval(value, lo, hi, n, digits) {
+    if (!isNum(value)) {
+      return DASH;
+    }
+    return fmtSigned(value, digits) + ' · ' + (isNum(lo) && isNum(hi) ? '95% (ойролцоо): ' + fmtSigned(lo, digits) + '…' +
+      fmtSigned(hi, digits) : 'интервал тооцоогүй · n = ' + fmtCount(n));
+  }
+
+  /* «34.5% (407/1,180)»: hits over calls, as the server counted them. */
+  function ledgerHits(hits, n) {
+    return n > 0 ? fmtPct(hits / n, 1) + ' (' + fmtCount(hits) + '/' + fmtCount(n) + ')' : 'хэлээгүй (n = 0)';
+  }
+
+  /* One coverage cell; `absent`: the words when the record has no such range (see ledgerTable). */
+  function ledgerCoverage(range, level, absent) {
+    const c = range && Array.isArray(range.coverage) ? range.coverage.find(function (item) {
+      return Math.abs(item.level - level) < 0.000001;
+    }) : null;
+    if (!c) {
+      return absent || 'өгдөггүй';
+    }
+    if (c.n === 0) {
+      return 'оноосон 0';
+    }
+    return fmtPct(c.share, 1) + ' (' + fmtCount(c.inside) + '/' + fmtCount(c.n) + ')' +
+      (isNum(c.lo) && isNum(c.hi) ? ' · 95% (ойролцоо): ' + fmtPct(c.lo, 1) + '…' + fmtPct(c.hi, 1) : '');
+  }
+
+  function ledgerVerdictCell(r) {
+    if (r.baseline) {
+      return 'харьцуулах суурь';
+    }
+    const e = r.evaluation;
+    if (!e) {
+      return 'давуу тал батлагдаагүй · n = ' + fmtCount(r.rows.scored);
+    }
+    return predictVerdict(e.verdict, e.computed_at) + ' · n = ' + fmtCount(e.n) + ', ' + e.weeks + ' долоо хоног, ' + fmtCount(e.slots) + ' үе';
+  }
+
+  /* One row per model of the chosen horizon (records apart per model, version and horizon; never pooled). */
+  function ledgerTable(records) {
+    const table = el('table', 'table quality-table ledger-table');
+    const thead = el('thead');
+    const hr = el('tr');
+    hr.append(
+      gradeHeadCell('Загвар', 'Загвар ба түүний хувилбар: хувилбар бүр өөрийн бүртгэлтэй'),
+      gradeHeadCell('Оноосон (n)', 'Хугацаа нь дуусч бодит хаалтаар оноосон таамаг'),
+      gradeHeadCell('Brier (бага нь сайн)', 'Гурван ангиллын Brier оноо: 0 (төгс) – 2; гуравны нэг бүрт өгвөл 0.6667'),
+      gradeHeadCell('Суурийн Brier', 'Ижил мөрүүд дээрх энгийн давтамжийн ба гуравны нэгийн Brier'),
+      gradeHeadCell('Давуу байдал', '1 − Brier / суурийн Brier: 0-ээс их бол суурийнхаас сайн; интервал 8 долоо хоногоос'),
+      gradeHeadCell('Хамгийн их хувьтай ангилал таарсан', 'Хамгийн их магадлалтай ангилал бодит ангилалтай таарсан хувь'),
+      gradeHeadCell('Өсөх хамгийн их байхад таарсан', '«Өсөх» хамгийн их байх үед бодит нь өсөх байсан; бүгдэд «өсөх» гэвэл хэд таарахтай хамт'),
+      gradeHeadCell('Буурах хамгийн их байхад таарсан', '«Буурах» хамгийн их байх үед бодит нь буурах байсан; бүгдэд «буурах» гэвэл хэд таарахтай хамт'),
+      gradeHeadCell('68% хүрээнд', 'Бодит хаалт 68%-ийн хүрээнд багтсан'),
+      gradeHeadCell('95% хүрээнд', 'Бодит хаалт 95%-ийн хүрээнд багтсан'),
+      gradeHeadCell('Төвийн алдаа', 'Бодит хаалт ба загварын төв утгын зөрүүний дундаж (үнийн нэгжээр)'),
+      gradeHeadCell('Ханш байрандаа гэвэл', 'Ханш өөрчлөгдөхгүй гэвэл гарах алдааны дундаж, ба түүнээс ялгаа'),
+      gradeHeadCell('Зөрүү', 'Суурьтай харьцуулсан магадлалын зөрүү (0 = ижил, 1 = эсрэг): тайлбар төдий'),
+      gradeHeadCell('Дүгнэлт', 'Урьдчилан тогтоосон шалгуураар нэг удаа гаргах дүгнэлт')
+    );
+    thead.appendChild(hr);
+    const tbody = el('tbody');
+    for (const r of records) {
+      const p = r.probability || null;
+      const range = r.range || null;
+      const tr = el('tr');
+      const name = el('th', null, ledgerModelName(r.model) + ' · хувилбар ' + r.model_version);
+      name.scope = 'row';
+      // Nothing scored yet: a dash; scored rows without such a number: the model does not give it.
+      const absent = r.rows.scored === 0 ? DASH : 'өгдөггүй';
+      let base = absent;
+      let skill = absent;
+      let hit = absent;
+      let up = absent;
+      let down = absent;
+      if (p) {
+        const thirds = 'гуравны нэг ' + (isNum(p.brier_thirds) ? p.brier_thirds.toFixed(4) : DASH);
+        base = r.baseline ? thirds : (isNum(p.brier_baseline) ? p.brier_baseline.toFixed(4) : DASH) + ' · ' + thirds;
+        skill = r.baseline
+          ? 'гуравны нэгээс ' + ledgerWithInterval(p.skill_thirds, p.skill_thirds_lo, p.skill_thirds_hi, p.n, 4)
+          : ledgerWithInterval(p.skill, p.skill_lo, p.skill_hi, p.n, 4) + ' · гуравны нэгээс ' +
+            ledgerWithInterval(p.skill_thirds, p.skill_thirds_lo, p.skill_thirds_hi, p.n, 4);
+        const calls = p.calls;
+        const n = calls.up.n + calls.neutral.n + calls.down.n;
+        hit = ledgerHits(calls.up.hits + calls.neutral.hits + calls.down.hits, n);
+        const always = function (side, word) {
+          const rate = p.base_rates && isNum(p.base_rates[side]) ? ' · бүгдэд «' + word + '» гэвэл ' + fmtPct(p.base_rates[side], 1) : '';
+          return ledgerHits(calls[side].hits, calls[side].n) + rate;
+        };
+        up = always('up', 'өсөх');
+        down = always('down', 'буурах');
+      } else if (range) {
+        // A model with a central value only is read by its central error against «price stays».
+        skill = 'төвийн алдааны ялгаа ' + ledgerWithInterval(range.mae_gain, range.mae_gain_lo, range.mae_gain_hi, range.n, 3);
+      }
+      const d = r.disagreement;
+      tr.append(
+        name,
+        cell('num', fmtCount(r.rows.scored)),
+        cell('num', p ? (isNum(p.brier) ? p.brier.toFixed(4) : DASH) : absent),
+        cell('num', base),
+        cell('', skill),
+        cell('num', hit),
+        cell('', up),
+        cell('', down),
+        cell('num', ledgerCoverage(range, 0.68, absent)),
+        cell('num', ledgerCoverage(range, 0.95, absent)),
+        cell('num', range ? (isNum(range.mae) ? range.mae.toFixed(2) : DASH) : absent),
+        cell('', range ? (isNum(range.mae_stay) ? range.mae_stay.toFixed(2) : DASH) + ' · ялгаа ' +
+          ledgerWithInterval(range.mae_gain, range.mae_gain_lo, range.mae_gain_hi, range.n, 3) : absent),
+        cell('num', d && isNum(d.mean) ? 'дундаж ' + d.mean.toFixed(3) + (isNum(d.max) ? ' · их ' + d.max.toFixed(3) : '') : DASH),
+        cell('', ledgerVerdictCell(r))
+      );
+      tbody.appendChild(tr);
+    }
+    table.append(thead, tbody);
+    const wrap = el('div', 'table-wrap quality-wrap');
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', 'Таамгийн бүртгэл, загвар бүрээр');
+    wrap.tabIndex = 0; // a keyboard can scroll it sideways
+    wrap.appendChild(table);
+    return wrap;
+  }
+
+  function ledgerPoint(kind, cx, cy, size) {
+    if (kind === 'neutral') {
+      const square = document.createElementNS(SVG_NS, 'rect');
+      square.setAttribute('x', (cx - size).toFixed(1));
+      square.setAttribute('y', (cy - size).toFixed(1));
+      square.setAttribute('width', (size * 2).toFixed(1));
+      square.setAttribute('height', (size * 2).toFixed(1));
+      return square;
+    }
+    const tip = kind === 'up' ? -size : size;
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', 'M' + cx.toFixed(1) + ' ' + (cy + tip).toFixed(1) + 'L' + (cx + size).toFixed(1) + ' ' +
+      (cy - tip).toFixed(1) + 'L' + (cx - size).toFixed(1) + ' ' + (cy - tip).toFixed(1) + 'Z');
+    return path;
+  }
+
+  /* The reliability of one model's probabilities on the live record: said against observed, one point per bin
+     (a triangle up, a square or a triangle down by class, sized by its count), the diagonal, and the same bins as a
+     table in a fold under it. */
+  function ledgerPlot(records) {
+    const box = el('div', 'ledger-plot');
+    const chosen = records.find(function (r) { return !r.baseline && r.probability; }) ||
+      records.find(function (r) { return r.probability; });
+    if (!chosen) {
+      box.appendChild(el('p', 'panel-note', 'Энэ хугацаанд магадлал өгдөг загвар алга тул нийцлийн зураг алга.'));
+      return box;
+    }
+    const bins = [];
+    const reliability = chosen.probability.reliability || {};
+    for (const kind of LEDGER_CLASSES) {
+      for (const bin of reliability[kind[0]] || []) {
+        bins.push([kind, bin]);
+      }
+    }
+    box.appendChild(el('p', null, 'Магадлалын нийцэл (шууд бүртгэл): хэлсэн магадлал ба бодит давтамж; цэг диагональ дээр байвал ' +
+      'нийцэж байна. Загвар: ' + ledgerModelName(chosen.model) + '.'));
+    if (!bins.length) {
+      box.appendChild(el('div', 'empty', 'Оноосон таамаг хүрэлцэхгүй тул зураг алга (n = ' + fmtCount(chosen.probability.n) + ').'));
+      return box;
+    }
+    const left = 44;
+    const right = 312;
+    const top = 10;
+    const bottom = 210;
+    const x = function (share) {
+      return left + (right - left) * share;
+    };
+    const y = function (share) {
+      return bottom - (bottom - top) * share;
+    };
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 320 244');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'Магадлалын нийцэл: ' + ledgerModelName(chosen.model) + ', ' + bins.length + ' бүлэг');
+    const line = function (x1, y1, x2, y2, dash) {
+      const node = document.createElementNS(SVG_NS, 'line');
+      node.setAttribute('x1', x1.toFixed(1));
+      node.setAttribute('y1', y1.toFixed(1));
+      node.setAttribute('x2', x2.toFixed(1));
+      node.setAttribute('y2', y2.toFixed(1));
+      node.setAttribute('stroke', dash ? COLOR.muted : COLOR.border);
+      if (dash) {
+        node.setAttribute('stroke-dasharray', '4 4');
+      }
+      svg.appendChild(node);
+    };
+    const text = function (tx, ty, words, anchor) {
+      const node = document.createElementNS(SVG_NS, 'text');
+      node.setAttribute('x', tx.toFixed(1));
+      node.setAttribute('y', ty.toFixed(1));
+      node.setAttribute('fill', COLOR.dim);
+      node.setAttribute('font-size', '11');
+      node.setAttribute('text-anchor', anchor);
+      node.textContent = words;
+      svg.appendChild(node);
+    };
+    line(left, bottom, right, bottom, false);
+    line(left, bottom, left, top, false);
+    line(x(0), y(0), x(1), y(1), true);
+    for (const share of [0, 0.5, 1]) {
+      text(x(share), bottom + 14, fmtPct(share, 0), 'middle');
+      text(left - 4, y(share) + 4, fmtPct(share, 0), 'end');
+    }
+    text((left + right) * 0.5, bottom + 30, 'Хэлсэн магадлал', 'middle');
+    text(left + 6, top + 10, 'Бодит давтамж', 'start');
+    let most = 1;
+    for (const pair of bins) {
+      most = Math.max(most, pair[1].count);
+    }
+    for (const pair of bins) {
+      const kind = pair[0];
+      const bin = pair[1];
+      const point = ledgerPoint(kind[0], x(bin.mean_predicted), y(bin.observed), 3 + 6 * Math.sqrt(bin.count / most));
+      point.setAttribute('fill', kind[0] === 'up' ? COLOR.up : kind[0] === 'down' ? COLOR.down : COLOR.muted);
+      point.setAttribute('fill-opacity', '0.8');
+      const title = document.createElementNS(SVG_NS, 'title');
+      title.textContent = kind[2] + ': хэлсэн ' + fmtPct(bin.mean_predicted, 1) + ', бодит ' + fmtPct(bin.observed, 1) + ', n = ' + fmtCount(bin.count);
+      point.appendChild(title);
+      svg.appendChild(point);
+    }
+    box.appendChild(svg);
+    const fold = el('details', 'ledger-fold');
+    fold.appendChild(el('summary', null, 'Хүснэгтээр харах'));
+    const table = el('table', 'table');
+    const thead = el('thead');
+    const hr = el('tr');
+    for (const word of ['Ангилал', 'Хэлсэн магадлал', 'Бодит давтамж', 'n']) {
+      const th = el('th', null, word);
+      th.scope = 'col';
+      hr.appendChild(th);
+    }
+    thead.appendChild(hr);
+    const tbody = el('tbody');
+    for (const pair of bins) {
+      const tr = el('tr');
+      const name = el('th', null, pair[0][1] + ' ' + pair[0][2] + ' · ' + fmtPct(pair[1].lo, 0) + '–' + fmtPct(pair[1].hi, 0));
+      name.scope = 'row';
+      tr.append(name, cell('num', fmtPct(pair[1].mean_predicted, 1)), cell('num', fmtPct(pair[1].observed, 1)), cell('num', fmtCount(pair[1].count)));
+      tbody.appendChild(tr);
+    }
+    table.append(thead, tbody);
+    const wrap = el('div', 'table-wrap');
+    wrap.appendChild(table);
+    fold.appendChild(wrap);
+    box.appendChild(fold);
+    return box;
+  }
+
+  /* «Бичсэн 2,500 · оноосон 1,180 · …»: the feed's counts as the server gives them, other feeds and versions apart. */
+  function ledgerCountsLine(data) {
+    const c = data.counts;
+    if (!c) {
+      return 'Бүртгэлийн файлыг хараахан уншаагүй · эх үүсвэр ' + sourceFull();
+    }
+    const by = c.unscorable_by_reason && typeof c.unscorable_by_reason === 'object' ? Object.keys(c.unscorable_by_reason).filter(function (key) {
+      return c.unscorable_by_reason[key] > 0;
+    }).map(function (key) {
+      return (pick(LEDGER_UNSCORABLE, key) || key) + ' ' + fmtCount(c.unscorable_by_reason[key]);
+    }) : [];
+    let line = 'Бичсэн ' + fmtCount(c.written) + ' · оноосон ' + fmtCount(c.scored) + ' · хүлээгдэж буй ' + fmtCount(c.pending) +
+      ' · оноох боломжгүй ' + fmtCount(c.unscorable) + (by.length ? ' (' + by.join(' · ') + ')' : '') + ' · өмнөх хувилбарын ' +
+      fmtCount(c.other_versions) + ' · өөр эх үүсвэрийн ' + fmtCount(c.other_feeds);
+    if (c.other_rules > 0) {
+      line += ' · өөр дүрмийн ' + fmtCount(c.other_rules);
+    }
+    if (c.overdue > 0) {
+      line += ' · дуусаад 7 хоног өнгөрсөн ч оноогоогүй ' + fmtCount(c.overdue);
+    }
+    if (isNum(data.since)) {
+      line += ' · ' + fmtDate(data.since) + '–' + (isNum(data.until) ? fmtDate(data.until) : DASH);
+    }
+    return line + ' · эх үүсвэр ' + sourceFull();
+  }
+
+  function ledgerPreregLine(data) {
+    const prereg = data.prereg;
+    const sha = typeof prereg.sha256 === 'string' && prereg.sha256 ? 'SHA-256 ' + prereg.sha256.slice(0, 12) + '…' : '';
+    const standing = prereg.ok ? sha || DASH : (sha ? sha + ' · таарахгүй' : 'хараахан батлагдаагүй');
+    return 'Урьдчилсан бүртгэл: docs/prereg/' + (prereg.file || DASH) + ' · ' + standing + ' · дүрэм ' + data.rule;
+  }
+
+  /* «Таамгийн бүртгэл» on «Судалгаа»: the chosen horizon's records as the server scored them. */
+  function renderLedger() {
+    const job = panels.ledger;
+    const box = $('ledger-body');
+    if (!box) {
+      return;
+    }
+    const data = job.data;
+    const key = JSON.stringify([data, job.error, job.okServer, state.offset, state.source.name, state.source.symbol, ledgerView.horizon]);
+    if (key === job.viewKey) {
+      return;
+    }
+    job.viewKey = key;
+    const held = data && ledgerSameFeed(data) ? data : null;
+    box.classList.toggle('is-stale', Boolean(held && job.error));
+    if (!held) {
+      if (job.error) {
+        box.replaceChildren(panelErrorNode(job, 'Таамгийн бүртгэлийг авч чадсангүй.'));
+      } else {
+        box.replaceChildren(el('div', 'empty', data ? 'Эх үүсвэр солигдсон: шинэ эх үүсвэрийн бүртгэлийг хүлээж байна.' : 'Ачаалж байна'));
+      }
+      return;
+    }
+    const nodes = [];
+    if (job.error) {
+      nodes.push(staleNode(job, 'Таамгийн бүртгэлийг шинэчилж чадсангүй.'));
+    }
+    const group = held.horizons.find(function (h) { return h.horizon === ledgerView.horizon; });
+    const records = group ? group.records : [];
+    const rule = held.reading_rule;
+    const tested = records.filter(function (r) { return !r.baseline; });
+    let ruleLine = 'Дүгнэлт хийхэд: ' + rule.min_weeks + ' долоо хоног, ' + fmtCount(rule.min_scored) + ' оноосон таамаг, ' +
+      fmtCount(rule.min_slots) + ' давхцаагүй үе хэрэгтэй.';
+    if (tested.length) {
+      ruleLine += ' Одоогоор: ' + tested.map(function (r) {
+        return (tested.length > 1 ? ledgerModelName(r.model) + ' ' : '') + r.weeks + ' долоо хоног, ' + fmtCount(r.rows.scored) +
+          ' таамаг, ' + fmtCount(r.slots) + ' үе';
+      }).join('; ') + '.';
+    }
+    nodes.push(el('p', null, ruleLine));
+    if (held.writer.state !== 'writing' && held.writer.reason) {
+      nodes.push(el('p', 'tone-warn', ledgerReasonWords(held.writer.reason)));
+    }
+    if (held.status === 'empty' || !records.length) {
+      nodes.push(el('div', 'empty', held.status === 'empty' ? 'Хоосон: оноосон таамаг хараахан алга.'
+        : 'Хоосон: энэ хугацаанд оноосон таамаг хараахан алга.'));
+    } else {
+      nodes.push(ledgerTable(records));
+      for (const r of records) {
+        const native = r.range && Array.isArray(r.range.coverage) ? r.range.coverage.filter(function (c) {
+          return Math.abs(c.level - 0.68) > 0.000001 && Math.abs(c.level - 0.95) > 0.000001;
+        }) : [];
+        for (const c of native) {
+          nodes.push(el('p', 'panel-note', ledgerModelName(r.model) + ': нэрлэсэн ' + fmtPct(c.level, 0) + ' зурвасанд ' +
+            ledgerCoverage(r.range, c.level)));
+        }
+      }
+      nodes.push(ledgerPlot(records));
+    }
+    nodes.push(el('p', 'panel-note', ledgerCountsLine(held)));
+    nodes.push(el('p', 'panel-note', ledgerPreregLine(held)));
+    box.replaceChildren.apply(box, nodes);
+  }
+
+  /* The level-hit ledger beside it, as GET /api/analysis serves its "live_record": one row per window, its own rule. */
+  function renderLedgerLevel() {
+    const job = panels.levelrec;
+    const box = $('ledger-level');
+    if (!box) {
+      return;
+    }
+    const data = job.data;
+    const key = JSON.stringify([data, job.error, job.okServer, state.offset, state.source.name, state.source.symbol]);
+    if (key === job.viewKey) {
+      return;
+    }
+    job.viewKey = key;
+    const held = data && data.source.source === state.source.name && data.source.symbol === state.source.symbol ? data : null;
+    box.classList.toggle('is-stale', Boolean(held && job.error));
+    if (!held) {
+      box.replaceChildren(job.error ? panelErrorNode(job, 'Түвшний бүртгэлийг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
+      return;
+    }
+    const nodes = [];
+    if (job.error) {
+      nodes.push(staleNode(job, 'Түвшний бүртгэлийг шинэчилж чадсангүй.'));
+    }
+    const table = el('table', 'table quality-table');
+    const thead = el('thead');
+    const hr = el('tr');
+    for (const word of ['Цонх', 'Шийдэгдсэн', 'Магадлалтай (n)', 'Brier', 'Суурийн Brier', 'Давуу байдал', 'Долоо хоног', 'Дүгнэлт']) {
+      const th = el('th', null, word);
+      th.scope = 'col';
+      hr.appendChild(th);
+    }
+    thead.appendChild(hr);
+    const tbody = el('tbody');
+    for (const pair of LEDGER_LEVEL_WINDOWS) {
+      const r = pick(held.live_record, pair[0]);
+      const ok = Boolean(r) && typeof r === 'object';
+      const tr = el('tr');
+      const name = el('th', null, pair[1]);
+      name.scope = 'row';
+      let settled = ok ? countOf(r.settled) : DASH;
+      if (ok && Number.isInteger(r.pending) && r.pending > 0) {
+        settled += ' · хүлээгдэж буй ' + fmtCount(r.pending);
+      }
+      if (ok && Number.isInteger(r.excluded) && r.excluded > 0) {
+        settled += ' · хассан ' + fmtCount(r.excluded);
+      }
+      let verdict = DASH;
+      if (ok && r.verdict === 'confirmed') {
+        verdict = 'батлагдсан';
+      } else if (ok && r.verdict === 'not_confirmed') {
+        verdict = 'батлагдаагүй';
+      } else if (ok && Number.isInteger(r.min_weeks) && Number.isInteger(r.min_scored)) {
+        verdict = 'Дүгнэлт хараахан хийхгүй (' + r.min_weeks + ' долоо хоног, ' + fmtCount(r.min_scored) + ' зорилт хэрэгтэй)';
+      }
+      tr.append(
+        name,
+        cell('num', settled),
+        cell('num', ok ? countOf(r.scored) : DASH),
+        cell('num', ok && isNum(r.brier) ? r.brier.toFixed(4) : DASH),
+        cell('num', ok && isNum(r.brier_reference) ? r.brier_reference.toFixed(4) : DASH),
+        cell('num', ok && isNum(r.skill) ? fmtSigned(r.skill, 3) + (isNum(r.skill_lo) && isNum(r.skill_hi)
+          ? ' · 95% (ойролцоо): ' + fmtSigned(r.skill_lo, 3) + '…' + fmtSigned(r.skill_hi, 3) : '') : DASH),
+        cell('num', ok ? countOf(r.weeks) : DASH),
+        cell('', verdict)
+      );
+      tbody.appendChild(tr);
+    }
+    table.append(thead, tbody);
+    const wrap = el('div', 'table-wrap quality-wrap');
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', 'Түвшинд хүрэх магадлалын шууд бүртгэл');
+    wrap.tabIndex = 0;
+    wrap.appendChild(table);
+    nodes.push(wrap);
+    nodes.push(el('p', 'panel-note', 'Эх үүсвэр ' + sourceFull() + ' · шалгасан ' + (isNum(held.updated_at) ? fmtStamp(held.updated_at, nowSeconds()) : DASH) +
+      '. Энэ нь «Зах зээлийн шинжилгээ»-ний загварын өөрийн шууд бүртгэл: түүний дүгнэлтийг хүсэлт бүрт дахин тооцдог ' +
+      '(«батлагдсан» / «батлагдаагүй»), дээрх таамгийн бүртгэлийн нэг удаа тогтоосон шалгуураас («давсан» / «даваагүй») өөр дүрэм. ' +
+      'Хоёр хүснэгтийг нэмэхгүй, дундажлахгүй.'));
+    box.replaceChildren.apply(box, nodes);
+  }
+
+  function renderLedgerHorizon() {
+    const group = $('ledger-horizon');
+    if (!group) {
+      return;
+    }
+    for (const button of group.querySelectorAll('[data-horizon]')) {
+      button.setAttribute('aria-pressed', String(button.getAttribute('data-horizon') === ledgerView.horizon));
+    }
+  }
+
+  /* «Таамгийн хугацаа»: another horizon of the answer already held; nothing is asked for. */
+  function chooseLedgerHorizon(name) {
+    if (LEDGER_HORIZONS.indexOf(name) === -1) {
+      return;
+    }
+    ledgerView.horizon = name;
+    writeStore(STORE.ledgerHorizon, name);
+    safe(renderLedgerHorizon);
+    safe(renderLedger);
   }
 
   // ----- «Phase 4 backtest»
@@ -14318,6 +15402,23 @@
     });
 
     safe(function () {
+      // «Хэлбэлзлийн хүрээ»: the horizon is asked for at once; the lookback switches inside the answer already held.
+      on('volcone-horizon', 'click', function (event) {
+        const button = event.target.closest('[data-horizon]');
+        if (button) {
+          chooseVolConeHorizon(button.getAttribute('data-horizon'));
+        }
+      });
+      on('volcone-lookback', 'click', function (event) {
+        const button = event.target.closest('[data-lookback]');
+        if (button) {
+          chooseVolConeLookback(button.getAttribute('data-lookback'));
+        }
+      });
+      safe(renderVolCone);
+    });
+
+    safe(function () {
       // «Зах зээлийн шинжилгээ»: a timeframe row (its interval is a button) moves the chart and highlights its nearest
       // zones; a target row draws its dashed line; the window («30 мин / 1 цаг / 4 цаг») is apart from the interval.
       on('analysis-body', 'click', onAnalysisRowPick);
@@ -14326,6 +15427,13 @@
         const button = event.target.closest('[data-window]');
         if (button) {
           chooseAnalysisWindow(button.getAttribute('data-window'));
+        }
+      });
+      // «Таамгийн бүртгэл»: the horizon switches inside the answer already held (every horizon comes in one answer).
+      on('ledger-horizon', 'click', function (event) {
+        const button = event.target.closest('[data-horizon]');
+        if (button) {
+          chooseLedgerHorizon(button.getAttribute('data-horizon'));
         }
       });
     });
@@ -14573,6 +15681,9 @@
     safe(renderOutDialog);
     safe(renderShadow);
     safe(renderQuality);
+    safe(renderPredict);
+    safe(renderLedger);
+    safe(renderLedgerLevel);
     safe(renderGrades);
     safe(renderBacktest);
     safe(renderSwing);
@@ -14609,6 +15720,10 @@
     safe(renderOutcomes);
     safe(renderShadow);
     safe(renderQuality);
+    safe(renderPredict);
+    safe(renderLedger);
+    safe(renderLedgerLevel);
+    safe(renderLedgerHorizon); // «Таамгийн хугацаа» as this browser left it (1 цаг by default)
     safe(renderLogStatus);
     safe(renderGrades);
     safe(renderSwing);
@@ -15780,6 +16895,746 @@
         }
       });
     });
+  }
+
+  // ----- «Хэлбэлзлийн хүрээ» (GET /api/vol-cone, docs/WEB.md "The volatility cone")
+
+  /*
+   * A cone of the feed's own closed M15 closes for 4 h, 24 h and 7 days, under three lookbacks, built only from windows
+   * that started in the same market state as the cone (open, or closed over a weekend or a holiday). It is always shown
+   * beside how often the price really closed inside it: the back-test record (exploratory) and the forward log (written
+   * before the outcome, settled once), each per market state and never pooled. A view only: it never feeds the signal
+   * rule, a card, a notification or the chart. The page types no coverage figure: every count is the server's, and a
+   * rate is worked out from them only from VOLCONE_MIN_PCT_N rows on. The horizon is asked for at once; the lookback
+   * switches inside the answer already held (every lookback comes in one answer).
+   */
+  const VOLCONE_HORIZONS = ['4h', '24h', '7d'];
+  const VOLCONE_LOOKBACKS = ['3m', '1y', 'long'];
+  const VOLCONE_STATES = ['open', 'closed'];
+  const VOLCONE_STATUSES = ['ready', 'stale', 'warming_up', 'unavailable'];
+  const VOLCONE_STORE = { horizon: 'tradepilot.volcone.horizon', lookback: 'tradepilot.volcone.lookback' };
+  const VOLCONE_EVERY_MS = 60000;
+  const VOLCONE_MIN_PCT_N = 20; // below this many rows a rate is not shown, only the counts
+  // horizon_seconds of each horizon (core/volcone.py HORIZONS: 16 x 15 min, 24 x 1 h, 28 x 6 h).
+  const VOLCONE_SPAN = { '4h': 14400, '24h': 86400, '7d': 604800 };
+  const VOLCONE_PRICES = ['p025', 'p16', 'p50', 'p84', 'p975'];
+  // The two bands by name (core/volcone.py BANDS), their edges and the nominal share a frozen verdict is read against.
+  const VOLCONE_BANDS = { '68': ['p16', 'p84', 0.68], '95': ['p025', 'p975', 0.95] };
+  const VOLCONE_WORDS = {
+    horizon: { '4h': '4 цагийн', '24h': '24 цагийн', '7d': '7 хоногийн' },
+    state: { open: 'Зах зээлийн төлөв: нээлттэй.', closed: 'Зах зээлийн төлөв: хаалттай (амралтын өдөр, баяр).' },
+    stateWord: { open: 'нээлттэй', closed: 'хаалттай' },
+    verdict: { ok: 'нэрлэсэн хувиас ялгаа илрээгүй', narrow: 'хүрээ нарийн гарсан', wide: 'хүрээ өргөн гарсан' },
+    // Why a record is not shown (record.<state>.backtest / .forward "reason"): words, never a number.
+    record: {
+      no_record: 'Түүхэн шалгалтын бүртгэл алга.',
+      invalid_record: 'Түүхэн шалгалтын бүртгэлийг уншиж чадсангүй.',
+      other_feed: 'Түүхэн шалгалтын бүртгэл өөр эх үүсвэр эсвэл өөр загварынх: ашиглаагүй.',
+      other_model: 'Түүхэн шалгалтын бүртгэл өөр эх үүсвэр эсвэл өөр загварынх: ашиглаагүй.',
+      not_measured: 'Энэ загварыг түүхэн шалгалтад хэмжээгүй.',
+      no_prereg: 'Шууд бүртгэл эхлээгүй.',
+      prereg_changed: 'Урьдчилсан бүртгэлийн файл өөрчлөгдсөн: шууд бүртгэл зогссон.',
+      log_unavailable: 'Шууд бүртгэлийг уншиж чадсангүй.',
+    },
+    fill: {
+      capped: 'Өнөөдрийн татах хязгаарт хүрсэн: маргааш үргэлжилнэ.',
+      // "paused" follows a refused call and a failed one alike (no answer, an unreadable answer): neutral words
+      paused: 'Хуучин лааг татах сүүлийн оролдлого амжилтгүй болсон: дараа дахин оролдоно.',
+      unsupported: 'Энэ эх үүсвэр хуучин лааг өгдөггүй: түүх зөвхөн сервер ажиллах үед хуримтлагдана.',
+    },
+    // Why the server has no cone (status "unavailable") or serves an old one (status "stale").
+    down: {
+      feed_down: 'Ханшийн урсгал тасарсан.',
+      failed: 'Сервер хүрээг тооцоолж чадсангүй.',
+      feed_late: 'Ханшийн урсгал хоцорч байна.',
+      feed_not_running: 'Шууд урсгал ажиллахгүй байна.',
+      old_candle: 'Сүүлийн M15 лаа хуучирсан.',
+    },
+  };
+  const volcone = {
+    horizon: storedChoice(VOLCONE_STORE.horizon, VOLCONE_HORIZONS, '4h'),
+    lookback: storedChoice(VOLCONE_STORE.lookback, VOLCONE_LOOKBACKS, '3m'),
+    key: '',
+    // want: the horizon and feed of the request on its way (pollVolCone), so a choice is asked for once.
+    job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0, fail: 0, okServer: null, want: '' },
+  };
+
+  function volconeInt(value) {
+    return Number.isSafeInteger(value) && value >= 0;
+  }
+
+  /* A bootstrap interval [lo, hi] of a share (both in [0, 1], lo <= hi), or null where the server gave none. */
+  function volconeIntervalOk(pair) {
+    return pair === null || pair === undefined || (Array.isArray(pair) && pair.length === 2 && isNum(pair[0]) &&
+      isNum(pair[1]) && pair[0] >= 0 && pair[0] <= pair[1] && pair[1] <= 1);
+  }
+
+  /* {n, inside68, inside95} of one part of a record (an origin hour, the explored period). */
+  function volconeHitsOk(part) {
+    return Boolean(part) && typeof part === 'object' && volconeInt(part.n) && volconeInt(part.inside68) &&
+      volconeInt(part.inside95) && part.inside68 <= part.inside95 && part.inside95 <= part.n;
+  }
+
+  /* One series' counts, by core.volcone.check_record's rules: inside 68 <= inside 95 <= n, stayed 68 <= stayed 95 <=
+     the complete paths <= n, and nothing stayed inside that did not also close inside. */
+  function volconeTallyOk(t) {
+    const counts = ['n', 'inside68', 'inside95', 'n_path', 'stayed68', 'stayed95'];
+    if (!counts.every(function (key) { return volconeInt(t[key]); })) {
+      return false;
+    }
+    if (!(t.inside68 <= t.inside95 && t.inside95 <= t.n && t.stayed68 <= t.stayed95 && t.stayed95 <= t.n_path &&
+        t.n_path <= t.n && t.stayed68 <= t.inside68 && t.stayed95 <= t.inside95)) {
+      return false;
+    }
+    for (const key of ['rows', 'pending', 'unscorable', 'weeks', 'other_versions', 'other_prereg']) {
+      if (t[key] !== undefined && !volconeInt(t[key])) {
+        return false;
+      }
+    }
+    if (!volconeIntervalOk(t.interval68) || !volconeIntervalOk(t.interval95)) {
+      return false;
+    }
+    if (t.explored !== undefined && t.explored !== null && !volconeHitsOk(t.explored)) {
+      return false;
+    }
+    const hours = t.by_origin_hour;
+    if (hours !== undefined && hours !== null) {
+      if (typeof hours !== 'object' || Array.isArray(hours)) {
+        return false;
+      }
+      for (const hour of Object.keys(hours)) {
+        if (!/^(?:[01][0-9]|2[0-3])$/.test(hour) || !volconeHitsOk(hours[hour])) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /* A frozen evaluation: its date, n, weeks, the hours it rests on and both intervals, each verdict the one its
+     interval gives (core.volcone.band_verdict). Without them no verdict word is shown. */
+  function volconeEvaluationOk(e) {
+    if (e === null || e === undefined) {
+      return true;
+    }
+    if (typeof e !== 'object' || !isNum(e.evaluated_at) || !volconeHitsOk(e) || !volconeInt(e.weeks) || e.weeks <= 0) {
+      return false;
+    }
+    const hours = e.hours;
+    if (!hours || typeof hours !== 'object' || Array.isArray(hours) || !Object.keys(hours).length ||
+        !Object.keys(hours).every(function (hour) { return /^(?:[01][0-9]|2[0-3])$/.test(hour) && volconeInt(hours[hour]); })) {
+      return false;
+    }
+    return Object.keys(VOLCONE_BANDS).every(function (band) {
+      const pair = e['interval' + band];
+      const nominal = VOLCONE_BANDS[band][2];
+      if (!Array.isArray(pair) || !volconeIntervalOk(pair)) {
+        return false;
+      }
+      const verdict = pair[1] < nominal ? 'narrow' : pair[0] > nominal ? 'wide' : 'ok';
+      return e['verdict' + band] === verdict;
+    });
+  }
+
+  /* model.record: per market state, the back-test and the forward record, each available with its counts or not
+     with a reason. A record the server did not send is said so in words (volconeRecordCell). */
+  function volconeRecordOk(record) {
+    if (record === undefined || record === null) {
+      return true;
+    }
+    if (typeof record !== 'object') {
+      return false;
+    }
+    return VOLCONE_STATES.every(function (name) {
+      const pair = record[name];
+      if (!pair || typeof pair !== 'object') {
+        return false;
+      }
+      return ['backtest', 'forward'].every(function (kind) {
+        const r = pair[kind];
+        if (!r || typeof r !== 'object' || typeof r.available !== 'boolean') {
+          return false;
+        }
+        if (!r.available) {
+          return typeof r.reason === 'string' && r.reason !== '';
+        }
+        return volconeTallyOk(r) && (kind === 'backtest' || volconeEvaluationOk(r.evaluation));
+      });
+    });
+  }
+
+  /* An available model's points: steps + 1 of them, step k at as_of + k * step_seconds, five prices above 0 in order,
+     all equal to the anchor at step 0, and "end" equal to the last point. */
+  function volconePointsOk(body, model) {
+    const points = model.points;
+    if (!Array.isArray(points) || points.length !== body.steps + 1) {
+      return false;
+    }
+    for (let k = 0; k < points.length; k += 1) {
+      const p = points[k];
+      if (!p || typeof p !== 'object' || p.step !== k || p.time !== body.as_of + k * body.step_seconds) {
+        return false;
+      }
+      for (let i = 0; i < VOLCONE_PRICES.length; i += 1) {
+        const value = p[VOLCONE_PRICES[i]];
+        if (!isNum(value) || value <= 0 || (i > 0 && value < p[VOLCONE_PRICES[i - 1]]) || (k === 0 && value !== body.anchor)) {
+          return false;
+        }
+      }
+    }
+    const last = points[points.length - 1];
+    return Boolean(model.end) && typeof model.end === 'object' && VOLCONE_PRICES.every(function (key) {
+      return model.end[key] === last[key];
+    });
+  }
+
+  /* A GET /api/vol-cone answer checked before anything is drawn from it; anything else throws (a failure, never empty). */
+  function readVolCone(body, horizon) {
+    const refuse = function (why) {
+      throw new Error('vol cone: ' + why);
+    };
+    if (!body || typeof body !== 'object' || !body.feed || typeof body.feed !== 'object') {
+      refuse('not the expected answer');
+    }
+    if (body.feed.source !== state.source.name || body.feed.symbol !== state.source.symbol || body.feed.timeframe !== 'M15') {
+      refuse('another feed');
+    }
+    if (VOLCONE_HORIZONS.indexOf(horizon) === -1 || body.horizon !== horizon) {
+      refuse('another horizon');
+    }
+    if (VOLCONE_STATUSES.indexOf(body.status) === -1) {
+      refuse('unknown status');
+    }
+    const models = body.models;
+    if (!models || typeof models !== 'object' || Array.isArray(models) || Object.keys(models).length !== VOLCONE_LOOKBACKS.length ||
+        !VOLCONE_LOOKBACKS.every(function (name) {
+          return Object.prototype.hasOwnProperty.call(models, name) && Boolean(models[name]) && typeof models[name] === 'object';
+        })) {
+      refuse('not the three lookbacks');
+    }
+    const gate = body.gate;
+    if (!gate || typeof gate !== 'object' || !Number.isSafeInteger(gate.min_scored) || gate.min_scored <= 0 ||
+        !Number.isSafeInteger(gate.min_weeks) || gate.min_weeks <= 0) {
+      refuse('no reading rule');
+    }
+    const live = body.status === 'ready' || body.status === 'stale';
+    if (live && (!Number.isSafeInteger(body.as_of) || body.as_of <= 0 || body.as_of % 900 !== 0 || !isNum(body.anchor) ||
+        body.anchor <= 0 || body.horizon_seconds !== VOLCONE_SPAN[horizon] || !Number.isSafeInteger(body.steps) ||
+        body.steps <= 0 || !Number.isSafeInteger(body.step_seconds) || body.steps * body.step_seconds !== body.horizon_seconds ||
+        body.end_time !== body.as_of + body.horizon_seconds || VOLCONE_STATES.indexOf(body.state) === -1)) {
+      refuse('incomplete cone');
+    }
+    for (const name of VOLCONE_LOOKBACKS) {
+      const model = models[name];
+      if (typeof model.available !== 'boolean') {
+        refuse(name + ': no availability');
+      }
+      if (model.available) {
+        if (!live || model.state !== body.state || !volconePointsOk(body, model) || !Number.isSafeInteger(model.independent) ||
+            model.independent <= 0 || typeof model.tail_weak !== 'boolean' || !volconeInt(model.samples)) {
+          refuse(name + ': incomplete model');
+        }
+      } else if (typeof model.reason !== 'string' || !model.reason || !Array.isArray(model.points) || model.points.length !== 0) {
+        refuse(name + ': unavailable without a reason');
+      }
+      if (!volconeRecordOk(model.record)) {
+        refuse(name + ': record');
+      }
+    }
+    return body;
+  }
+
+  /* «{hit} / {n} ({pct}%)»: hits over scored rows; under VOLCONE_MIN_PCT_N rows the counts only. */
+  function volconeCount(hit, n) {
+    if (n === 0) {
+      return '0 үнэлэгдсэн';
+    }
+    const counts = fmtCount(hit) + ' / ' + fmtCount(n);
+    if (n < VOLCONE_MIN_PCT_N) {
+      return counts + ' · цөөн тул хувь тооцоогүй';
+    }
+    return counts + ' (' + (100 * hit / n).toFixed(1) + '%)';
+  }
+
+  function volconeDate(seconds) {
+    return isNum(seconds) ? fmtDate(seconds) : DASH;
+  }
+
+  function volconeRecordWords(reason) {
+    return pick(VOLCONE_WORDS.record, reason) || 'Бүртгэл одоогоор алга.';
+  }
+
+  /*
+   * One cell of the record table: the back-test or the forward record of one market state, band '68' or '95', kind
+   * 'inside' (closed inside) or 'stayed' (stayed inside the whole time). A record that is not available says why in
+   * words, never a number; closed inside carries its bootstrap interval or says there is none yet; the pending and
+   * unscorable rows are named beside.
+   */
+  function volconeRecordCell(record, band, kind) {
+    if (!record || typeof record !== 'object') {
+      return 'Бүртгэлийн мэдээлэл ирээгүй.';
+    }
+    if (!record.available) {
+      return volconeRecordWords(record.reason);
+    }
+    const parts = [volconeCount(record[kind + band], kind === 'stayed' ? record.n_path : record.n)];
+    if (kind === 'inside') {
+      const pair = record['interval' + band];
+      parts.push(Array.isArray(pair)
+        ? 'бутстрап завсар ' + (pair[0] * 100).toFixed(1) + '–' + (pair[1] * 100).toFixed(1) + '%'
+        : 'завсар тооцоогүй · n = ' + fmtCount(record.n));
+    }
+    if (volconeInt(record.pending) && record.pending > 0) {
+      parts.push('хүлээгдэж буй ' + fmtCount(record.pending));
+    }
+    if (volconeInt(record.unscorable) && record.unscorable > 0) {
+      parts.push('үнэлэх боломжгүй ' + fmtCount(record.unscorable));
+    }
+    return parts.join(' · ');
+  }
+
+  /* Where the history fill stands (history.fill): '' while it is idle. */
+  function volconeFillLine(history) {
+    const fill = history && history.fill && typeof history.fill === 'object' ? history.fill : null;
+    if (!fill) {
+      return '';
+    }
+    const parts = [];
+    if (fill.state === 'filling') {
+      parts.push('Хуучин лааг татаж байна: одоогоор ' + (isNum(history.span_days) ? history.span_days.toFixed(1) : DASH) + ' өдөр.');
+    } else if (pick(VOLCONE_WORDS.fill, fill.state)) {
+      parts.push(VOLCONE_WORDS.fill[fill.state]);
+    }
+    if (fill.exhausted === true) {
+      parts.push('Эх үүсвэрт үүнээс өмнөх лаа алга.');
+    }
+    return parts.join(' ');
+  }
+
+  /* «Түүх хүрэлцэхгүй: …»: why a lookback has no cone, with the history held and where its fill stands. */
+  function volconeReason(model, data) {
+    const history = data && data.history && typeof data.history === 'object' ? data.history : {};
+    const count = function (value) {
+      return volconeInt(value) ? fmtCount(value) : DASH;
+    };
+    let text;
+    if (model.reason === 'history_too_short') {
+      text = 'Түүх хүрэлцэхгүй: энэ загварт ' + (isNum(model.need_days) ? fmtCount(model.need_days) : DASH) +
+        ' өдрийн түүх хэрэгтэй, энэ эх үүсвэрт ' + (isNum(model.have_days) ? model.have_days.toFixed(1) : DASH) +
+        ' өдрийнх бий (' + volconeDate(history.first_time) + '-ээс эхэлсэн).';
+    } else if (model.reason === 'too_few_independent') {
+      text = 'Түүх хүрэлцэхгүй: энэ түүхэнд ' + (pick(VOLCONE_WORDS.horizon, data.horizon) || DASH) + ' давхцахгүй ' +
+        count(model.independent) + ' үе л багтана (' + count(model.need) + ' хэрэгтэй). Урт загвар сонгоно уу.';
+    } else if (model.reason === 'history_holes') {
+      text = 'Түүх хүрэлцэхгүй: энэ хугацааны лааны ' +
+        (isNum(model.missing_open_share) ? (model.missing_open_share * 100).toFixed(1) : DASH) + '% нь дутуу.';
+    } else if (model.reason === 'too_few_samples') {
+      text = 'Түүх хүрэлцэхгүй: зах зээлийн энэ төлөвт ' + count(model.samples) + ' жишээ (' + count(model.need) + ' хэрэгтэй).';
+    } else if (model.reason === 'invalid_history') {
+      text = 'Лааны өгөгдөл бүрэн бус байна.';
+    } else if (model.reason === 'no_candles') {
+      text = 'Эх үүсвэрийн M15 лаа одоогоор алга.';
+    } else if (model.reason === 'stale') {
+      text = 'Сүүлийн M15 лаа хоцорсон тул энэ загварыг тооцоогүй.';
+    } else {
+      text = 'Энэ загвар одоогоор бэлэн биш.';
+    }
+    if (isNum(history.first_time) && isNum(history.last_time)) {
+      text += ' Хадгалсан түүх: ' + volconeDate(history.first_time) + '–' + volconeDate(history.last_time) +
+        (isNum(history.span_days) ? ' (' + history.span_days.toFixed(1) + ' өдөр)' : '') + '.';
+    }
+    const fill = volconeFillLine(history);
+    return fill ? text + ' ' + fill : text;
+  }
+
+  function volconeSvg(tag, attrs, text) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const name of Object.keys(attrs)) {
+      node.setAttribute(name, String(attrs[name]));
+    }
+    if (text !== undefined) {
+      node.textContent = text;
+    }
+    return node;
+  }
+
+  /*
+   * One distribution in two halves: the 95% and 68% bands above the median filled with the up colour, below it with
+   * the down colour, the median dashed, the anchor a dot. Words carry the meaning beside the colours: the right-edge
+   * labels with their arrows and «Төв», the halves' captions, and the label read by a screen reader.
+   */
+  function renderVolConePlot(host, data, model) {
+    const left = 8;
+    const right = 392;
+    const top = 10;
+    const bottom = 158;
+    const points = model.points;
+    const end = model.end;
+    const svg = volconeSvg('svg', { viewBox: '0 0 540 190', role: 'img', focusable: 'false' });
+    svg.setAttribute('aria-label', (pick(VOLCONE_WORDS.horizon, data.horizon) || '') + ' хүрээ: 68% ' + fmtPrice(end.p16) + '–' +
+      fmtPrice(end.p84) + ', 95% ' + fmtPrice(end.p025) + '–' + fmtPrice(end.p975) + ', төв ' + fmtPrice(end.p50));
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const p of points) {
+      lo = Math.min(lo, p.p025);
+      hi = Math.max(hi, p.p975);
+    }
+    const pad = (hi - lo) * 0.06 || data.anchor * 0.001;
+    lo -= pad;
+    hi += pad;
+    const last = points.length - 1;
+    const x = function (k) {
+      return left + (right - left) * k / last;
+    };
+    const y = function (price) {
+      return top + (bottom - top) * (hi - price) / (hi - lo);
+    };
+    svg.appendChild(volconeSvg('line', { x1: left, y1: bottom, x2: right, y2: bottom, stroke: COLOR.border }));
+    const bands = [['p84', 'p975', COLOR.up, '0.14'], ['p50', 'p84', COLOR.up, '0.30'], ['p16', 'p50', COLOR.down, '0.30'],
+      ['p025', 'p16', COLOR.down, '0.14']];
+    for (const band of bands) {
+      const upper = points.map(function (p, k) { return x(k).toFixed(1) + ',' + y(p[band[1]]).toFixed(1); });
+      const lower = points.map(function (p, k) { return x(k).toFixed(1) + ',' + y(p[band[0]]).toFixed(1); }).reverse();
+      svg.appendChild(volconeSvg('polygon', {
+        points: upper.concat(lower).join(' '), fill: band[2], 'fill-opacity': band[3], 'data-band': band[0] + '-' + band[1],
+      }));
+    }
+    svg.appendChild(volconeSvg('polyline', {
+      points: points.map(function (p, k) { return x(k).toFixed(1) + ',' + y(p.p50).toFixed(1); }).join(' '),
+      fill: 'none', stroke: COLOR.muted, 'stroke-width': 1.5, 'stroke-dasharray': '5 4', 'data-band': 'p50',
+    }));
+    svg.appendChild(volconeSvg('circle', { cx: x(0), cy: y(data.anchor).toFixed(1), r: 3.5, fill: COLOR.accent }));
+    // The halves' captions, inside them three quarters of the way along.
+    const at = Math.round(last * 0.75);
+    const mid = points[at];
+    svg.appendChild(volconeSvg('text', {
+      x: x(at).toFixed(1), y: (y((mid.p84 + mid.p975) * 0.5) + 4).toFixed(1), fill: COLOR.dim, 'font-size': 11, 'text-anchor': 'middle',
+    }, '↑ өсөх тал'));
+    svg.appendChild(volconeSvg('text', {
+      x: x(at).toFixed(1), y: (y((mid.p025 + mid.p16) * 0.5) + 4).toFixed(1), fill: COLOR.dim, 'font-size': 11, 'text-anchor': 'middle',
+    }, '↓ буурах тал'));
+    // The right-edge labels, top to bottom, pushed apart where the bands are close.
+    const labels = [['p975', '95% ↑ '], ['p84', '68% ↑ '], ['p50', 'Төв '], ['p16', '68% ↓ '], ['p025', '95% ↓ ']];
+    const ys = labels.map(function (label) { return y(end[label[0]]) + 4; });
+    for (let i = 1; i < ys.length; i += 1) {
+      ys[i] = Math.max(ys[i], ys[i - 1] + 13);
+    }
+    const overflow = ys[ys.length - 1] - (bottom + 4);
+    for (let i = 0; i < ys.length; i += 1) {
+      ys[i] = Math.max(12, ys[i] - Math.max(0, overflow));
+    }
+    labels.forEach(function (label, i) {
+      svg.appendChild(volconeSvg('text', {
+        x: right + 8, y: ys[i].toFixed(1), fill: COLOR.muted, 'font-size': 11, 'data-label': label[0],
+      }, label[1] + fmtPrice(end[label[0]])));
+    });
+    // The time axis: start, middle and end.
+    const half = Math.floor(last * 0.5);
+    [[0, 'start'], [half, 'middle'], [last, 'end']].forEach(function (tick) {
+      svg.appendChild(volconeSvg('text', {
+        x: x(tick[0]).toFixed(1), y: 182, fill: COLOR.dim, 'font-size': 11, 'text-anchor': tick[1],
+      }, fmtStamp(points[tick[0]].time, data.as_of)));
+    });
+    host.replaceChildren(svg);
+  }
+
+  /* The 4 h cone only: the served state's record by origin hour (UTC hours, shown in the display zone). */
+  function renderVolConeHours(host, record) {
+    const part = function (r) {
+      return r && r.available && r.by_origin_hour && typeof r.by_origin_hour === 'object' ? r.by_origin_hour : {};
+    };
+    const back = part(record && record.backtest);
+    const forward = part(record && record.forward);
+    const hours = Object.keys(back).concat(Object.keys(forward)).filter(function (hour, i, list) {
+      return list.indexOf(hour) === i;
+    });
+    if (!hours.length) {
+      host.replaceChildren();
+      return;
+    }
+    const clock = function (hour) {
+      return fmtClock(Number(hour) * 3600);
+    };
+    hours.sort(function (a, b) {
+      return clock(a) < clock(b) ? -1 : clock(a) > clock(b) ? 1 : 0;
+    });
+    const table = el('table', 'table volcone-table');
+    const thead = el('thead');
+    const hr = el('tr');
+    hr.append(
+      gradeHeadCell('Эхэлсэн цаг (' + zoneName() + ')', 'Хүрээ бичигдсэн цаг; хаалтан дотор UTC'),
+      gradeHeadCell('Түүхэн шалгалт 68%', 'Түүхэн шалгалтад 68%-ийн хүрээнд хаагдсан / үнэлэгдсэн'),
+      gradeHeadCell('Түүхэн шалгалт 95%', 'Түүхэн шалгалтад 95%-ийн хүрээнд хаагдсан / үнэлэгдсэн'),
+      gradeHeadCell('Шууд бүртгэл 68%', 'Шууд бүртгэлд 68%-ийн хүрээнд хаагдсан / үнэлэгдсэн'),
+      gradeHeadCell('Шууд бүртгэл 95%', 'Шууд бүртгэлд 95%-ийн хүрээнд хаагдсан / үнэлэгдсэн')
+    );
+    thead.appendChild(hr);
+    const tbody = el('tbody');
+    const count = function (row, band) {
+      return row ? volconeCount(row['inside' + band], row.n) : DASH;
+    };
+    for (const hour of hours) {
+      const tr = el('tr');
+      const name = el('th', null, clock(hour) + ' (' + hour + ':00 UTC)');
+      name.scope = 'row';
+      const b = pick(back, hour);
+      const f = pick(forward, hour);
+      tr.append(name, cell('num', count(b, '68')), cell('num', count(b, '95')), cell('num', count(f, '68')), cell('num', count(f, '95')));
+      tbody.appendChild(tr);
+    }
+    table.append(thead, tbody);
+    const wrap = el('div', 'table-wrap');
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', 'Эхэлсэн цагаар (4 цагийн хүрээ)');
+    wrap.tabIndex = 0;
+    wrap.appendChild(table);
+    host.replaceChildren(el('p', 'analysis-sub', 'Эхэлсэн цагаар (4 цагийн хүрээ)'), wrap);
+  }
+
+  /* The bands' prices and the served market state's records side by side (no prices where the lookback has no cone). */
+  function volconeTable(data, model, record) {
+    const table = el('table', 'table volcone-table');
+    table.appendChild(el('caption', null, 'Бүртгэл: зах зээл ' + VOLCONE_WORDS.stateWord[data.state] + ' үед эхэлсэн хүрээнүүд.'));
+    const thead = el('thead');
+    const hr = el('tr');
+    hr.appendChild(gradeHeadCell('Хүрээ', 'Түүхэн хаалтуудын голын 68% эсвэл 95% нь багтсан зай'));
+    if (model.available) {
+      hr.append(
+        gradeHeadCell('Доод хязгаар', 'Хугацааны эцсийн доод хязгаар (' + sourceFull() + ')'),
+        gradeHeadCell('Дээд хязгаар', 'Хугацааны эцсийн дээд хязгаар (' + sourceFull() + ')')
+      );
+    }
+    hr.append(
+      gradeHeadCell('Түүхэн шалгалт: хаалт дотор', 'Өнгөрсөн өгөгдөл дээр давтан тооцсон: хугацааны сүүлийн хаалт хүрээнд багтсан'),
+      gradeHeadCell('Шууд бүртгэл: хаалт дотор', 'Урьдчилан бичсэн хүрээ: хугацааны сүүлийн хаалт хүрээнд багтсан'),
+      gradeHeadCell('Шууд бүртгэл: бүх хугацаанд дотор', 'Урьдчилан бичсэн хүрээ: ханш хугацааны туршид эцсийн хоёр хязгаараас гараагүй')
+    );
+    thead.appendChild(hr);
+    const tbody = el('tbody');
+    for (const band of Object.keys(VOLCONE_BANDS)) {
+      const tr = el('tr');
+      const name = el('th', null, band + '%');
+      name.scope = 'row';
+      tr.appendChild(name);
+      if (model.available) {
+        tr.append(cell('num', fmtPrice(model.end[VOLCONE_BANDS[band][0]])), cell('num', fmtPrice(model.end[VOLCONE_BANDS[band][1]])));
+      }
+      tr.append(
+        cell('', volconeRecordCell(record && record.backtest, band, 'inside')),
+        cell('', volconeRecordCell(record && record.forward, band, 'inside')),
+        cell('', volconeRecordCell(record && record.forward, band, 'stayed'))
+      );
+      tbody.appendChild(tr);
+    }
+    table.append(thead, tbody);
+    const wrap = el('div', 'table-wrap');
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', 'Хэлбэлзлийн хүрээ ба түүний бүртгэл');
+    wrap.tabIndex = 0;
+    wrap.appendChild(table);
+    return wrap;
+  }
+
+  /* The record lines under the table: the back-test's period, the part seen while the model was chosen, the forward
+     log's start, the reading rule (or the one frozen evaluation), rows of other versions, and the other state apart. */
+  function volconeRecordLines(data, model, record) {
+    const lines = [];
+    const now = nowSeconds();
+    const back = record && record.backtest;
+    if (back && back.available) {
+      const file = data.record_file && typeof data.record_file === 'object' ? data.record_file : {};
+      lines.push('Түүхэн шалгалт: ' + volconeDate(back.from) + '–' + volconeDate(back.to) + ', ' +
+        (isNum(file.generated_at) ? fmtDateTime(file.generated_at) : DASH) + '-нд тооцсон.');
+      const explored = file.explored && typeof file.explored === 'object' ? file.explored : null;
+      if (explored && back.explored && back.explored.n > 0) {
+        lines.push('Үүнээс ' + volconeDate(explored.from) + '–' + volconeDate(explored.to) +
+          ' хугацааг загвар сонгохдоо урьдчилан харсан: 68% ' + volconeCount(back.explored.inside68, back.explored.n) +
+          ', 95% ' + volconeCount(back.explored.inside95, back.explored.n) + '.');
+      }
+    }
+    const forward = record && record.forward;
+    if (forward && forward.available) {
+      // the server writes no forward row for a lookback without a cone, so no next record is announced for it
+      const next = model.available === true && isNum(data.next_origin) ? ' Дараагийн бичлэг ' + fmtStamp(data.next_origin, now) + '.' : '';
+      lines.push((isNum(forward.since) ? 'Шууд бүртгэл: ' + fmtDateTime(forward.since) + '-ээс.' : 'Шууд бүртгэл: мөр хараахан алга.') + next);
+      const e = forward.evaluation;
+      if (e) {
+        const hours = Object.keys(e.hours).sort().map(function (hour) {
+          return hour + ':00 UTC (' + fmtCount(e.hours[hour]) + ')';
+        }).join(', ');
+        const band = function (name) {
+          const pair = e['interval' + name];
+          return name + '% ' + VOLCONE_WORDS.verdict[e['verdict' + name]] + ' (' + (pair[0] * 100).toFixed(1) + '–' +
+            (pair[1] * 100).toFixed(1) + '%)';
+        };
+        lines.push('Урьдчилан тогтоосон шалгалт (' + volconeDate(e.evaluated_at) + '; n = ' + fmtCount(e.n) + ', ' + e.weeks +
+          ' долоо хоног; эхэлсэн цаг: ' + hours + '): ' + band('68') + ', ' + band('95') + '.');
+      } else if (forward.gate_met === true) {
+        lines.push('Урьдчилан тогтоосон босгод хүрсэн (' + fmtCount(forward.n) + ' үнэлэгдсэн, ' + countOf(forward.weeks) +
+          ' долоо хоног): шалгалтыг дараагийн шинэчлэлээр нэг удаа тогтооно.');
+      } else {
+        lines.push('Дүгнэлт хийхэд эрт: ' + fmtCount(forward.n) + ' / ' + fmtCount(data.gate.min_scored) + ' үнэлэгдсэн, ' +
+          countOf(forward.weeks) + ' / ' + data.gate.min_weeks + ' долоо хоног.');
+      }
+      const others = (volconeInt(forward.other_versions) ? forward.other_versions : 0) +
+        (volconeInt(forward.other_prereg) ? forward.other_prereg : 0);
+      if (others > 0) {
+        lines.push('Өөр хувилбар эсвэл өөр урьдчилсан бүртгэлийн ' + fmtCount(others) + ' мөр энд тоологдоогүй.');
+      }
+    }
+    const other = data.state === 'open' ? 'closed' : 'open';
+    const apart = model.record && typeof model.record === 'object' ? model.record[other] : null;
+    if (apart) {
+      // Each record's counts per band, or once the words for why it is not there (those words name the record).
+      const part = function (r, name) {
+        if (r && r.available) {
+          return name + ' 68% ' + volconeRecordCell(r, '68', 'inside') + ', 95% ' + volconeRecordCell(r, '95', 'inside');
+        }
+        return r ? volconeRecordWords(r.reason).replace(/\.$/, '') : name + ': бүртгэлийн мэдээлэл ирээгүй';
+      };
+      lines.push('Нөгөө төлөв (' + VOLCONE_WORDS.stateWord[other] + ') тусдаа бүртгэлтэй: ' + part(apart.backtest, 'түүхэн шалгалт') +
+        '; ' + part(apart.forward, 'шууд бүртгэл') + '.');
+    }
+    return lines;
+  }
+
+  /* The panel from volcone.job (13.3 of the spec): loading, a failure with or without an earlier answer, another
+     feed or horizon held, the server's warming-up, unavailable and stale states, a lookback without a cone, a cone. */
+  function renderVolCone() {
+    const box = $('volcone-body');
+    if (!box) {
+      return;
+    }
+    const job = volcone.job;
+    const data = job.data;
+    const key = JSON.stringify([data, job.error, job.okServer, volcone.horizon, volcone.lookback, state.offset,
+      state.source.name, state.source.symbol]);
+    if (key === volcone.key) {
+      return;
+    }
+    volcone.key = key;
+    for (const pair of [['volcone-horizon', 'data-horizon', volcone.horizon], ['volcone-lookback', 'data-lookback', volcone.lookback]]) {
+      const group = $(pair[0]);
+      if (group) {
+        for (const button of group.querySelectorAll('[' + pair[1] + ']')) {
+          button.setAttribute('aria-pressed', String(button.getAttribute(pair[1]) === pair[2]));
+        }
+      }
+    }
+    const meta = $('volcone-meta');
+    const sameFeed = Boolean(data) && data.feed.source === state.source.name && data.feed.symbol === state.source.symbol;
+    const held = sameFeed && data.horizon === volcone.horizon ? data : null;
+    box.classList.toggle('is-stale', Boolean(held && (job.error || held.status === 'stale')));
+    if (!held) {
+      // Nothing of an answer of another feed or horizon is drawn.
+      setText(meta, '');
+      if (job.error) {
+        box.replaceChildren(panelErrorNode(job, 'Хэлбэлзлийн хүрээг авч чадсангүй.'));
+      } else {
+        box.replaceChildren(el('div', 'empty', data && !sameFeed ? 'Эх үүсвэр солигдсон: шинэ эх үүсвэрийн хүрээг хүлээж байна.' : 'Ачаалж байна'));
+      }
+      return;
+    }
+    const nodes = [];
+    if (job.error) {
+      nodes.push(staleNode(job, 'Хэлбэлзлийн хүрээ шинэчлэгдсэнгүй.'));
+    }
+    if (held.status === 'warming_up' || held.status === 'unavailable') {
+      setText(meta, 'Эх үүсвэр: ' + sourceFull());
+      const words = held.status === 'warming_up'
+        ? ('Лааны түүхийг ачаалж байна. ' + volconeFillLine(held.history)).trim()
+        : 'Эх үүсвэрийн M15 лаа одоогоор алга.' + (pick(VOLCONE_WORDS.down, held.reason) ? ' ' + VOLCONE_WORDS.down[held.reason] : '');
+      nodes.push(el('div', 'empty', words));
+      box.replaceChildren.apply(box, nodes);
+      return;
+    }
+    const now = nowSeconds();
+    const model = held.models[volcone.lookback];
+    const record = model.record && typeof model.record === 'object' ? model.record[held.state] : null;
+    setText(meta, 'Эх үүсвэр: ' + sourceFull() + ' · M15 хаалт ' + fmtStamp(held.as_of, now) + ' → ' + fmtStamp(held.end_time, now) +
+      ' ' + tzText() + ' · суурь үнэ ' + fmtPrice(held.anchor));
+    if (held.status === 'stale') {
+      nodes.push(el('p', 'tone-warn', 'Ханшийн мэдээлэл хоцорсон: сүүлийн хаалт ' + fmtStamp(held.as_of, now) + '-ийн хүрээ.' +
+        (pick(VOLCONE_WORDS.down, held.reason) ? ' ' + VOLCONE_WORDS.down[held.reason] : '')));
+    }
+    nodes.push(el('p', 'volcone-state', VOLCONE_WORDS.state[held.state]));
+    if (model.available) {
+      nodes.push(el('p', null, fmtCount(model.samples) + ' түүхэн жишээ · давхцахгүй ' + fmtCount(model.independent) + ' үе · ' +
+        volconeDate(model.window_start) + '-ээс'));
+      if (held.touches_closed === true) {
+        nodes.push(el('p', null, 'Энэ хугацаанд алтны зах зээлийн хаалттай цаг (амралтын өдөр, завсарлага) орно.'));
+      }
+      const plot = el('div', 'volcone-plot');
+      renderVolConePlot(plot, held, model);
+      nodes.push(plot);
+    } else {
+      nodes.push(el('p', 'tone-warn', volconeReason(model, held)));
+    }
+    nodes.push(volconeTable(held, model, record));
+    if (model.available) {
+      nodes.push(el('p', null, 'Төв (медиан) ' + fmtPrice(model.end.p50) + ': өмнөх хаалтуудын дунд утга, таамаг биш.'));
+      if (model.tail_weak) {
+        nodes.push(el('p', 'tone-warn', '95%-ийн зах сул: давхцахгүй ' + fmtCount(model.independent) + ' үе л бий.'));
+      }
+    }
+    for (const line of volconeRecordLines(held, model, record)) {
+      nodes.push(el('p', 'panel-note', line));
+    }
+    if (held.horizon === '4h') {
+      const hours = el('div', 'volcone-hours');
+      renderVolConeHours(hours, record);
+      if (hours.children.length) {
+        nodes.push(hours);
+      }
+    }
+    box.replaceChildren.apply(box, nodes);
+  }
+
+  /* From panelTick: the answer for the horizon chosen, while «Шууд самбар» shows and the feed is known; every
+     VOLCONE_EVERY_MS (and after an M15 close), at once when the answer held is of another horizon or feed. */
+  function pollVolCone() {
+    safe(renderVolCone);
+    const job = volcone.job;
+    if (state.leaving || !screenShown('live') || !state.source.name) {
+      return;
+    }
+    const want = volcone.horizon + '|' + state.source.name + '|' + state.source.symbol;
+    if (job.busy && job.want === want) {
+      return; // the answer for this choice is on its way
+    }
+    const held = job.data ? job.data.horizon + '|' + job.data.feed.source + '|' + job.data.feed.symbol : null;
+    const moved = job.busy || (held !== null && held !== want);
+    if (moved ? job.retryAt && Date.now() < job.retryAt : !panelDue(job, VOLCONE_EVERY_MS)) {
+      return;
+    }
+    job.want = want;
+    const horizon = volcone.horizon;
+    runPanelJob(job, '/api/vol-cone?horizon=' + encodeURIComponent(horizon), function (body) {
+      job.data = readVolCone(body, horizon);
+    }).then(renderVolCone);
+  }
+
+  function chooseVolConeHorizon(name) {
+    if (VOLCONE_HORIZONS.indexOf(name) === -1) {
+      return;
+    }
+    volcone.horizon = name;
+    writeStore(VOLCONE_STORE.horizon, name);
+    const job = volcone.job;
+    job.error = null;
+    job.retryAt = 0;
+    job.at = 0;
+    safe(renderVolCone);
+    safe(panelTick);
+  }
+
+  function chooseVolConeLookback(name) {
+    if (VOLCONE_LOOKBACKS.indexOf(name) === -1) {
+      return;
+    }
+    volcone.lookback = name;
+    writeStore(VOLCONE_STORE.lookback, name);
+    safe(renderVolCone);
   }
 
   // --------------------------------------------------------------------- boot

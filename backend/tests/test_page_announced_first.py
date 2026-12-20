@@ -34,7 +34,7 @@ def test_the_layer_buttons_and_the_strip_say_they_are_not_announced_signals():
     assert "Сонгомол горимд" in positions  # there the admitted plans are announced
     # The cone's title is written at start-up (syncRangeCone), not only in the markup.
     cone = js_part("syncRangeCone")
-    assert "button.title = 'Туршилт, дохио биш: ' + tf" in cone and "CONE_COVERED[tf]" in cone
+    assert "button.title = 'Туршилт, дохио биш: ' + tf" in cone and "CONE_COVERED" not in APP and "«Хэлбэлзлийн хүрээ» самбараас" in cone
     assert "Long / Short" not in PAGE and ">5/5 ба симуляц<" in PAGE
     assert "зарласан дохио биш" in opening_tag("turns-toggle") and "батлагдаагүй" in opening_tag("turns-toggle")
     assert "дохио биш" in opening_tag("range-cone-toggle")

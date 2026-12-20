@@ -178,7 +178,7 @@ def test_bands_only_use_median_until_unified_projection_is_shown_and_restore_vie
 
 def test_only_presents_fresh_forecasts_for_the_displayed_close(tmp_path):
     result = run_node(tmp_path, "cone-status.cjs", FIXTURE + PROJECTION + TIME_HELPERS + js_parts(
-        "rangeCone", "CONE_REASONS", "CONE_COVERED", "coneCheckpoints", "syncRangeCone"
+        "rangeCone", "CONE_REASONS", "coneCheckpoints", "syncRangeCone"
     ) + r"""
       let plotted, now = anchorTime, preview, guide;
       const renderOutlook=rows=>{preview=rows;}, renderZigzagGuide=d=>{guide=d;};
@@ -198,7 +198,6 @@ def test_only_presents_fresh_forecasts_for_the_displayed_close(tmp_path):
       assert.equal(preview.rows.at(-1).time,anchorTime+86400);
       assert.equal($('cone-range-80').text,'88–112');
       assert.match($('range-cone-targets').text,/22.5% \(9\/40\)/);
-      assert.equal($('range-cone-check').shown,true);
       assert.equal($('range-cone-label').text,'24 цагийн хүрээ');
       for (const change of [
         () => state.source.symbol='OTHER', () => closed.close++, () => now+=3600, () => chart.tf='M30'
@@ -209,7 +208,6 @@ def test_only_presents_fresh_forecasts_for_the_displayed_close(tmp_path):
         assert.equal(guide,null);
         assert.equal(preview,null);
         assert.equal($('range-cone-ranges').shown,false);
-        assert.equal($('range-cone-check').shown,false);
         state.source.symbol=data.feed.symbol; closed.close=100; now=anchorTime; chart.tf='H1';
       }
       rangeCone.job.data={...data,available:false,samples:2,reason:'insufficient_history'};
@@ -223,10 +221,7 @@ def test_only_presents_fresh_forecasts_for_the_displayed_close(tmp_path):
       assert.equal(plotted,short);
       assert.equal($('range-cone-label').text,'4 цагийн хүрээ');
       assert.match($('range-cone-status').text,/M30 · 4 цагийн хүрээ/);
-      assert.equal($('range-cone-check').shown,true);
-      assert.match($('range-cone-check').text,/M30 .*68 .*66.0%/);
       state.source.name=short.feed.source='other'; syncRangeCone();
-      assert.equal($('range-cone-check').shown,false);
       rangeCone.on=false; syncRangeCone();
       assert.equal($('range-cone-summary').shown,false);
       assert.equal(plotted,short);
@@ -248,7 +243,7 @@ def test_only_presents_fresh_forecasts_for_the_displayed_close(tmp_path):
 def test_all_chart_horizons_and_calendar_points(tmp_path):
     from backend.app.core.rangecone import FOUR_HOUR_STEPS, HORIZON_STEPS
 
-    result = run_node(tmp_path, "cone-intervals.cjs", FIXTURE + TIME_HELPERS + js_parts("readRangeCone", "CONE_COVERED") + """
+    result = run_node(tmp_path, "cone-intervals.cjs", FIXTURE + TIME_HELPERS + js_parts("readRangeCone") + """
       const start = Date.UTC(2024,0,1)/1000; // Monday and first of the year
       for (const [tf, steps] of Object.entries(CONE_STEPS)) {
         let end = start;
@@ -270,9 +265,6 @@ def test_all_chart_horizons_and_calendar_points(tmp_path):
       assert.equal(coneDuration('M30'),'4 цагийн');
       assert.equal(coneDuration('M45'),'4 цаг 30 минутын');
       assert.equal(coneDuration('MN1'),'3 сарын');
-      assert.equal(CONE_COVERED.D1,undefined);
-      assert.equal(CONE_COVERED.W1,undefined);
-      assert.equal(CONE_COVERED.MN12,undefined);
       console.log(JSON.stringify(CONE_STEPS));
     """)
     assert result == {**HORIZON_STEPS, **FOUR_HOUR_STEPS}

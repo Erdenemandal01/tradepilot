@@ -25,7 +25,7 @@ const STORE={forecast:'forecast',zigzag:'zigzag'}, saved={zigzag:'1'};
 const readStore=k=>saved[k]??null, writeStore=(k,v)=>{saved[k]=v;};
 """ + js_parts(
     "STEP", "MONTHS", "WEEK_OFFSET", "candleOpen", "nextOpen", "weekOnly", "CONE_STEPS", "CONE_REASONS",
-    "CONE_COVERED", "coneDuration", "rangeCone", "forecastPref", "syncForecast", "syncRangeCone", "readRangeCone",
+    "coneDuration", "rangeCone", "forecastPref", "syncForecast", "syncRangeCone", "readRangeCone",
     "coneCheckpoints", "outlook", "outlookDuration", "selectOutlook", "renderOutlook", "renderZigzagGuide",
     "plotRangeCone", "toChartTime", "el", "show", "setText", "fmtPrice", "fmtSigned", "fmtDateTime", "fmtStamp",
     "fmtClock", "tzText", "fmtDay", "dayIndex", "shifted", "pad2", "MINUS", "DASH", "fmtPct",

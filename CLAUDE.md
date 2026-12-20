@@ -71,6 +71,13 @@ Signals only. Full plan: docs/PLAN.md.
   TRADEPILOT_BACKUP_DIR (empty: off; read-only connections, quick_check, 14 days + 8 weeks kept; a failure is a
   system alert). By hand: python -m backend.scripts.backup_data [--dest DIR] [--list]. Restoring: docs/DEPLOY.md.
   Tests never back up or plan from the real data folder: every data path in their settings points into tmp_path.
+- Volatility cone back-test («Хэлбэлзлийн хүрээ», 2026-12-20): python -m backend.scripts.evaluate_volcone
+  [--store data/volcone_candles.db | --csv FILE ...] [--out data/volcone_record.json] (opens the store read-only,
+  writes the record whole or not at all and docs/reports/<date>-volcone-backtest.md; the server re-reads the record,
+  no restart; exploratory, not confirmation); --hashes prints the pre-registration's LF-form hash lines for its
+  .sha256. Run it from the folder whose data/ the server uses. The server's three cone files sit beside the journal:
+  data/volcone_candles.db (candle store, filled through the source's history call, at most 120 calls a day),
+  data/cone_forecasts.db (forward log), data/volcone_record.json (the script's record).
 - Worker: python -m backend.app.worker (from Phase 6)
 
 ## Conventions
@@ -100,6 +107,24 @@ Signals only. Full plan: docs/PLAN.md.
 - The forecast (core/forecast.py, backend/app/forecast.py) is shown beside the signals and never
   creates, flips, blocks or grades one. It is shown only from a fitted model file and always with
   its measured walk-forward record; when that record is no better than the baseline, say so.
+- The volatility cone «Хэлбэлзлийн хүрээ» (2026-12-20; core/volcone.py, backend/app/volcone_*.py, GET /api/vol-cone,
+  docs/WEB.md "The volatility cone") is a view only: never part of C0, S1, E1, the journal, e-mails, notifications or
+  the chart, and never a target. It is shown only with its served records per market state of the origin (the
+  exploratory back-test; the forward log, written within 60 s of a fixed origin and settled once), never pooled
+  across states, lookbacks, horizons or feeds; counts are never typed into the page (CONE_COVERED is gone) and a rate
+  shows only from 20 rows. Forward rows need the frozen pre-registration docs/prereg/2026-12-20-volcone-v1.* (its
+  .sha256 is the owner's freeze). Any change of a constant, the maths or the calendar needs MODEL_VERSION 2 and a new
+  pre-registration. The chart's old cone (/api/range-cone) stays until it is moved over.
+- The prediction ledger «Таамаг» / «Таамгийн бүртгэл» (2026-12-20; core/retdist.py, core/ledger.py,
+  backend/app/ledger.py, GET /api/ledger/latest and /api/ledger, data/prediction_ledger.db, docs/WEB.md "The
+  prediction ledger") measures; it is not a model. At each closed M15 candle, within 60 s, it writes once what each
+  model (climatology baseline; the ridge forecast at 15 min and 1 h) says for 15 min / 1 h / 4 h / 24 h and settles
+  each case once from the same feed's closed candle; write-once by triggers and a single writer; records per feed,
+  never pooled. No row without the frozen pre-registration docs/prereg/2026-12-20-prediction-ledger.* (.sha256).
+  Nothing is concluded before the gate (8 weeks, 2,000 scored rows, 100 slots per model, version and horizon); the
+  one frozen evaluation is "passed" / "not passed", never "confirmed", and a pass changes nothing announced. It never
+  feeds a signal, card, e-mail or chart marker, and it reads the feed through frame / prediction / health / now only,
+  never feed.tick().
 - Web UI text is Mongolian (Cyrillic); the term is «дохио», never «сигнал» on the page or in the server's alert and e-mail texts (backend/app/notify.py). Look and layout:
   docs/PLAN.md section 11 «Five screens» (the owner's UI map, 2026-12-04; gold glass «Алтан шил» since 2026-12-17) and docs/WEB.md
   «The page's layout and panels». Screens: #live «Шууд самбар» (default), #history «Дохионы түүх», #research
@@ -218,6 +243,15 @@ Signals only. Full plan: docs/PLAN.md.
   bounds > 0 at 0.30); backend/scripts/evaluate_s1.py checks it offline. C0 generation and E1 unchanged; late live
   fills now start at decided_at for the C0 outcome only (> 60 s late). On reused history S1 did worse than C0
   (research/2026-12-10-s1-history, descriptive only).
+- Volatility cone «Хэлбэлзлийн хүрээ» (built 2026-12-20 from the reviewed spec; every owner question took its default):
+  the panel last under the chart on «Шууд самбар», GET /api/vol-cone, its own thread and three files beside the
+  journal. Model version 1: percentiles of same-market-state overlapping M15 log returns, lookbacks 3m / 1y / long
+  (long unavailable on Binance before 2027-12-09), 4 h / 24 h / 7 d; one frozen evaluation per series at 300 scored
+  rows from 12 weeks. On the explored window (exploratory) the open-market 4 h bands held 67.6% / 96.0%, the 68% band
+  50% to 86% by origin hour. CONE_COVERED was removed from the chart cone. Waiting for the owner: approve
+  docs/prereg/2026-12-20-volcone-v1.md and write its .sha256 (no forward row before that), then run
+  evaluate_volcone once on the server's store. Tested on Binance candles and on synthetic candles with closed-market
+  gaps only; the Mongolian wording needs his reading.
 - Brought into the web app on 2026-11-24 at the owner's request: the signal journal
   (data/signals.db, backend/app/journal.py) with simulated outcomes («Симуляц», estimated cost
   TRADEPILOT_OUTCOME_COST_USD) and the old reference touch kept apart; /api/outcomes, /api/swing,
@@ -226,3 +260,12 @@ Signals only. Full plan: docs/PLAN.md.
   dashboard, in-memory live feed with the H1 / duplicate / market-hours filters, browser
   and email notifications. Still to come in their phases: the separate worker (6),
   the rest of deployment (9: backups, 72 h run).
+- Prediction ledger «Таамаг» / «Таамгийн бүртгэл» (built 2026-12-20 from the reviewed spec; every owner question took
+  its default): «Таамаг» first under the chart, «Таамгийн бүртгэл» last on «Судалгаа», GET /api/ledger/latest and
+  /api/ledger, setting TRADEPILOT_PREDICTION_LEDGER_PATH (data/prediction_ledger.db, in the backups). Rule ledger-1:
+  climatology baseline (90 days, neutral = the smallest third of moves) and the ridge forecast (15 min, 1 h),
+  three-class Brier skill against the baseline and against thirds, one frozen evaluation per model, version and
+  horizon at the gate. Waiting for the owner: approve docs/prereg/2026-12-20-prediction-ledger.md and write its
+  .sha256; until then writer.reason is no_prereg and no row exists (the 90-day history is still loaded whenever the
+  feed runs: about 6 Binance requests per start). At the server's mid-December uptime the first evaluation is 27 to 33
+  weeks away.

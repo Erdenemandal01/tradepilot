@@ -1,0 +1,82 @@
+{
+  "name": "2026-12-20-volcone-v1",
+  "title": "«Хэлбэлзлийн хүрээ»: the volatility cone from the feed's own closed M15 candles, model version 1",
+  "written": "2026-12-20, after the exploratory runs listed in the .md (section 3) and before any forward row exists",
+  "freeze": "the owner writes 2026-12-20-volcone-v1.sha256 by hand (LF-form SHA-256 lines of the .md and this .json, the informational hash of backend/app/core/volcone.py, a frozen <UTC time> line); without it, or when either file no longer matches its line, the server writes no forward row",
+  "view_only": "not a signal, not a target, not advice; never feeds C0, S1, E1, the journal, e-mails or notifications",
+  "model_version": 1,
+  "constants": {
+    "MODEL_VERSION": 1,
+    "BASE_TF": "M15",
+    "BASE_SECONDS": 900,
+    "DAY": 86400,
+    "WEEK": 604800,
+    "MONDAY": 345600,
+    "QUANTILES": {"p025": 0.025, "p16": 0.16, "p50": 0.5, "p84": 0.84, "p975": 0.975},
+    "BANDS": {"68": ["p16", "p84"], "95": ["p025", "p975"]},
+    "NOMINAL": {"68": 0.68, "95": 0.95},
+    "HORIZONS": {"4h": [900, 16], "24h": [3600, 24], "7d": [21600, 28]},
+    "LOOKBACK_DAYS": {"3m": 91, "1y": 364, "long": null},
+    "LONG_MIN_DAYS": 728,
+    "STATES": ["open", "closed"],
+    "CLASS_AHEAD": 3600,
+    "MIN_INDEPENDENT": 40,
+    "WEAK_TAIL_INDEPENDENT": 200,
+    "MIN_SAMPLES": 1000,
+    "MAX_MISSING_SHARE": 0.02,
+    "ORIGINS": {"4h": [14400, 0], "24h": [86400, 14400], "7d": [604800, 360000]},
+    "MAX_LATE": 60,
+    "GATE_MIN_SCORED": 300,
+    "GATE_MIN_WEEKS": 12,
+    "BOOT_DRAWS": 2000,
+    "BOOT_SEED": 20261221
+  },
+  "calendar": "New York hours with US summer time and CME's gold holiday schedule (Christmas, New Year and Good Friday closed; early closes on Christmas Eve and US holidays); MOT Capital's own calendar not confirmed",
+  "claim": "for each feed, horizon, lookback and market state of the origin, the last close at or before the horizon end lies inside the 68% band in about 68% of cases and inside the 95% band in about 95%, at the origin hours that were logged; no claim about direction, the median, the price staying inside, or hours and days with no logged row",
+  "market_state": "closed when the calendar (core.sessions.calendar_closed) has the market closed at the origin and still one hour later (CLASS_AHEAD), else open: the one-hour daily break counts as open",
+  "samples": "every closed candle in the lookback whose close is in the same market state as the cone's own origin and whose whole path ends at or before as_of; the value at a time is the last close at or before it, valid only when no calendar-open slot is missing after that candle; quantiles by NumPy's default linear interpolation of the log returns",
+  "availability": [
+    "A history_too_short: fixed lookback, the first candle closes by as_of - lookback; long, at least LONG_MIN_DAYS of history",
+    "B too_few_independent: at least MIN_INDEPENDENT non-overlapping windows (greedy count, earliest first)",
+    "C history_holes: at most MAX_MISSING_SHARE of the lookback's calendar-open slots without a candle",
+    "D too_few_samples: at least MIN_SAMPLES valid samples at every step"
+  ],
+  "forward_sample": {
+    "feed": "the server's one feed (source, source_symbol, M15)",
+    "origins": "4h at 00, 04, 08, 12, 16, 20 UTC; 24h at 04:00 UTC; 7d on Monday 04:00 UTC (ORIGINS)",
+    "written": "only by the running server, at most MAX_LATE seconds after the origin close, with the feed ok, once per (feed, model version, pre-registration hash, horizon, lookback, origin), for every available lookback",
+    "stored": "market state, anchor, the five terminal prices, samples, independent, window_start, touches_closed, made_at",
+    "immutability": "never written later, edited or deleted: a UNIQUE key, a CHECK on made_at and triggers in data/cone_forecasts.db"
+  },
+  "settlement": {
+    "rule": "core.volcone.settle (design spec section 6.6, word for word in the .md): wait until the verified range reaches the horizon end; the last close at or before the end; edges count as inside; stayed inside only on a complete path",
+    "candles": "the same feed's closed candles in a verified range of data/volcone_candles.db; missing candles fetched through the source's history call",
+    "unscorable": ["no_candles", "no_history_call", "source_silent"],
+    "source_silent": "at least 3 failed history calls for the row and 7 days since the first of them",
+    "excluded": "unscorable rows are reported and excluded from the rates"
+  },
+  "measures": {
+    "primary": "closed inside 68% and 95%, per series",
+    "descriptive": "stayed inside (the terminal band's edges against the path's highs and lows); counts by origin hour"
+  },
+  "reading_rule": {
+    "series": "one feed, model version, pre-registration, horizon, lookback and market state of the origin",
+    "gate": "at least 300 scored rows from at least 12 UTC weeks, evaluated once and frozen",
+    "interval": "week-block bootstrap over the UTC weeks with a scored row, sorted; default_rng(20261221).integers(0, w, (2000, w)); 95% percentile interval",
+    "verdicts": {"ok": "the nominal rate is inside the interval (no difference detected)", "narrow": "the interval lies below it", "wide": "the interval lies above it"},
+    "before_gate": "counts only, no verdict",
+    "after_gate": "the running counts stay visible; the verdict does not change"
+  },
+  "explored_period": {"from": 1780272000, "to": 1797120000, "note": "2026-06-01 to 2026-12-13 UTC: scored while the model was being chosen; every back-test figure on Binance data before the freeze is exploratory"},
+  "not_done": "no pooling across lookbacks, horizons, feeds or market states; no best lookback presented as validated; no parameter change inside version 1",
+  "changes": "any change to a constant, to the maths or to core.sessions' calendar needs MODEL_VERSION 2 and a new pre-registration; version 1 rows stay and are counted apart; a feed change starts a new record",
+  "known_limits": [
+    "no conditioning on the hour, weekday, news or volatility level: in the explored period the 4 h 68% band held 50% of closes for 12:00 UTC origins and 86% for 20:00 UTC origins",
+    "windows that start just before the market state changes are sampled with the wrong state's neighbours",
+    "with 40 to 200 independent windows the 95% band is weak (tail_weak)",
+    "at 300 rows the verdict can tell 95% from 90% and 68% from 58%, not finer",
+    "the calendar is CME's, not MOT Capital's",
+    "rows exist only for origins at which the server ran",
+    "the closed-state weekend record is thin (two days a week)"
+  ]
+}
