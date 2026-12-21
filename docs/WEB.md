@@ -276,7 +276,8 @@ no server than a half-read build); a missing page answers 404.
 | `GET /api/news` | the economic calendar's snapshot, the news filter's recent decisions and the AI digest (Phase 8), see "News" |
 | `GET /api/stats` | the live rule's backtest rows and the live simulated outcomes of the announced signals and the same by grade (Phase 8), see "Statistics" |
 | `POST /api/notify/test` | sends a test email; 409 when SMTP is not configured |
-| `GET /api/outcomes?period=today\|7d\|30d\|all&side=BUY\|SELL\|all&origin=announced\|all&limit=1..200&before=<signal_time>:<id>` | the signal journal's simulated outcomes, see "Signal outcomes"; 422 for another period, side, origin or limit (`origin` defaults to `all`; no `limit`: every row, as before 2026-12-04); 400 `{"detail": {"code": "bad_cursor"}}` for a `before` that is not `<signal_time>:<id>` (see "Pages of rows") |
+| `GET /api/outcomes?period=today\|7d\|30d\|all&side=BUY\|SELL\|all&origin=announced\|all&limit=1..200&before=<signal_time>:<id>` | the signal journal's simulated outcomes, see "Signal outcomes" (since 2026-12-21 also the extra measures `realistic`, see "More realistic conditions"; `&realistic=false` leaves them out); 422 for another period, side, origin, limit or `realistic` value (`origin` defaults to `all`; no `limit`: every row, as before 2026-12-04); 400 `{"detail": {"code": "bad_cursor"}}` for a `before` that is not `<signal_time>:<id>` (see "Pages of rows") |
+| `GET /api/outcomes/record?period=today\|7d\|30d\|all&side=BUY\|SELL\|all` | «Нэмэлт хэмжүүр» (2026-12-21): for the period and side filter of `/api/outcomes`, each origin apart (never blended), the break-even win rate, mean net R with an approximate UTC-day block-bootstrap 95% interval (only from 10 UTC days), the runs and the one-position-at-a-time result, see "The extra measures"; `period` defaults to `7d`, `side` to `all`, 422 for another value; 503 `{"detail": {"code": "journal_unavailable"}}` with `Retry-After: 10` when the journal file cannot be read |
 | `GET /api/positions` | Long / Short paper positions for the current feed. Only BUY with score +5 or SELL with score −5 can reserve the single slot. The five checks are close vs EMA 200, EMA 20 vs EMA 50, MACD vs its signal line, MACD vs zero, and RSI (14) in the directional zone. An unfilled entry expires. A filled position reserves the slot until a TP or SL touch is confirmed from closed candles. Signals received while occupied are skipped. |
 | `GET /api/timeframe-positions?tf=<interval>` | Six-timeframe chart simulation. `overview` contains the six closed-candle studies. `analysis` contains the selected interval's five votes, direction and EMA points. `observed_at` is the processed M1 close. `current` identifies the shared occupied slot. `signals` contains the selected interval's most recent confirmations, newest first. `latest_signals` maps each of the six intervals to its latest event or null. M1/M5/M15/M30 can return paper position `rows`. H1/H4 return direction signals and empty position rows. |
 | `GET /api/quality?period=all\|30d\|7d\|today&side=all\|BUY\|SELL` | «Дохионы чанар» (2026-12-10): the shadow variant S1 beside the live rule C0, a simulation that is never announced, see "Signal quality"; both default to `all`, 422 for another value; 503 `{"detail": {"code": "journal_unavailable"}}` with `Retry-After: 10` when the journal file cannot be read |
@@ -1371,7 +1372,9 @@ as «Жишиг түвшний хүрэлт»; it is never counted in the statis
      "grade": "A" | "B" | "C", "grade_reason": str, "digest_id": str | null,
      "graded_at": float | null,                # the grade fixed at the decision (Phase 8); never changed
      "reference": {"label": "reference", "kind": "tp" | "sl" | null, "time": int | null,
-                   "counted_in_pnl": false}}
+                   "counted_in_pnl": false},
+     "realistic": null | {"react120" | "hours" | "react120_hours": null | {...12 fields...}}}
+                                               # the row's extra measures (2026-12-21), see "More realistic conditions"
   ],
   "reference_label": "Жишиг түвшний хүрэлт",
   "shadow": {"e1": {                           # observed only, never announced (see "Shadow E1" below)
@@ -1379,8 +1382,14 @@ as «Жишиг түвшний хүрэлт»; it is never counted in the statis
     "started_at": float | null,                # the observation start, written once; null before the tracker ran
     "tp_atr": 3.0, "sl_atr": 1.5,
     "stats": {...the same fields as "stats"...},                   # E1's simulated outcomes
-    "main_stats_same_signals": {...the same fields as "stats"...}  # the live rule on exactly those signals
-  }}
+    "main_stats_same_signals": {...the same fields as "stats"...}, # the live rule on exactly those signals
+    "prereg": {"name": "2026-12-21-e1-decision", "gate": 101,   # the E1 decision rule (2026-12-21): all time,
+      "closed": int,       # or null for a feed other than the rule's (binance XAUUSDT M15)    # both sides, counts only
+      "excluded": {"other_rules", "sl_mismatch", "tp_mismatch", "entry_cut", "late_decided": int},  # or null (another feed)
+      "state": "draft" | "frozen" | "changed",
+      "evaluated": null | {"state": "evaluated", "passed": bool, "cut": float} | {"state": "running", "passed": null, "cut": null}}
+  }},
+  "realistic": {...}                           # the extra measures (2026-12-21), see "More realistic conditions"
 }
 ```
 
@@ -1406,7 +1415,7 @@ The rows can be read a page at a time; the counts never depend on the page.
 - `next_before`: the cursor of the page's last row when older rows remain, else null (always null
   without `limit`).
 - `rows_total`: every row of the filter (period, side, origin), whatever the page; equal to
-  `stats.total`. `stats`, `stats_by_origin` and `shadow` always cover every row of the filter, so
+  `stats.total`. `stats`, `stats_by_origin`, `shadow` and `realistic` always cover every row of the filter, so
   each page carries the same numbers. The page shows «1–50 / нийт N» and «Цааш».
 
 ### Shadow E1 (observed, never announced)
@@ -1450,9 +1459,292 @@ transaction, idempotent).
 - E1 never creates, changes or blocks a signal: no card, no notification,
   no email, no chart marker (tested). The page shows it as a small block
   «Ажиглалт: E1 (TP 3.0 ATR) · зарлагдахгүй» on «Судалгаа» (2026-12-04), from its own
-  request (`period=all&side=all&origin=announced&limit=1`; the scope is said on the
+  request (`period=all&side=all&origin=announced&limit=1&realistic=false`; the scope is said on the
   card: «Бүх хугацаа · зөвхөн зарласан дохио»), with «интервал тооцоогүй · n = X» and
   the note that nothing is concluded before more than 100 closed trades.
+- The decision rule (2026-12-21; docs/prereg/2026-12-21-e1-decision.md, .json, and the
+  owner's .sha256, frozen 2026-12-21 13:00:02 UTC; `core/e1rule.py`, pinned by its LF SHA-256).
+  E1's block carries `prereg` (`journal.e1_block`): over all of E1's counted rows, all time and
+  both sides whatever `period` and `side` say, the kept-out rows by reason (`other_rules`,
+  `sl_mismatch`, `tp_mismatch`, `entry_cut` = a selective-mode entry deadline for C0
+  (`Journal.entry_cut_ids`), `late_decided` = decided more than 60 s after the close; counted
+  apart, never pooled), `closed` = the closed E1 trades of the remaining on-time sample against
+  `gate` 101, and `state` / `evaluated` from `backend/app/e1_prereg.status` (`draft` without a
+  .sha256, `frozen` when the hashes and the code match, `changed` otherwise; `evaluated` from the
+  one-run guard `2026-12-21-e1-decision.evaluated`; cached on the files' stat, never raises).
+  Only the rule's feed is counted (`e1_prereg.RULE_FEED`, binance XAUUSDT M15; pre-registration
+  section 3: rows of another feed never enter): for a journal bound to another feed `closed` and
+  `excluded` are null and the page shows no rule line. A counted row the rule cannot read
+  (`core.e1rule.BadRow`, e.g. a closed E1 outcome whose exit reason is not tp, sl or time) leaves
+  `prereg` out of the block with a warning in the log; the rest of the answer is unchanged.
+  Counts only: the server never evaluates, freezes or writes anything for E1. The one
+  evaluation is `backend/scripts/evaluate_e1.py`, run once offline by the owner after the gate
+  (UTC-day bootstrap, seed 20261221; PASS only if the lower bounds of E1's mean net R and of
+  E1 − C0 on the same signals are above 0 at $0.30). The rule was fixed after the data were seen
+  (its section 11: on-time sample 86 closed pairs, E1 −0.047, E1 − C0 0.000 [−0.323, +0.306],
+  14 UTC days; a PASS is out of reach on the data seen), so it is a stopping rule, not a blind
+  test, and NOT PASSED means "no edge shown", never "E1 is worse". The page adds one line after
+  «Одоогоор … / 100 хаагдсан …» (app.js `shadowPreregLine`, `shadow-note`): draft «Шалгах дүрэм:
+  эзэмшигч хараахан баталгаажуулаагүй (төсөл).»; frozen «Урьдчилан бүртгэсэн шалгалт: X / 101
+  хаагдсан (зөвхөн цагтаа шийдсэн дохио; …)», with a title on why late rows are left out, or
+  «… — хэмжээнд хүрсэн. …» from 101; both frozen lines end with the frozen document's own caveat
+  in fixed words (no count typed in), in the text and not only in the title: «Дүрмийг өгөгдлийн
+  ихэнхийг харсны дараа тогтоосон: сохор шалгалт биш, харсан өгөгдлөөр ТЭНЦЭХ боломжгүй
+  (docs/prereg/2026-12-21-e1-decision.md, 11-р хэсэг).»; evaluated leads with «Урьдчилан бүртгэсэн
+  шалгалт хийгдсэн (нэг удаа; өгөгдлийн ихэнхийг харсны дараа тогтоосон дүрмээр): » then ТЭНЦСЭН /
+  ТЭНЦЭЭГҮЙ, pointing to the «e1-decision» report; changed and running each in words; a wrong
+  shape or `closed` null (another feed) gives no line. The old counter
+  (all counted rows, `SHADOW_ENOUGH = 100`) and its strings stay, so two labelled counters show.
+  The server reads the release's docs/prereg, so the page shows a new state only after that
+  commit is deployed and the server restarted.
+
+### The extra measures (`GET /api/outcomes/record`, 2026-12-21)
+
+The cards' win rate and mean net R had nothing to judge them by (audit research/3, signals/5, research/10).
+This companion route gives four measures beside the cards' own counts, for the same `period` and `side` filter as
+`/api/outcomes`, at the same cost (`TRADEPILOT_OUTCOME_COST_USD`) and display day, for each origin apart (`live`,
+`late`, `replay`: always all three, whatever the page's origin filter) and inside each origin for BUY and SELL apart;
+never one blended figure. It is a route of its own, not new fields of `/api/outcomes`: that answer is polled by five
+jobs, and the bootstraps would run on each poll. `/api/outcomes` and `/api/stats` carry none of its keys
+(`break_even`, `mean_net_r`, `runs`, `one_at_a_time`, `method`; tested), and nothing stored changes meaning: no old
+number is replaced. The maths is pure, `backend/app/core/outcome_record.py`; the body is `journal.record_body`.
+
+- Closed row: state `win`, `loss` or `breakeven` and a finite `net_r` (priced at the answer's cost, as the cards).
+  A closed-state row without a finite net R is left out of these measures; its block's `n_closed` then differs from
+  `stats.n_closed`, and the page refuses that block (an error, never a number).
+- Break-even win rate (`break_even`, rule `net_r_v1`): with n closed rows, w wins, l losses and e breakevens (as
+  graded: |net R| <= 0.05), W the mean net R of the wins, L the mean of -net R of the losses (`avg_loss_r`, positive),
+  B the mean net R of the breakevens (0 without any) and b = e / n: p* = ((1 - b) L - b B) / (W + L), which is
+  L / (W + L) without breakevens. Since mean net R = (W + L)(w / n - p*), the win rate is above p* exactly when the
+  mean net R is above 0. `position` is `above` or `below` beyond 1e-12, else `equal`. No p* (null, with `reason`)
+  when nothing closed (`no_closed`), without a win (`no_win`) or without a loss (`no_loss`). Sums with `math.fsum`.
+- Mean net R with a 95% interval (`mean_net_r`, method `utc_day_block_bootstrap`): the closed rows grouped by the
+  UTC day of their `signal_time`; 10,000 resamples of whole days (one draw `default_rng(20261210).integers(0, days,
+  (10000, days))`), percentiles at (1 - 0.95) / 2 x 100 and its complement. This is the C0 path of S1's frozen
+  evaluation (`quality.day_cluster_bootstrap`, "Signal quality" below), bit for bit on the same points (tested; the
+  journal's priced net R agrees with `quality.net_r_at` to about 1e-15), with constants of its own. `lo` and `hi`
+  come only from `MIN_DAYS` = 10 distinct UTC days with a closed row: below that `reason` is `too_few_days` (the
+  mean, n and days are still given), without a closed row `no_closed`. Approximate: with 10 to 20 days a percentile
+  bootstrap tends to be too narrow, and days are not independent (regimes, runs across midnight). Not a
+  pre-registered test: many intervals are shown (origins x sides x periods), so one of them can exclude 0 by chance.
+- Runs (`runs`, rule `known_at_decision_v1`): a run key per row, worked out over the feed's whole journal (every
+  origin, time and rules version) from the rows known when the row was decided (`decided_at`, else `signal_time`).
+  Its predecessor is the row of the same rules version with the largest (`signal_time`, `id`) below its own among
+  those; it continues that run when the side is the same and its signal time is at most the predecessor's
+  `expires_at` plus one more validity (the duplicate filter's run test, `filters._decide`; a same-side row before
+  the expiry continues it too), else it starts a run of its own. Rows sharing one `decided_at` (a replay batch) see
+  each other. A row's key never changes later (the journal is insert-only), so it never depends on the filter. The
+  stored `run` column is the filter's process-local counter (the card chip and the e-mail's «Дараалсан N дахь»),
+  not used here; it can differ after a restart. `runs` counts the distinct keys among the block's closed rows,
+  `largest` the most closed rows sharing one (null without runs). A run can span origins (22 of 66 did on
+  2026-12-21); each origin's block counts its own rows only.
+- One position at a time (`one_at_a_time`, rule `journal_outcomes_v1`): the block's rows (one origin, the period,
+  the side filter) in (`signal_time`, `id`) order with the journal's own outcomes (the cards' trades, the late-fill
+  rule included; no reaction time, and not the chart's 5/5 positions). A row is taken when the slot is free at its
+  signal time (a row exactly at the release is taken, as in `serial_positions`), else `skipped`; while a taken row
+  still holds the slot every later row is `not_judged`, so taken + skipped + not_judged = the block's total. The
+  slot is free from: for a tp / sl exit, the close of the exit's M15 candle; for a time exit, its exit time (already
+  a close); for any other exit reason with an exit time, the close of its M15 candle; for `no_entry`, `expires_at`;
+  for `uncertain`, `serial_positions.uncertain_release` on the archived M15 candles (`position_candles`, read only
+  when the filter holds an uncertain row; never earlier than the truth under the 24 h stop). It is held
+  (`held_by`) by an open or pending row, an uncertain one the candles do not yet prove free, a closed row without its
+  exit time, and any other state. Only exits before a row's signal time decide whether it is taken; a position
+  opened before the period's start is not considered. The taken rows get their own `stats` and interval.
+
+```
+{
+  "label": "simulation",
+  "cost": {"usd": 0.30, "label": "тооцоолсон зардал"},
+  "period": {"name": "today" | "7d" | "30d" | "all", "start": int | null, "end": int | null,
+             "utc_offset_hours": 8},           # as in /api/outcomes
+  "side": "BUY" | "SELL" | "all",
+  "feed": {"source": "binance", "symbol": "XAUUSDT", "timeframe": "M15"},
+  "computed_at": int,                          # the feed's clock
+  "method": {"interval": "utc_day_block_bootstrap", "confidence": 0.95, "resamples": 10000, "seed": 20261210,
+             "min_days": 10, "run_rule": "known_at_decision_v1", "one_at_a_time_rule": "journal_outcomes_v1",
+             "break_even_rule": "net_r_v1"},
+  "by_origin": {"live" | "late" | "replay": {  # always all three; a row without an origin is in none
+    "stats": {...as "stats"...},               # = stats_by_origin[origin] of /api/outcomes with the same filter
+    "break_even": {"n_closed", "win", "loss", "breakeven", "avg_win_r", "avg_loss_r", "avg_breakeven_r",
+                   "win_rate", "break_even_win_rate": float | null,
+                   "position": "above" | "below" | "equal" | null,
+                   "reason": null | "no_closed" | "no_win" | "no_loss"},
+    "mean_net_r": Interval,
+    "runs": {"runs": int, "closed": int, "largest": int | null},
+    "one_at_a_time": {"taken": int, "skipped": int, "not_judged": int,
+                      "held_by": {"id": str, "state": str, "signal_time": int} | null,
+                      "stats": {...as "stats"...},   # the taken rows
+                      "mean_net_r": Interval},       # over the taken closed rows
+    "by_side": {"BUY" | "SELL": {"stats", "break_even", "mean_net_r", "runs"}}
+                                               # stats = stats_by_origin_side[origin][side]; with a side filter
+                                               # the other side has no rows
+  }}
+}
+Interval = {"mean": float | null, "lo": float | null, "hi": float | null, "n": int, "days": int,
+            "reason": null | "no_closed" | "too_few_days"}
+```
+
+`stats` and `by_side[side].stats` equal the cards' counts of `/api/outcomes` with the same filter, bit for bit
+(tested for every period and side). Strict JSON: no NaN, a missing number is null. Example (the journal as of
+2026-12-21 07:30 UTC, period `all`, cost 0.30; rounded here, full floats on the wire): `live` 100 closed, 45 wins and
+55 losses (W +1.3085 R, L 1.0223 R), p* 0.4386 against a win rate of 0.45, `above`; mean net R +0.0266, 95% interval
+-0.3649 … +0.4520 over 14 UTC days; 27 runs, the longest 10; one at a time 37 taken, 64 skipped, 1 not judged (the
+pending row after the open SELL `r1-SELL-1797836400` that holds the slot), 36 of them closed, mean +0.0148 (-0.357 …
++0.437). Its BUY side: p* 0.4392, `below`, mean -0.0423 over 8 days (`too_few_days`); SELL: p* 0.4382, `above`, mean
++0.0688 (-0.452 … +0.673, 11 days). `replay`: 391 closed, p* 0.4411 `above`, mean +0.0329 (-0.183 … +0.240, 21 days),
+57 runs (longest 37). Every live interval given holds 0.
+
+Cost: each request reads the feed's whole journal and runs up to 12 bootstraps (3 origins with their sides and the
+taken rows); the page asks only while «Дохионы түүх» shows, once a minute and at once for another period or side. The
+page shows it as «Нэмэлт хэмжүүр» right under the cards ("The page's layout and panels").
+
+### More realistic conditions (`realistic` in `GET /api/outcomes`, 2026-12-21)
+
+Every stored outcome assumes that the limit order works from the second its signal candle closed (from the decision
+for a row decided more than 60 s late, "Late fill" under "Signal quality") and that a trade can fill, exit and count
+toward the 24 h time exit on the feed's candles while gold is closed at the broker. Two extra measures, and both
+together, drop those assumptions on the same signals and the same candles (`backend/app/core/realistic.py`, pure;
+audit signals/4 and signals/2). They are additional and labelled, shown beside the stored outcome and never in its
+place: the stored outcomes, E1, S1, the chart positions and every existing figure keep their meaning and their timing.
+Never announced; E1 gets no measure.
+
+- `react120` («2 минутын дараа захиалсан бол»): the order works only from ceil(A + 120 s), A = `decided_at` for a
+  `live` or `late` row (when finite and above 0), else `signal_time` (a replay row: as if announced at the close),
+  never before `signal_time`; in effect from the first whole M1 minute at or after it. Everything else is `simulate`
+  with that `entry_from` (the entry window, the fill, the levels from the fill, the M1 settlement, the 96-candle time
+  exit, deadline = min(`entry_until`, `expires_at`); a start at or after the deadline is `no_entry`). Without the M1
+  candles of the candle the order starts in the result is `uncertain`, never a guessed fill. With the live decision
+  latency (median about 5 s) the start is about the close + 3 min; a replay row's is the close + 2 min. 120 s is owner
+  question 1's default, fixed before any measured result was seen; any change of a rule or constant bumps
+  `MEASURE_VERSION` (1), and the stored measures are worked out again.
+- `hours` («Брокерын цагаар тооцвол»): broker-hours settlement on `core.sessions.calendar_closed` ("Market hours"
+  below; for every row, also those before `market_hours.calendar_since`), the order starting where the stored
+  outcome's does (`late_fill_from`), so the hours are the only difference. A closed M15 candle neither fills nor
+  exits the trade and does not count toward the 96 candles (`closed_candles_held` counts it while a trade is open); a
+  missing closed candle is skipped, a missing open one makes the result `uncertain` `missing_candles`. A candle that
+  opens beyond the stop or the target exits at its open (a loss can exceed 1 R, a gain the target); a touch exits at
+  the level; one candle with two events is settled on M1 or left `uncertain`, never "SL first". The time exit is at
+  the close of the 96th open candle counted from the entry candle. The validity is never extended: closed window
+  candles are lost to the order, a window whose remaining candles are all closed is `no_entry`, and a window over by
+  now with an open candle missing is `uncertain` `missing_candles` at that candle. On a calendar that is never closed
+  the result equals `simulate` (tested on 400 seeded cases).
+- `react120_hours` («Хоёуланг нь тооцвол»): both together.
+- Net R, win / loss / breakeven and re-pricing at another cost as for the stored outcome (`simulate.reprice` from
+  gross R).
+
+Stored once, by the tracker: the 120 s measure needs M1 candles a request cannot fetch, and working all of them out on
+each request would cost about 1 s of CPU on every `/api/outcomes` poll. Two tables, created in `Journal._conn()` after
+the migration only when `sqlite_master` lacks them (a file that has them gets no write): no schema bump,
+`user_version` stays 6, and an older build ignores them.
+
+- `realistic_outcomes`, one row per feed, signal id and measure: `version`, `entry_from` (the order start used; null
+  for `hours` from the close), the outcome columns of the main outcome, `closed_candles_held` (null for `react120`),
+  `cost_usd` and `outcome_at`.
+- `realistic_fine_candles`: the measures' own M1 candles.
+
+The tracker works them out only when switched on (`Tracker(realistic=True)`, which `main.create_app` passes; off by
+default), last in each update, after main, E1 and the S1 freeze, on the archived M15 candles (`position_candles`)
+closed by then: every live, late and replay row from the first archived candle on, live first, then late, then
+replay, each newest first (they get the M1 budget first). A measure is worked out again while none of the current
+version is stored, while it is pending or open, and while it is uncertain for a reason more data can settle (as the
+main outcome); it is written only when it is new or differs, all writes of one update in one transaction. A failing
+measure is logged and never costs the update. Its M1 candles: main's `fine_candles` (read only) when they hold the
+whole window, else the measures' own, else one request of their own, at most 3 per update
+(`REALISTIC_FINE_PER_UPDATE`), never while main's or their own M1 requests are paused or unsupported, spaced 1 s
+after the latest request of either; a failed window waits 5 minutes before the next try (doubling, up to 6 h; kept in
+memory, at most 10,000 windows), and a refusal (HTTP 418 / 429) also pauses every request of the measures (never
+main's) for the time asked (15 min when none is named, at most 1 h). They never
+write `fine_candles`, `fine_windows` or main's M1 state, so no main or E1 outcome, no `outcome_at` (which S1's
+freeze reads, addendum 1 A3) and no chart position moves because of them (tested with twin journals, request by
+request). Main's own spacing does not count the measures' requests (its code is unchanged), so a main request can
+follow one of theirs by less than 1 s, only across updates. The back-fill of the 120 s measures needs one M1 window
+for nearly every row (about 408 requests on 2026-12-21, about 34 h of server uptime at 3 per update); until then most
+of their rows are unpaired, and the page says so. S1, E1, the chart positions, `/api/stats` and `/api/state` never
+read these tables (`/api/stats` asks `outcomes()` without the block).
+
+The block (`realistic`, after `shadow`) counts every row of the period and side filter, whatever `origin` and the
+page say, each origin apart, never pooled, with no interval:
+
+- A row older than the first archived candle (`candles_from`) is `no_candles`; else a row decided late but worked out
+  before the late-fill fix is `pre_fix_late_fill` (9 rows on 2026-12-21; they stay in every existing figure); every
+  other row is kept (`rows`).
+- `main`: the kept rows' stored outcomes at the answer's cost. Per measure its `stats` (a measure not worked out yet,
+  or of another version, counts as `pending_entry`) and `paired`: the rows where both the stored outcome and the
+  measure are settled (win, loss, breakeven or no_entry), with both sides' counts over exactly those rows (so their
+  `n_closed` can differ), and every other row under the first reason that fits: `main_uncertain`, `main_unsettled`
+  (pending or open), `measure_uncertain`, `measure_unsettled` (missing, another version, pending or open).
+- Per origin: `rows` = `main.total` = each measure's `stats.total`; `paired.rows` + the unpaired counts = `rows`;
+  `paired.main.total` = `paired.measure.total` = `paired.rows`; `rows` + `no_candles` + `pre_fix_late_fill` =
+  `stats_by_origin[origin].total`.
+- `available` is false without archived candles (`candles_from` null); `by_origin` is still complete.
+
+```
+"realistic": {
+  "label": "simulation", "announced": false, "measure_version": 1,
+  "note": "additional measures beside the stored outcome (fill from the close); never replace it, never announced; each origin apart; descriptive, not a test",
+  "available": bool, "reaction_seconds": 120,
+  "calendar": str,                             # sessions.CALENDAR_LABEL
+  "candles_from": int | null,                  # the first archived M15 candle (position_candles)
+  "measures": ["react120", "hours", "react120_hours"],
+  "by_origin": {"live" | "late" | "replay": {
+    "rows": int, "excluded": {"no_candles": int, "pre_fix_late_fill": int},
+    "main": {...as "stats"...},                # the kept rows' stored outcomes
+    "react120" | "hours" | "react120_hours": {
+      "stats": {...as "stats"...},             # the measure on the kept rows
+      "paired": {"rows": int, "main": {...as "stats"...}, "measure": {...as "stats"...},
+                 "unpaired": {"main_uncertain": int, "main_unsettled": int, "measure_uncertain": int,
+                              "measure_unsettled": int}}}}}
+}
+```
+
+Per row, `rows[i].realistic` is null when no measure of the current version is stored, else `{measure: null |
+{...}}` (null: that measure not worked out yet, or of another version), each with 12 fields priced at the answer's
+cost: `state`, `entry_from`, `fill_price`, `fill_time`, `exit_price`, `exit_time`, `exit_reason`, `net_r`,
+`resolved_by`, `uncertain_reason`, `uncertain_time`, `closed_candles_held`. They add about 0.85 KB per row (no
+compression; the whole journal without `limit` is about 1 MB). `realistic=false` (default `true`) leaves out both the
+top-level block and every row's own, and changes no other figure: only «Дохионы түүх» (its first page and «Цааш») asks
+with them; the page's other jobs on this route (the markers' 7-day legs, which ask without a limit, «Сүүлийн дохио»,
+«Өнөөдөр» and «Ажиглалт: E1») pass `realistic=false` (app.js `NO_REALISTIC`). An older server ignores the parameter.
+
+On a copy of the journal (2026-12-21, cost 0.30): `hours` leaves the 89 paired live rows unchanged; on 318 paired
+replay rows mean net R goes from +0.025 to +0.032 R (two replay time exits, held through 196 closed candles, end at
+the TP on Monday 2026-12-14 00:00 UTC instead). `react120` on its first day: 3 paired live rows (+0.53 to -0.25 R) and 86 `measure_uncertain`
+waiting for their M1 candles.
+
+On the page: the block «Илүү бодит нөхцөлөөр тооцвол» with the tag «Симуляц · нэмэлт хэмжүүр» on «Дохионы түүх», under
+the help of the cards and above the rows (`section#out-real-box`, cards in `#out-real`, help `#out-real-help`), drawn
+from the same answer as the cards, so its loading, error and stale states are theirs; hidden for a server without the
+key. «Зөвхөн зарласан» shows `live` only; «Бүх гарал» shows live and replay, and late when it has a row (kept or
+excluded). Each card (`data-real-origin`) names its origin and «{rows} дохио», then per measure one line
+(`data-measure`, the measure's name in words) «{name}: ижил {n} дохион дээр дундаж цэвэр R {stored} → {measured} · win
+rate {p} → {p} (n = {a} → {b} хаагдсан) · оролтгүй дууссан {x} → {y}» («{name}: харьцуулах дохио хараахан алга» with no
+paired row), under it «Харьцуулалтад ороогүй {u}: …» with the
+non-zero reasons («тодорхойгүй», «хараахан тооцоогүй», «хаалтын мөчийн тооцоо тодорхойгүй», «хаалтын мөчийн тооцоо
+дуусаагүй»), and «Тооцоонд ороогүй: лаа хадгалагдаагүй {a} · хоцорсон дүүргэлтийн засвараас өмнөх {b} · хадгалсан лаа
+эхэлсэн: {time}» (a count only when it is not 0, the archive's start only with rows before it); an origin without rows «Энэ шүүлтүүрт тооцох дохио алга.». Without
+archived candles «Нэмэлт хэмжүүрийн тооцоо хараахан алга: журналд хадгалсан 15 минутын лаа алга.»; a block that does
+not add up (any invariant above, a missing measure, a reaction other than 120 s) «Нэмэлт хэмжүүрийн тооцоог
+серверийн хариунаас уншиж чадсангүй: хэлбэр нь таарахгүй байна.». The row dialog, after «Эх үүсвэр» and only when the
+answer sends `realistic`, lists «Нэмэлт хэмжүүр: {name}» with its state, fill or exit, net R, why it is uncertain
+(at the order-start candle «Захиалга ажиллаж эхэлсэн минутаас хойших 1 минутын лаа хараахан алга. Дараа дахин
+шалгана.» or «1 минутын лаа 15 минутыг бүрэн хамраагүй. Дараа дахин шалгана.»), «зах зээл хаалттай үед {h} цаг {m}
+минут хүлээсэн» (a part that is 0 left out) and «захиалга ажиллаж эхэлсэн минут {time}» (the minute the order really starts:
+ceil(`entry_from` / 60) x 60); a measure not worked out «Хараахан тооцоогүй.», and a row with none «Тооцоогүй: энэ
+дохионы 15 минутын лаа хадгалагдаагүй эсвэл хараахан тооцоогүй.». Six help items say what each condition means, that
+the prices are the source's (it trades at weekends too) and the calendar CME's (MOT Capital's own not confirmed), and
+that the block changes nothing above, no signal, notification, «Дохионы чанар» (S1) or «Ажиглалт: E1»; no 95%
+interval.
+
+Offline check: `python -m backend.scripts.measure_realistic --db data/signals.db [--cost 0.30] [--feed SRC:SYM:TF]
+[--out FILE.md]` copies the journal through a read-only connection into a temporary folder
+(`evaluate_s1.copy_journal`; nothing is written into data/), works the stored rule out again at the close and the
+three measures from the archived candles and the stored M1 candles only (no network), at the close of the last
+archived candle, and prints per origin how many kept rows' recomputed outcome equals the stored one, how many settled
+stored measures differ from the recompute, and the paired table (`journal.realistic_body` over the recompute, all
+time, both sides: the block above when the stored measures are the ones worked out here). `--out` is written whole
+or not at all. Exit 2 for a missing file, several feeds without `--feed` or no row of the feed; 1 when `--out` cannot
+be written. On the 2026-12-21 copy: 0 at-close differences on the 413 kept, settled rows, and 0 differing settled
+measures.
 
 ## Signal quality (`GET /api/quality`, S1 observed, never announced; 2026-12-10)
 
@@ -2365,6 +2657,14 @@ and core/levelprob.py). It never creates, flips, blocks or grades a signal.
   window's live record is read only once it has scored rows in at least 8 different weeks and at least
   2000 scored rows; then `verdict` is "confirmed" when the interval's lower end is above 0, else
   "not_confirmed". Before that `verdict` is null: no conclusion.
+  Calibration beside it (2026-12-21, descriptive only, with or without a base rate; `analysis.live_calibration`): over
+  the same scored rows, `mean_prob` (the mean probability shown), `reached_share` (the share of those targets reached,
+  `scored_hits` / `scored`) and `calibration_gap` = reached - shown, each rounded to 6 places (null without a scored
+  row); `closes` is how many distinct M15 closes the scored rows come from (two sides of one set overlap). The gap's
+  95% interval (`gap_lo`, `gap_hi`) resamples whole weeks with the very draws of the live skill (2000 draws, seed 0)
+  and is given only from 8 weeks on (`LIVE_MIN_WEEKS`; null before), approximate as the skill's. No verdict: the
+  reading rule above is unchanged. On 2026-12-21 (one model, 2 to 3 weeks): 30 min shown 31.0%, reached 28.7% (n = 442,
+  221 closes); 1 h 40.8% / 36.4% (434, 217); 4 h 63.1% / 57.7% (404, 202).
 - Smart Money Concepts layers (2026-12-08, the owner's request; view only, core/smc.py): every supported
   timeframe row has `smc`, the newest few objects of each kind knowable by the row's `as_of`: `breaks`
   (BOS / CHoCH, newest 10), `order_blocks` (the newest 10 holding ones plus at most 10 broken ones met before
@@ -2464,7 +2764,9 @@ and core/levelprob.py). It never creates, flips, blocks or grades a signal.
   "live_record": {"30m" | "1h" | "4h": {"settled", "hits", "brier", "scored", "pending", "excluded", "since",
                                         "model_trained_at", "other_models", "brier_reference", "skill",
                                         "skill_lo", "skill_hi", "weeks", "min_weeks", "min_scored",
-                                        "verdict": null | "confirmed" | "not_confirmed"}}
+                                        "verdict": null | "confirmed" | "not_confirmed",
+                                        "scored_hits", "closes", "mean_prob", "reached_share",   # calibration
+                                        "calibration_gap", "gap_lo", "gap_hi"}}                  # (2026-12-21)
 }
 swing  = {"kind": "high" | "low", "time", "price", "confirmed_at"}
 zone   = {"side": "bullish" | "bearish", "tf", "low", "high", "swing_time", "known_at", "reason_mn",
@@ -2585,6 +2887,16 @@ with `tf` and `supported`, `targets` null or an object); another shape is a fail
   долоо хоног, 1,840 зорилт.» (`weeks`, `scored`; never «… зорилт хүрээгүй», which reads as "targets not hit"
   right under «7 хүрсэн») until `verdict` is set, then «Дүгнэлт: … батлагдлаа» / «… батлагдсангүй», always with
   «Дараалсан зорилтын цонх давхцдаг тул тоо нь бодит нотолгооноос их мэт харагдана.»
+- The calibration line «Нийцэл» (2026-12-21; `p.analysis-calibration`), between «Шууд бүртгэл …» and the reading rule,
+  for the window on show, on this card only («Судалгаа» is unchanged): «Нийцэл: дунджаар {mean_prob} гэж харуулсан,
+  үүнээс {reached_share} нь хүрсэн ({gap}; n = {scored} магадлалтай зорилт, {closes} M15 хаалт) · {interval}.». The gap,
+  g = round(`calibration_gap` x 1000) / 10: «4.4 нэгж хувиар бага», «… нэгж хувиар их» or
+  «зөрүүгүй» (the gap in percentage points); the interval «зөрүүгийн 95% (ойролцоо, долоо хоногоор): {lo}…{hi} нэгж хувь» (signed, one decimal) when
+  the server gives both bounds, else «зөрүүгийн интервал тооцоогүй: 8 долоо хоногоос өмнө өгөхгүй» (`min_weeks`; without
+  it the number is left out). Today, 1 h: «Нийцэл: дунджаар 40.8% гэж харуулсан, үүнээс 36.4% нь хүрсэн (4.4 нэгж
+  хувиар бага; n = 434 магадлалтай зорилт, 217 M15 хаалт) · зөрүүгийн интервал тооцоогүй: 8 долоо хоногоос өмнө
+  өгөхгүй.». Shown only when the three numbers are there and `scored` > 0 (an older server sends none: no line); the
+  closes part only when `closes` > 0. No verdict.
 - Visible notes (not in a tooltip): the probability is a walk-forward-checked frequency, not an AI confidence;
   up and down need not add up to 100%; it is the whole day's average (New York 08–10 and 18–21 more often,
   12–17 less often: the reports' "By time of day"); closed candles and confirmed swings only; a new set at every
@@ -3324,7 +3636,7 @@ with the words under the icons under 860 px) links the screens:
 | Hash | Screen | What it holds |
 | --- | --- | --- |
 | `#live` (default) | «Шууд самбар» | chart, signal card / swing tabs, «Зах зээлийн шинжилгээ», «Таамаг» (2026-12-20), «Дараагийн мэдээ», «Сүүлийн дохио», «Хэлбэлзлийн хүрээ» (2026-12-20), tiles |
-| `#history` | «Дохионы түүх» | the journal's simulated outcomes, the row dialog, the reference log fold |
+| `#history` | «Дохионы түүх» | the journal's simulated outcomes, «Нэмэлт хэмжүүр» and «Илүү бодит нөхцөлөөр тооцвол» (2026-12-21), the row dialog, the reference log fold |
 | `#research` | «Судалгаа» | backtest, E1, grades, the forecast's record, «Дохионы чанар» (S1, 2026-12-10), «Таамгийн бүртгэл» (2026-12-20) |
 | `#calendar` | «Календарь» | the economic calendar, the event dialog, the AI digest fold |
 | `#settings` | «Тохиргоо» | notifications and sound, MT5 Bid/Ask check, data status, alerts, test e-mail |
@@ -3335,7 +3647,7 @@ takes the focus on a change of screen; the rail link of the screen on show has
 `aria-current="page"`. Old addresses (`#chart`, `#outcomes`, …) and unknown ones
 open «Шууд самбар» (replaced in the address bar); the skip link's `#main` keeps
 the screen. The streams and the panel polling run on every screen; which panels
-are asked for follows the screen (the outcomes while «Дохионы түүх» shows, «Таамаг» and
+are asked for follows the screen (the outcomes and «Нэмэлт хэмжүүр» while «Дохионы түүх» shows, «Таамаг» and
 «Хэлбэлзлийн хүрээ» while «Шууд самбар» shows, the grades, E1, «Дохионы чанар» and «Таамгийн бүртгэл» while
 «Судалгаа» shows, the MT5 list when «Тохиргоо» opens; the
 swing view, the news, the marker groups, «Сүүлийн дохио», today's count, the
@@ -3361,7 +3673,7 @@ page"). Under the chart (in one column: after the analysis card) «Таамаг�
 (2026-12-20; `/api/ledger/latest`, every 60 s and 5 s after each M15 close while «Шууд самбар» shows; "The
 prediction ledger" above, with «Таамгийн бүртгэл →»), «Дараагийн мэдээ» (with «Дэлгэрэнгүй», the
 event's dialog, and «Календарь нээх →»), «Сүүлийн дохио»
-(`/api/outcomes?origin=announced&limit=3`, «Симуляц», «Бүх дохионы түүх →»; a
+(`/api/outcomes?origin=announced&limit=3&realistic=false`, «Симуляц», «Бүх дохионы түүх →»; a
 row, or its time button, moves the chart to that signal unless its feed differs,
 said in words), and last, full width, «Хэлбэлзлийн хүрээ» (2026-12-20; `/api/vol-cone?horizon=…`, every 60 s and
 5 s after each M15 close while «Шууд самбар» shows, at once for another horizon; "The volatility cone" above). The tiles (price, «Өнөөдрийн дохио» from the journal: today
@@ -3381,7 +3693,9 @@ one card «Зарласан» (the filter's own counts) and a line «Энд то
 дахин тооцсон X, хоцорсон Y»; with «Бүх гарал» the cards «Зарласан» and «Дахин
 тооцсон», plus «Хоцорсон» only when it has rows (each: win rate with n, average
 net R with n, no-entry share, and since 2026-12-16 a BUY and a SELL line «ашигтай · алдагдалтай ·
-бусад · win rate (n)» from stats_by_origin_side; «95% интервал тооцоогүй»). Rows come 50 at a time (`limit=50`, «Цааш» with
+бусад · win rate (n)» from stats_by_origin_side; the note under them ends, since 2026-12-21, «эдгээр картад 95%
+интервал тооцоогүй (дундаж цэвэр R-ийнхийг доорх «Нэмэлт хэмжүүр»-ээс харна): n цөөн бол хувь азаар их хэлбэлзэнэ»).
+Right under the cards «Нэмэлт хэмжүүр», under their help «Илүү бодит нөхцөлөөр тооцвол» (both below). Rows come 50 at a time (`limit=50`, «Цааш» with
 `before=next_before`), «1–N / нийт M»; a refresh asks for page 1 only and keeps
 the rows loaded with «Цааш» under it, joined at the (signal_time, id) keyset (each
 row once, rows that left the period dropped, a divider saying they are not
@@ -3409,6 +3723,58 @@ the dialog's «График дээр харах» switches the interval by itsel
 refresh that comes from another feed (the server restarted with another source
 or symbol) drops the rows loaded with «Цааш» and starts again from page 1,
 saying so.
+
+«Нэмэлт хэмжүүр» (2026-12-21; `div#out-record.out-stats.out-record` right after `#out-stats`;
+`/api/outcomes/record`, "The extra measures" above). Its own request for the period and side on show (every origin
+in one answer, so «Дохионы гарал» only redraws it); the heading «Нэмэлт хэмжүүр», then one card per origin
+(`.origin-card` with `data-record-origin`, never `data-origin`, in the cards' grid and order: «Зөвхөн зарласан» shows
+live only; «Бүх гарал» live, replay, and late when it has rows), each headed by its origin and «N дохио», then the
+method note. Every line carries its own n; words carry every meaning (never a colour alone). The live card with the
+journal as of 2026-12-21 07:30 UTC («Бүх хугацаа», cost 0.30):
+
+- «Тэнцэх win rate 43.9% (ашигтай арилжаа дунджаар +1.31 R, алдагдалтай нь −1.02 R; n = 100 хаагдсан) · бодит win
+  rate 45.0% нь үүнээс дээш» («…, тэнцсэн {e} нь дунджаар {B}» when there are breakevens; «… нь үүнтэй тэнцүү»;
+  «Тэнцэх win rate: хаагдсан арилжаа алга»; «Тэнцэх win rate: тооцох боломжгүй, ашигтай арилжаа алга (n = {n}
+  хаагдсан)», likewise «алдагдалтай арилжаа алга»);
+- «Дундаж цэвэр R +0.03 (n = 100), 95% интервал −0.36 … +0.45 R (UTC өдрөөр бүлэглэсэн bootstrap, 14 өдөр): 0-ийг
+  агуулж байна, ашигтай эсэх нь тодорхойгүй» (lo above 0: «бүхэлдээ 0-ээс дээш, гэхдээ урьдчилан бүртгэсэн шалгалт
+  биш тул ашигтай нь нотлогдоогүй»; hi below 0: «бүхэлдээ 0-ээс доош»; under 10 days «Дундаж цэвэр R {mean} (n = {n}),
+  95% интервал тооцоогүй: {D} өдөр, 10 хэрэгтэй»; «Дундаж цэвэр R: хаагдсан арилжаа алга»);
+- «Цуврал: 100 хаагдсан дохио 27 цувралд (цувралд дунджаар 3.7 дохио, хамгийн урт нь 10)» («Цуврал: хаагдсан дохио
+  алга»);
+- «Нэг удаад нэг позиц: авсан 37 · алгассан 64 · шүүгээгүй 1 · хаагдсан 36 (ашигтай 16 · алдагдалтай 20) · win rate
+  44.4% · дундаж цэвэр R +0.01 (n = 36), 95% интервал −0.36 … +0.44 R (14 өдөр) · сүүлд авсан дохио нээлттэй: түүнээс
+  хойших дохиог хараахан шүүгээгүй» («· шүүгээгүй N» only when not 0; «· хаагдсан арилжаа алга» without a closed
+  trade; the held row «нээлттэй», «орохыг хүлээж буй», «тодорхойгүй», «гарсан цаг нь журналд алга» or «төлөв нь
+  тодорхойгүй»);
+- per side of the filter (`origin-card-line record-side`, `data-side`), n first: «BUY (38 хаагдсан): тэнцэх win rate
+  43.9%, бодит 42.1% (доош) · дундаж цэвэр R −0.04, 95% интервал тооцоогүй: 8 өдөр, 10 хэрэгтэй · 11 цуврал», «SELL
+  (62 хаагдсан): тэнцэх win rate 43.8%, бодит 46.8% (дээш) · дундаж цэвэр R +0.07, 95% интервал −0.45 … +0.67 R (11
+  өдөр) · 16 цуврал» («тэнцэх win rate тооцох боломжгүй (ашигтай арилжаа алга)», «SELL: хаагдсан арилжаа алга»,
+  «SELL: дохио алга»);
+- the method note: «Гарал бүрийг тусад нь, дээрх шүүлтүүрээр (хугацаа, чиглэл) тооцсон; нэг нийлбэр гаргахгүй. 95%
+  интервал: хаагдсан арилжааг UTC өдрөөр бүлэглэж 10,000 удаа дахин сонгосон bootstrap (seed 20261210, S1-ийн
+  үнэлгээтэй ижил арга); өдрийн тоо 10 хүрэхгүй бол өгөхгүй. Интервал ойролцоо (өдөр цөөн үед нарийн гарах
+  хандлагатай) бөгөөд урьдчилан бүртгэсэн шалгалт биш: олон шүүлтүүр, гарал, чиглэлийн аль нэгэнд 0-ээс дээш гарах нь
+  санамсаргүй тохиолдож болно. Цуврал, нэг удаад нэг позицын дүрмийг «Энэ юу гэсэн үг вэ?»-оос үзнэ үү.» (the numbers
+  from `method`).
+
+The cards' «Энэ юу гэсэн үг вэ?» gains four items after «Хаагдсан»: «Тэнцэх win rate», «95% интервал» (approximate, not
+a pre-registered test, 0 inside: not known to be profitable), «Цуврал» (the rule in words; a run can be split across
+origins; the card chip «Дараалсан N дахь» is the server's own counter and can differ) and «Нэг удаад нэг позиц»
+(pending, open or not yet proved rows hold the slot; a position opened before the filter's start is not counted). The
+answer is checked before it is drawn (`recordAnswer`): the label, the period and side asked for, this feed's source and
+symbol (another feed's answer is refused; the job waits for the first snapshot's feed), whole-number `resamples`, `seed` and `min_days` and `confidence` 0.95, and every origin's
+blocks adding up with their own n (the break-even counts and the reason they imply, the interval's n, days and bounds,
+the runs, taken + skipped + not judged = the total, a held row whenever one is not judged, BUY + SELL = the origin, the
+other side 0 under a side filter); anything else is a failure. States: «Ачаалж байна»; an error line «Нэмэлт
+хэмжүүрийг авч чадсангүй.» with «Дахин оролдох»; with an earlier answer «Хуучирсан · сүүлд амжилттай HH:MM» and
+«Нэмэлт хэмжүүрийг шинэчилж чадсангүй; доорх нь өмнөх хариу.» over it, dimmed (`is-stale`); an answer of another period
+or side shows as loading. `.outcomes.is-stale` dims it with the cards.
+
+«Илүү бодит нөхцөлөөр тооцвол» (2026-12-21; `section#out-real-box` after `#out-help` and before the rows): the extra
+measures `realistic` of the same `/api/outcomes` answer, its cards in `#out-real` (`.origin-cards`), its own help
+`#out-real-help`; hidden for an older server; "More realistic conditions" above has its lines and states.
 
 «Судалгаа». The lead line «Давуу тал батлагдаагүй · симуляц, бодит арилжаа
 биш»; then «Түүхэн шалгалт (backtest)» (the last-30% rows of current /
@@ -3472,7 +3838,8 @@ Requests. The panels ask the server themselves, from the page's one-second
 watchdog (no timer of their own, nothing while the page is hidden), each with a
 sequence number so that a late answer to an earlier choice never overwrites the
 newest: the history's page 1 (every 60 s and 5 s after each M15 close, while it
-shows), the marker groups (`/api/outcomes?period=7d&side=all&origin=all`, every
+shows), «Нэмэлт хэмжүүр» (`/api/outcomes/record?period=…&side=…`; while «Дохионы түүх» shows and once the feed is
+known: every 60 s and at once for another period or side), the marker groups (`/api/outcomes?period=7d&side=all&origin=all&realistic=false`, every
 120 s), «Сүүлийн дохио» and today's count (every 60 s), `/api/swing` (every 120 s,
 after each M15 close and when the card's signal changes), `/api/news` (every 60 s
 and when the snapshot's news summary changes), `/api/stats`, E1 and «Дохионы чанар» (`/api/quality`;
@@ -3500,8 +3867,9 @@ as empty or 0:
 - «Ачаалж байна» only while the first answer for this choice is on its way.
 
 Every answer is checked before anything is drawn from it (the snapshot, the
-candles, each outcomes page, the swing view, the backtest, the stats, the news,
-the marker groups, the MT5 list, the cone, both ledger answers); one of another shape is a failure. The failed
+candles, each outcomes page, «Нэмэлт хэмжүүр», the swing view, the backtest, the stats, the news, the marker groups,
+the MT5 list, the cone, both ledger answers); one of another shape is a failure (an outcomes page whose `realistic`
+block does not add up says so in that block only). The failed
 request is asked again after the server's `Retry-After` (5 s to 5 min) or 30 s.
 The test e-mail goes through the shared POST helper with the same 15 s limit; a
 200 whose body cannot be read, a time-out or a lost connection say that it is
@@ -3580,7 +3948,11 @@ The S1 experiment (docs/prereg/2026-12-10-s1-swing-first.*): the filter is part 
 addendum 2. The journal's meta `market_hours.calendar_since` holds the moment of the change (written once at the
 first start with this build), and backend/scripts/evaluate_s1.py reports the rows before and after it apart
 (descriptive). The rows decided from S1's start (2026-12-10) to 2026-12-24 18:45 UTC are the same under either
-rule (addendum 2, B2).
+rule (addendum 2, B2). The earlier C0 filter change, commit 3fe75da (the H1 score from the H1 candle closing at
+floor(at / 3600) x 3600, else INSUFFICIENT_BARS; the market-hours test also at the dispatch moment, MARKET_CLOSED),
+reached the server at 2026-12-13 13:39:01 UTC without an addendum; addendum 3 (frozen 2026-12-21) records it with a
+read-only no-effect check (0 of 1,076 replayed decisions differ; its limits are stated there). The rows before and
+after it are pooled; evaluate_s1.py reports the split (`FILTERS_SINCE = 1797169141`) descriptively, never tested apart.
 
 What stays on the old rules: `core.sessions.is_open` and `HOURS_LABEL` (the level-hit model was fitted under them;
 the panel hides percentages for windows not wholly open under them, holidays not known there), and
@@ -3588,4 +3960,5 @@ the panel hides percentages for windows not wholly open under them, holidays not
 the scripts that call it directly (backtest.py, compare_rules.py). An MT5 reading is flagged `market_closed` when either
 rule says closed (mt5check, compare_prices.py), so earlier readings keep their flags and holiday readings are flagged
 too. The simulated outcomes still settle on the source's candles at any hour (weekends and holidays included): a
-separate decision.
+separate decision. Since 2026-12-21 the extra measure `hours` («Брокерын цагаар тооцвол», "More realistic conditions"
+above) settles the same signals on `calendar_closed` beside them, never in their place.

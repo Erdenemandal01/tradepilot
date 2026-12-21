@@ -542,6 +542,7 @@ def create_app(
     tracker = jr.Tracker(
         journal, price_source, cost_usd=settings.outcome_cost_usd, timeframe=settings.signal_timeframe,
         grader=digest.grade_at, selective_only=settings.selective_only,
+        realistic=True,  # the extra outcome measures (core/realistic.py), last in each update, never announced
     )
     news_audit = NewsAudit(
         settings.news_audit_path, (price_source.name, price_source.symbol, settings.signal_timeframe)
@@ -1137,13 +1138,20 @@ def create_app(
 
     @api.get("/outcomes")
     def outcomes(
-        period: str = "7d", side: str = "all", origin: str = "all", limit: int | None = None, before: str | None = None
+        period: str = "7d",
+        side: str = "all",
+        origin: str = "all",
+        limit: int | None = None,
+        before: str | None = None,
+        realistic: bool = True,
     ) -> dict[str, Any]:
         """Simulated outcomes of the sent signals ("Симуляц"), from the journal (docs/WEB.md).
 
         ``limit`` (1 to 200; absent: every row, as before) and ``before`` (the keyset cursor
         ``"<signal_time>:<id>"`` from ``next_before``) page the rows only: ``stats``,
-        ``stats_by_origin`` and ``rows_total`` always cover every row of the filter."""
+        ``stats_by_origin`` and ``rows_total`` always cover every row of the filter. ``realistic=false`` leaves out
+        the extra measures (the top-level ``realistic`` block and each row's own): the page's jobs that never show them
+        ask so; every other figure is the same."""
         if period not in jr.PERIODS or side not in jr.SIDES or origin not in jr.ORIGIN_FILTERS:
             raise HTTPException(
                 status_code=422, detail="period today, 7d, 30d or all; side BUY, SELL or all; origin announced or all"
@@ -1160,6 +1168,20 @@ def create_app(
                 origin,
                 limit=limit,
                 before=cursor,
+                include_realistic=realistic,
+            )
+        except sqlite3.Error as error:  # e.g. the file held by another program ("database is locked")
+            raise journal_unavailable(error) from None
+
+    @api.get("/outcomes/record")
+    def outcomes_record(period: str = "7d", side: str = "all") -> dict[str, Any]:
+        """«Нэмэлт хэмжүүр»: per origin, apart: break-even win rate, mean net R with a UTC-day bootstrap 95% interval,
+        runs and the one-position-at-a-time result, for the filter of GET /api/outcomes (docs/WEB.md)."""
+        if period not in jr.PERIODS or side not in jr.SIDES:
+            raise HTTPException(status_code=422, detail="period today, 7d, 30d or all; side BUY, SELL or all")
+        try:
+            return jr.record_body(
+                journal, period, side, feed.now(), settings.display_utc_offset_hours, settings.outcome_cost_usd
             )
         except sqlite3.Error as error:  # e.g. the file held by another program ("database is locked")
             raise journal_unavailable(error) from None

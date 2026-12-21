@@ -5,7 +5,9 @@ Temporary journals only (built with the journal's own migration, rows written wi
 
 from __future__ import annotations
 
+import codecs
 import hashlib
+import io
 import json
 import shutil
 import sqlite3
@@ -229,14 +231,68 @@ def test_refuses_a_hash_file_without_the_json(prereg_dir: Path) -> None:
     assert caught.value.code == "prereg_hash_incomplete"
 
 
+ADDENDUM_3 = f"{ev.PREREG_NAME}.addendum-3.md"
+
+
 def test_reads_the_hash_file(prereg_dir: Path) -> None:
     found = ev.check_prereg(prereg_dir)
     assert found["sha256"] == hashlib.sha256((PREREG / f"{ev.PREREG_NAME}.md").read_bytes()).hexdigest()
     assert found["frozen"] == "2026-12-10 12:00:00 UTC"
-    # Changed on purpose (2026-12-17): addendum 2, the market-hours filter of C0.
-    assert found["addenda"] == [f"{ev.PREREG_NAME}.addendum-1.md", f"{ev.PREREG_NAME}.addendum-2.md"]
+    # Changed on purpose (2026-12-17): addendum 2, the market-hours filter of C0; (2026-12-21) addendum 3, the C0
+    # filter change of 2026-12-13, frozen together with its hash line.
+    assert found["addenda"] == [f"{ev.PREREG_NAME}.addendum-{i}.md" for i in (1, 2, 3)]
     assert found["structure_sha256"] == json.loads((PREREG / f"{ev.PREREG_NAME}.json").read_text(encoding="utf-8"))[
         "frozen_rule"]["structure_py_sha256"]  # fmt: skip
+
+
+def test_the_real_preregistration_folder_passes_its_checks() -> None:
+    """The repo has no CI: this guards ``pytest -q`` against an addendum that entered docs/prereg without its
+    hash line, a changed frozen file, or code that differs from the pre-registration."""
+    found = ev.check_prereg(PREREG)
+    assert found["frozen"] == "2026-12-10 02:42:53 UTC"
+    assert found["addenda"] == [f"{ev.PREREG_NAME}.addendum-{i}.md" for i in (1, 2, 3)]
+    ev.check_code(found["structure_sha256"])
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-16-le-bom", "utf-16-be-bom"])
+def test_the_hash_file_may_carry_a_bom_or_be_utf16(prereg_dir: Path, encoding: str) -> None:
+    """The owner edits this file at a freeze; Windows PowerShell 5.1 writes UTF-16 with a BOM, editors a UTF-8 BOM."""
+    sums = prereg_dir / f"{ev.PREREG_NAME}.sha256"
+    text = sums.read_text(encoding="utf-8").replace("\n", "\r\n")
+    if encoding == "utf-16-le-bom":
+        data = codecs.BOM_UTF16_LE + text.encode("utf-16-le")
+    elif encoding == "utf-16-be-bom":
+        data = codecs.BOM_UTF16_BE + text.encode("utf-16-be")
+    else:
+        data = text.encode(encoding)
+    sums.write_bytes(data)
+    found = ev.check_prereg(prereg_dir)
+    assert found["frozen"] == "2026-12-10 12:00:00 UTC"
+    assert found["sha256"] == hashlib.sha256((PREREG / f"{ev.PREREG_NAME}.md").read_bytes()).hexdigest()
+    sums.write_bytes(b"\xff\xfe" + b"\x00\xd8")  # a UTF-16 BOM, then a lone surrogate: not text
+    with pytest.raises(ev.Refused) as caught:
+        ev.check_prereg(prereg_dir)
+    assert caught.value.code == "prereg_hash_unreadable"
+    sums.write_bytes(b"\x80\x81 not utf-8\n")
+    with pytest.raises(ev.Refused) as caught:
+        ev.check_prereg(prereg_dir)
+    assert caught.value.code == "prereg_hash_unreadable"
+
+
+def test_addendum_3_records_the_c0_filter_change() -> None:
+    path = PREREG / ADDENDUM_3
+    text = " ".join(path.read_text(encoding="utf-8").split())
+    for needed in (
+        "3fe75da", "d79d654", "2026-12-13 13:39:01 UTC", "1797169141", "INSUFFICIENT_BARS", "MARKET_CLOSED",
+        "0 of 1,076", "203", "pools the rows", "never tested apart", "not proof",
+    ):  # fmt: skip
+        assert needed in text, needed
+    assert "сигнал" not in text
+    # The owner may write the hash file as UTF-16 (Windows PowerShell 5.1): read it as the script does.
+    hashes = ev.read_hash_file(PREREG / f"{ev.PREREG_NAME}.sha256")
+    lf = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    assert f"{lf}  {ADDENDUM_3}" in hashes
+    assert "# Addendum 3 added " in hashes
 
 
 def test_comment_lines_in_the_hash_file_are_allowed(prereg_dir: Path) -> None:
@@ -387,6 +443,40 @@ def test_refuses_an_older_schema(tmp_path: Path, prereg_dir: Path) -> None:
     with pytest.raises(ev.Refused) as caught:
         run(tmp_path, prereg_dir, path)
     assert caught.value.code == "schema"
+
+
+def test_a_file_that_is_not_a_journal_is_refused_and_releases_the_guard(tmp_path: Path, prereg_dir: Path) -> None:
+    """Review 2026-12-21: a --db that is no SQLite file crashed with sqlite3.DatabaseError and left the guard at
+    "running", blocking the one run although nothing had been seen."""
+    path = tmp_path / "not-a-journal.db"
+    path.write_bytes(b"this is not a database file\n" * 100)
+    with pytest.raises(ev.Refused) as caught:
+        run(tmp_path, prereg_dir, path)
+    assert caught.value.code == "journal_unreadable"
+    assert not (tmp_path / "guard" / "s1.evaluated").exists() and not (tmp_path / "reports").exists()
+
+
+def test_the_guard_carries_no_local_path(tmp_path: Path, prereg_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2026-12-21: the guard wrote the reports' absolute paths (and an absolute --db as typed)."""
+    (tmp_path / "data").mkdir()
+    db = make_journal(tmp_path / "data" / "signals.db", forward_set(100))
+    monkeypatch.setattr(ev, "ROOT", tmp_path.resolve())  # the journal sits inside the "repo": shown relative to it
+    _result, (en, mn) = ev.run(
+        db.resolve(), prereg_dir=prereg_dir, reports_dir=tmp_path / "reports", guard=tmp_path / "g1", clock=lambda: 1.83e9
+    )  # fmt: skip
+    stored = json.loads((tmp_path / "g1").read_text(encoding="utf-8"))
+    assert stored["db"] == "data/signals.db" and stored["reports"] == [f"reports/{en.name}", f"reports/{mn.name}"]
+    monkeypatch.undo()
+    _result, _paths = ev.run(
+        db.resolve(), prereg_dir=prereg_dir, reports_dir=tmp_path / "r2", guard=tmp_path / "g2", clock=lambda: 1.83e9
+    )  # fmt: skip
+    outside = json.loads((tmp_path / "g2").read_text(encoding="utf-8"))
+    assert outside["db"] == "signals.db" and outside["reports"] == [en.name, mn.name]  # outside the repo: names only
+    for text in ((tmp_path / "g1").read_text(encoding="utf-8"), (tmp_path / "g2").read_text(encoding="utf-8")):
+        assert str(tmp_path) not in text and tmp_path.as_posix() not in text and str(ROOT) not in text
+    monkeypatch.chdir(tmp_path)
+    ev.run(Path("data") / "signals.db", prereg_dir=prereg_dir, reports_dir=tmp_path / "r3", guard=tmp_path / "g3", clock=lambda: 1.83e9)
+    assert json.loads((tmp_path / "g3").read_text(encoding="utf-8"))["db"] == "data/signals.db"  # as typed, forward slashes
 
 
 def test_refuses_without_the_start_key(tmp_path: Path, prereg_dir: Path) -> None:
@@ -686,6 +776,66 @@ def test_reports_name_the_result_and_never_say_signal_in_mongolian(tmp_path: Pat
     assert result.prereg["sha256"] in english
 
 
+def test_filters_since_is_the_servers_start_with_the_new_filters() -> None:
+    """Addendum 3: the release moved to d79d654 and the server started at 2026-12-13 13:39:01 UTC."""
+    assert ev.FILTERS_SINCE == 1797169141.0 and ev.FILTERS_COMMIT == "3fe75da"
+    assert ev._seconds(ev.FILTERS_SINCE) == "2026-12-13 13:39:01 UTC"
+
+
+def test_the_filters_split_counts_rows_before_and_after_the_change() -> None:
+    since = START + 10 * BAR
+    rows = [
+        trade(int(START), s1=1)["row"] | {"s1": 1}, trade(int(START) + 4 * BAR, s1=0)["row"] | {"s1": 0},
+        trade(int(START) + 9 * BAR, lag=BAR - 1.0)["row"] | {"s1": 1},  # decided 1 s before the change
+        trade(int(START) + 9 * BAR, lag=float(BAR))["row"] | {"s1": 1},  # decided at the change: after
+        trade(int(START) + 12 * BAR, s1=0)["row"] | {"s1": 0},
+    ]  # fmt: skip
+    split = ev.filters_split(rows, since)
+    assert split == {"since": since, "before": {"c0": 3, "s1": 2}, "after": {"c0": 2, "s1": 1}, "commit": "3fe75da"}
+    assert ev.filters_split(rows, None) is None
+
+
+def test_reports_carry_the_filters_line_and_the_new_header(tmp_path: Path, prereg_dir: Path) -> None:
+    db = make_journal(tmp_path / "signals.db", forward_set(100))
+    result, (en, mn) = run(tmp_path, prereg_dir, db)
+    assert result.filters is not None and result.filters["commit"] == "3fe75da"
+    assert result.filters["before"]["c0"] == 0 and result.filters["after"]["c0"] == result.rows_at_cut  # test rows: 2027
+    english, mongolian = en.read_text(encoding="utf-8"), mn.read_text(encoding="utf-8")
+    assert "S1 did not change the live rule (C0); C0's filter changes during the sample are in addenda 2 and 3." in english
+    assert "S1 шууд дүрмийг (C0) өөрчлөөгүй; түүвэр цуглуулах хугацаанд C0-ийн шүүлтүүрт орсон өөрчлөлтийг addendum 2, 3-т бичсэн." in mongolian
+    assert "- C0 filter change (addendum 3, commit 3fe75da" in english and "never tested apart" in english
+    assert "on the server from 2026-12-13 13:39:01 UTC" in english
+    assert "- C0-ийн шүүлтүүрийн өөрчлөлт (addendum 3, commit 3fe75da" in mongolian
+    lines = english.splitlines()
+    hours = next(i for i, line in enumerate(lines) if line.startswith("- Market-hours rule (addendum 2)"))
+    assert lines[hours + 1].startswith("- C0 filter change (addendum 3")
+    assert "сигнал" not in mongolian.lower()
+
+
+def test_hashes_print_the_lf_lines_without_a_journal(capsys: pytest.CaptureFixture[str]) -> None:
+    assert ev.main(["--hashes"]) == 0
+    out = capsys.readouterr().out
+    for name in (f"{ev.PREREG_NAME}.md", f"{ev.PREREG_NAME}.json", f"{ev.PREREG_NAME}.addendum-2.md", ADDENDUM_3):
+        lf = hashlib.sha256((PREREG / name).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        assert f"{lf}  {name}\n" in out
+    assert out.startswith("# ") and "structure.py" in out
+
+
+def test_print_hashes_names_an_addendum_in_the_folder(prereg_dir: Path) -> None:
+    extra = prereg_dir / ADDENDUM_3
+    extra.write_bytes(b"# Addendum 3\r\n\r\ntext\r\n")
+    stream = io.StringIO()
+    ev.print_hashes(prereg_dir, stream)
+    assert f"{hashlib.sha256(b'# Addendum 3' + bytes([10, 10]) + b'text' + bytes([10])).hexdigest()}  {ADDENDUM_3}" in stream.getvalue()
+
+
+def test_the_command_line_needs_a_journal_or_hashes(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        ev.main([])
+    assert caught.value.code == 2
+    assert "--db" in capsys.readouterr().err
+
+
 def test_main_exit_codes(
     tmp_path: Path, prereg_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -700,8 +850,12 @@ def test_main_exit_codes(
     ready = make_journal(tmp_path / "ready.db", forward_set(100))
     assert ev.main(["--db", str(ready)]) == 0
     out = capsys.readouterr().out
-    assert "wrote" in out and ("PASSED" in out)
+    guard = json.loads((prereg_dir / f"{ev.PREREG_NAME}.evaluated").read_text(encoding="utf-8"))
+    verdict = "PASSED" if guard["passed"] else "NOT PASSED"  # "PASSED" alone would also match "NOT PASSED"
+    assert out.splitlines()[0] == f"{verdict} ({guard['cut_source']}; cut {ev.utc(guard['cut'])})"
+    assert "wrote" in out
     english = next((tmp_path / "rep").glob("*-s1-forward.md")).read_text(encoding="utf-8")
+    assert f"## Result: {verdict}\n" in english
     assert "NON-STANDARD" not in english
     assert ev.main(["--db", str(ready)]) == 2
     assert "REFUSED (already_run)" in capsys.readouterr().out

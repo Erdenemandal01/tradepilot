@@ -218,6 +218,136 @@ def test_before_the_tracker_ran_the_block_is_empty_with_no_start(tmp_path):
     journal = jr.Journal(tmp_path / "signals.db", BINANCE)
     e1 = jr.outcomes(journal, "all", "all", T0, 8, 0.30)["shadow"]["e1"]
     assert e1["started_at"] is None and e1["stats"]["total"] == 0 and e1["stats"]["win_rate"] is None
+    assert e1["prereg"]["closed"] == 0 and set(e1["prereg"]["excluded"].values()) == {0}
+
+
+# --- the E1 decision rule's counter (shadow.e1.prereg, 2026-12-21) -------------------------------------------
+
+
+def e1_rule_frame(sides: list[str]) -> pd.DataFrame:
+    """Per side a block of 3 candles: the signal candle, the fill candle (open 100.0 in the zone), then a candle that
+    hits the 1.5 x ATR stop of that side's trade (a BUY: down to 96.5; a SELL: up to 103.5)."""
+    rows = []
+    for side in sides:
+        rows += [(100.0, 100.3, 99.9, 100.0), (100.0, 100.4, 99.8, 100.2)]
+        rows.append((100.2, 100.3, 96.5, 97.0) if side == BUY else (100.2, 103.5, 100.1, 103.2))
+    return candles(rows + [(100.0, 100.4, 99.8, 100.1)] * 4)
+
+
+class RuleFeedSource(FineSource):
+    """FineSource on the E1 rule's feed (e1_prereg.RULE_FEED: binance XAUUSDT, M15 by the tracker's default)."""
+
+    name = "binance"
+    symbol = "XAUUSDT"
+
+
+def closed_e1_rows(tmp_path, source=None) -> tuple[jr.Tracker, list[int], int]:
+    """A tracker with four closed E1 trades after the start: on time (BUY, SELL exactly 60 s), decided 5 min late,
+    and one the selective mode's entry deadline cuts. Returns the tracker, the signal times and the time now."""
+    frame = e1_rule_frame([BUY, SELL, BUY, BUY])
+    t = shadow_tracker(tmp_path, source or RuleFeedSource())
+    t.update(candles([(100.0, 100.4, 99.8, 100.1)]), [], now=START)  # the observation start is written
+    at = [T0 + (3 * j + 1) * STEP for j in range(4)]  # each block's signal time (its signal candle's close)
+    t.journal.record([
+        t.row_for(decision(BUY, at[0]), frame, jr.ORIGIN_LIVE, at[0] + 3),
+        t.row_for(decision(SELL, at[1]), frame, jr.ORIGIN_LIVE, at[1] + 60),
+        t.row_for(decision(BUY, at[2]), frame, jr.ORIGIN_LIVE, at[2] + 300),
+        t.row_for(decision(BUY, at[3]), frame, jr.ORIGIN_LIVE, at[3] + 3),
+    ])  # fmt: skip
+    with sqlite3.connect(t.journal.path) as db:
+        db.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            (t.journal._entry_cutoff_prefix() + jr.signal_id(1, BUY, at[3]), repr(at[3] + 30.0)),
+        )
+    now = T0 + 20 * STEP
+    t.update(frame, [], now=now)
+    return t, at, now
+
+
+def test_the_e1_block_carries_the_gate_count_all_time_and_both_sides(tmp_path):
+    from backend.app import e1_prereg
+    from backend.app.core import e1rule
+
+    frame = e1_rule_frame([BUY, SELL, BUY, BUY])
+    t = shadow_tracker(tmp_path, RuleFeedSource())  # the rule's feed (pre-registration section 3)
+    assert t.journal.feed.key() == e1_prereg.RULE_FEED
+    t.update(candles([(100.0, 100.4, 99.8, 100.1)]), [], now=START)  # the observation start is written
+    at = [T0 + (3 * j + 1) * STEP for j in range(4)]  # each block's signal time (its signal candle's close)
+    on_time_buy, on_time_sell = decision(BUY, at[0]), decision(SELL, at[1])
+    late, cut = decision(BUY, at[2]), decision(BUY, at[3])
+    t.journal.record([
+        t.row_for(on_time_buy, frame, jr.ORIGIN_LIVE, at[0] + 3),
+        t.row_for(on_time_sell, frame, jr.ORIGIN_LIVE, at[1] + 60),  # exactly 60 s: still on time (strict test)
+        t.row_for(late, frame, jr.ORIGIN_LIVE, at[2] + 300),  # announced 5 min after its close
+        t.row_for(cut, frame, jr.ORIGIN_LIVE, at[3] + 3),
+    ])  # fmt: skip
+    cut_id = jr.signal_id(1, BUY, at[3])
+    with sqlite3.connect(t.journal.path) as db:  # the selective mode's entry deadline for C0 (journal.cancel_pending_entries)
+        db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (t.journal._entry_cutoff_prefix() + cut_id, repr(at[3] + 30.0)))
+        # Another feed's deadline on a row this feed does NOT cut (the on-time BUY): a feed-blind reading would cut it.
+        other = 'selective.entry_until.["other","X","M15"].' + jr.signal_id(1, BUY, at[0])
+        db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (other, "1.0"))
+    now = T0 + 20 * STEP
+    t.update(frame, [], now=now)
+    assert t.journal.entry_cut_ids() == {cut_id}  # this feed's keys only
+    rows = t.journal.shadow_rows("E1")
+    assert len(rows) == 4 and all(e1rule.e1_class(r) in e1rule.CLOSED for r in rows)  # every E1 trade closed
+    body = jr.outcomes(t.journal, "all", "all", now, 8, 0.30)
+    e1 = body["shadow"]["e1"]
+    block = e1["prereg"]
+    assert set(block) == {"name", "gate", "closed", "excluded", "state", "evaluated"}
+    assert (block["name"], block["gate"], block["closed"]) == ("2026-12-21-e1-decision", 101, 2)  # the two on-time rows
+    assert block["excluded"] == {"other_rules": 0, "sl_mismatch": 0, "tp_mismatch": 0, "entry_cut": 1, "late_decided": 1}
+    real = e1_prereg.status()
+    assert block["state"] in ("draft", "frozen", "changed") and (block["state"], block["evaluated"]) == (real["state"], real["evaluated"])
+    assert e1["stats"]["n_closed"] == 4  # the old counter still counts every counted row
+    # The period and the side asked for change the rest of the block, never the rule's counter.
+    sells = jr.outcomes(t.journal, "all", SELL, now, 8, 0.30)["shadow"]["e1"]
+    later = jr.outcomes(t.journal, "today", "all", now + 40 * 86_400, 8, 0.30)["shadow"]["e1"]
+    assert (sells["stats"]["n_closed"], later["stats"]["n_closed"]) == (1, 0)
+    assert sells["prereg"] == later["prereg"] == block
+
+
+def test_another_feed_gets_no_e1_rule_count(tmp_path):
+    """Pre-registration section 3: only binance XAUUSDT M15 enters the rule. A journal bound to another feed (twelvedata
+    XAU/USD M15, a fake source) with E1 rows after the start shows no count: closed and excluded are None."""
+    from backend.app import e1_prereg
+
+    class TwelveSource(FineSource):
+        name, symbol = "twelvedata", "XAU/USD"
+
+    for source in (TwelveSource(), FineSource()):
+        folder = tmp_path / source.name
+        folder.mkdir()
+        t, _, now = closed_e1_rows(folder, source)
+        assert t.journal.feed.key() != e1_prereg.RULE_FEED
+        e1 = jr.outcomes(t.journal, "all", "all", now, 8, 0.30)["shadow"]["e1"]
+        assert e1["stats"]["n_closed"] == 4  # the observation itself still runs on any feed
+        block = e1["prereg"]
+        assert set(block) == {"name", "gate", "closed", "excluded", "state", "evaluated"}
+        assert (block["name"], block["gate"], block["closed"], block["excluded"]) == ("2026-12-21-e1-decision", 101, None, None)
+        assert (block["state"], block["evaluated"]) == tuple(e1_prereg.status().values())
+    folder = tmp_path / "rule"
+    folder.mkdir()
+    rule, _, now = closed_e1_rows(folder)
+    assert jr.outcomes(rule.journal, "all", "all", now, 8, 0.30)["shadow"]["e1"]["prereg"]["closed"] == 2  # the same rows
+
+
+def test_a_counted_e1_row_the_rule_cannot_read_leaves_the_line_out_never_the_route(tmp_path, caplog):
+    """A closed E1 outcome whose exit reason is not tp, sl or time (a hand edit, a future writer bug) makes
+    core.e1rule raise BadRow; the block drops its ``prereg`` line, the rest of /api/outcomes still answers."""
+    t, at, now = closed_e1_rows(tmp_path)
+    assert "prereg" in jr.outcomes(t.journal, "all", "all", now, 8, 0.30)["shadow"]["e1"]
+    with sqlite3.connect(t.journal.path) as db:  # test-only connection to the tmp_path journal
+        changed = db.execute(
+            "UPDATE shadow_outcomes SET exit_reason = 'manual' WHERE variant = 'E1' AND id = ?", (jr.signal_id(1, BUY, at[0]),)
+        ).rowcount
+    assert changed == 1
+    with caplog.at_level("WARNING", logger="tradepilot.journal"):
+        body = jr.outcomes(t.journal, "all", "all", now, 8, 0.30)
+    e1 = body["shadow"]["e1"]
+    assert "prereg" not in e1 and e1["stats"]["n_closed"] == 4 and body["stats"]["total"] == 4
+    assert any("E1 rule's counter" in r.getMessage() for r in caplog.records)
 
 
 # --- never announced -----------------------------------------------------------------------------------------
@@ -339,8 +469,13 @@ def test_a_schema_1_file_migrates_in_one_step_with_one_backup(tmp_path):
         assert db.execute("PRAGMA user_version").fetchone()[0] == jr.SCHEMA_VERSION
 
 
-def test_api_outcomes_carries_the_shadow_block_and_api_state_never_does(site):
+@pytest.mark.parametrize("rule_feed", [True, False], ids=["rule_feed", "other_feed"])
+def test_api_outcomes_carries_the_shadow_block_and_api_state_never_does(site, monkeypatch, rule_feed):
+    if rule_feed:  # the source the app binds its journal to: binance XAUUSDT M15 (e1_prereg.RULE_FEED)
+        monkeypatch.setattr(FakeSource, "name", "binance")
+        monkeypatch.setattr(FakeSource, "symbol", "XAUUSDT")
     s = site()
+    assert (s.app.state.journal.feed.key() == ("binance", "XAUUSDT", "M15")) is rule_feed
     s.load()
     journal: jr.Journal = s.app.state.journal
     wait_for(lambda: journal.shadow_started_at("E1") is not None)  # the tracker ran on its own thread
@@ -352,6 +487,20 @@ def test_api_outcomes_carries_the_shadow_block_and_api_state_never_does(site):
         assert isinstance(e1["started_at"], float)
         assert set(e1["stats"]) == set(body["stats"]) == set(e1["main_stats_same_signals"])
         assert e1["stats"]["total"] == e1["main_stats_same_signals"]["total"]
+        block = e1["prereg"]  # the E1 decision rule's counter (2026-12-21)
+        assert set(block) == {"name", "gate", "closed", "excluded", "state", "evaluated"}
+        assert (block["name"], block["gate"]) == ("2026-12-21-e1-decision", 101)
+        if rule_feed:
+            assert isinstance(block["closed"], int) and not isinstance(block["closed"], bool) and block["closed"] >= 0
+            assert set(block["excluded"]) == {"other_rules", "sl_mismatch", "tp_mismatch", "entry_cut", "late_decided"}
+            assert all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in block["excluded"].values())
+        else:  # another feed never enters the rule (pre-registration section 3): no count, the page shows no line
+            assert block["closed"] is None and block["excluded"] is None
+        assert block["state"] in ("draft", "frozen", "changed")  # the real docs/prereg folder
+        evaluated = block["evaluated"]
+        assert evaluated is None or (
+            evaluated["state"] in ("evaluated", "running") and set(evaluated) == {"state", "passed", "cut"}
+        )
     # ("shadow" alone is also the news filter's mode name, so the E1 block's own keys are looked for.)
     for text in (member.get("/api/state").text, member.get("/api/stats").text):
         assert not any(mark in text for mark in E1_MARKS)

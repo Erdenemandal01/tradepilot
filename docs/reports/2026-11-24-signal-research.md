@@ -17,6 +17,10 @@ financial advice. Past results do not prove future profit.
 - E1 (target moved further: TP 3.0 x ATR, SL 1.5 x ATR) had the highest out-of-sample average of the
   three finalists (+0.1005 R per trade at 0.30). This is a post-hoc observation, not a pre-registered
   test: under the pre-registered in-sample objective COMBO1 ranked first and E1 third. It still FAILS.
+  (Note added 2026-12-21: E1 has been observed in shadow since 2026-11-25. Its decision rule was
+  pre-registered and frozen on 2026-12-21, after the data were seen, in docs/prereg/2026-12-21-e1-decision.*:
+  one offline evaluation at 101 closed on-time E1 trades; on the on-time sample then, 86 closed pairs,
+  E1 -0.047 R and E1 - C0 0.000 R at 0.30, and a pass was out of reach.)
 - Repeat control (no re-entry after a stop until the swing changes, cooldowns, one entry per leg),
   H1 structure agreement (F1/F2), London/New York hours only, volatility filters, a pullback limit
   entry, tighter exits and an H1 version of the rule did not improve the in-sample result.
@@ -27,6 +31,9 @@ financial advice. Past results do not prove future profit.
 - Recommendation from the numbers: keep the current live rule labelled experimental; do not switch to
   any finalist on this evidence. If the owner wants E1 tried, the honest way is to log it in shadow
   (side by side, no announcements) during Phase 10 observation and decide after new data.
+  (Note added 2026-12-21: done as described; the decision follows the frozen rule
+  docs/prereg/2026-12-21-e1-decision.md, run once by backend/scripts/evaluate_e1.py. NOT PASSED there means
+  "no edge shown", not "E1 is worse".)
 
 ## Method (pre-registered)
 

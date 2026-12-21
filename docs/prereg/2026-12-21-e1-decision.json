@@ -1,0 +1,68 @@
+{
+  "name": "2026-12-21-e1-decision",
+  "title": "E1 (TP 3.0 x ATR, SL 1.5 x ATR) in shadow: the decision rule",
+  "written": "2026-12-21, after 94 closed E1 trades had been seen (md section 11)",
+  "label": "Simulation on the price feed's candles; not the owner's trades, not broker fills, not financial advice",
+  "announced": false,
+  "live_rule_changes": "none; any change is the owner's decision",
+  "variant": {"name": "E1", "tp_atr": 3.0, "sl_atr": 1.5, "code": "backend/app/core/shadow.py E1, checked by value"},
+  "code": {"module": "backend/app/core/e1rule.py", "e1rule_py_sha256": "ccb98e662f56bcee9c181fe0ded510f89bdebfacd1c2cfb90552b6eeab4be42f"},
+  "hypothesis": {
+    "tested": "in the evaluated rows, E1's mean net R per closed trade is above 0 and above C0's on the same signals at $0.30",
+    "null": "E1 at or below 0, or E1 minus C0 at or below 0"
+  },
+  "sample": {
+    "counted": "feed's live rows with decided_at >= meta shadow.E1.started_at and atr > 0 (Journal._shadow_select)",
+    "meta_start_key": "shadow.E1.started_at",
+    "feed": "the server's one feed",
+    "rules_version": 1,
+    "on_time_seconds": 60,
+    "excluded_in_order": ["other_rules", "sl_mismatch", "tp_mismatch", "entry_cut", "late_decided"],
+    "tolerance_relative": 1e-6,
+    "entry_cut_meta_prefix": "selective.entry_until.<feed json>.",
+    "c0_filter_changes": "pooled (2026-12-13 commit 3fe75da; 2026-12-17 market-hours calendar)"
+  },
+  "outcomes": {
+    "classes": {"tp": "exit_reason tp", "sl": "exit_reason sl", "expired": "exit_reason time", "no_entry": "state no_entry",
+                "open": "open, pending_entry or not worked out", "ambiguous": "state uncertain"},
+    "closed": "tp + sl + expired",
+    "net_r_at_cost": "gross_r - c / |fill_price - stop_loss|; stored net_r not used; a closed trade without R or exit_time is refused",
+    "costs_usd_round_trip": {"primary": 0.3, "stress": 0.6},
+    "never_in_r": ["ambiguous", "open", "no_entry"]
+  },
+  "gate": {
+    "min_closed_e1": 101,
+    "order": "decided_at, then signal_time, then id",
+    "evaluated_rows": "sample rows in that order up to and including the row of the 101st closed E1 trade",
+    "final_first": "refused while any evaluated row has an E1 or C0 outcome that is not worked out, pending_entry or open",
+    "retry_pending": "uncertain rows with a retry reason count as ambiguous and are named with their age"
+  },
+  "statistics": {
+    "clusters": "UTC days of signal_time with >= 1 E1 row (evaluated row with a closed E1 trade), ascending",
+    "draw": "numpy.random.default_rng(20261221).integers(0, days, size=(10000, days))",
+    "resamples": 10000,
+    "seed": 20261221,
+    "confidence": 0.95,
+    "interval": "numpy.percentile 2.5 and 97.5 of finite resample values",
+    "e1": "sum E1 net R / E1 rows",
+    "diff": "sum over pairs (both closed) of (E1 - C0) / pairs; resample without a pair left out",
+    "c0_same": "sum over pairs of C0 net R / pairs (descriptive)",
+    "stress": "the same at 0.60 with the same draw"
+  },
+  "pass_rule": {"cost": 0.3, "rule": "lower bound of E1 mean > 0 AND lower bound of E1 - C0 > 0", "stress_in_rule": false},
+  "consequences": {
+    "not_passed": "no edge shown (not evidence that E1 is worse); E1 question closed; no subset reopens it; observation stops by a later separate change that keeps a result block on the page (stored rows kept)",
+    "passed": "evidence in this sample only; nothing announced changes; a new C0 TP is a new rules_version (ends S1), the owner's decision"
+  },
+  "evaluation": {"script": "backend/scripts/evaluate_e1.py", "guard": "docs/prereg/2026-12-21-e1-decision.evaluated",
+                 "reports": "docs/reports/<date>-e1-decision.md and -mn.md", "runs": 1},
+  "seen_before_freeze": {
+    "as_of": "2026-12-21 12:57:58 UTC (last decision 12:48:23 UTC; last counted row decided 07:30:04 UTC)",
+    "all_counted": {"rows": 95, "e1_closed": 94, "e1_tp": 30, "e1_sl": 64, "e1_mean_net_r_030": -0.066, "c0_mean_net_r_030": -0.017},
+    "on_time": {"rows": 87, "closed": 86, "e1_mean": -0.047, "c0_mean_pairs": -0.047, "diff": 0.0, "days": 14,
+                "e1_interval": [-0.667, 0.671], "diff_interval": [-0.323, 0.306]},
+    "audit_2026_12_16": "67 closed (12 tp / 55 sl) at about -0.49",
+    "best_case_all_15_win": {"e1_lower": [-0.52, -0.29], "diff_lower": [-0.24, -0.17]},
+    "pass_reachable": false
+  }
+}

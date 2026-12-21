@@ -47,7 +47,9 @@ kept in ``shadow_outcomes``. The observation start is written once into
 ``meta`` when the tracker first runs and never moved, so earlier signals are
 never back-filled; replayed and late rows never count. A shadow outcome is
 never announced: no card, no notification, no email, no chart marker; it is
-only read by GET /api/outcomes ("shadow").
+only read by GET /api/outcomes ("shadow"). E1's block also counts toward its
+pre-registered decision rule (``e1_block``; docs/prereg/2026-12-21-e1-decision.*),
+evaluated once offline by backend/scripts/evaluate_e1.py, never by the server.
 
 Grades (schema 4, Phase 8): every row carries the A / B / C grade of its signal, the reason and
 the digest it was graded with (``grade``, ``grade_reason``, ``digest_id``, ``graded_at`` = the decision
@@ -84,6 +86,17 @@ close is simulated with ``entry_from`` = its decision time (stored in its diagno
 that traded before the signal was announced fills it. Rows written before schema 5 keep the old
 rule (not rewritten); the E1 shadow outcome is computed exactly as before.
 
+Extra outcome measures (``core/realistic.py``, «Илүү бодит нөхцөлөөр тооцвол», 2026-12-21; never announced): the
+same signal simulated with the order working only from 120 s after its decision (``react120``), on broker hours
+(``hours``: ``core.sessions.calendar_closed``) and both, from the archived candles (``position_candles``), each kept
+in ``realistic_outcomes`` and shown beside the stored outcome, paired with it, each origin apart, never in place of
+it. Its own M1 candles go to ``realistic_fine_candles``; both tables are created when missing, without a schema bump
+(``user_version`` stays 6, an older build ignores them). The tracker works them out last in each update, only when
+switched on (``Tracker(realistic=True)``), with its own M1 budget, back-off and pause: it reads main's M1 candles and
+pause, and never writes ``fine_candles``, ``fine_windows`` or the main M1 state, so no main or E1 outcome, no
+``outcome_at`` and no chart position moves because of it. S1, E1, chart positions and the existing statistics never
+read these tables; GET /api/outcomes shows them as ``realistic``.
+
 Email: a live row keeps whether its signal email went out (``email_status``:
 ``sent`` only after the SMTP server accepted it, ``failed`` with a short
 reason that names no address or password, ``pending`` while on its way,
@@ -116,9 +129,14 @@ from typing import Any, Callable, Iterable
 
 import pandas as pd
 
+from backend.app import e1_prereg
+from backend.app.core import e1rule as er
 from backend.app.core import filters as fl
+from backend.app.core import outcome_record as orc
 from backend.app.core import quality as qa
+from backend.app.core import realistic as rz
 from backend.app.core import serial_positions
+from backend.app.core import sessions
 from backend.app.core import shadow as shd
 from backend.app.core import simulate as sim
 from backend.app.core import swing as sw
@@ -284,6 +302,36 @@ CREATE TABLE position_candles (
     time INTEGER NOT NULL, open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
     PRIMARY KEY (source, source_symbol, timeframe, time)
 ) WITHOUT ROWID"""
+# The extra outcome measures (core/realistic.py): two tables created when missing, no schema bump (see _conn).
+REALISTIC_FINE_PER_UPDATE = 3  # the measures' own M1 requests at most per update (main's budget is apart)
+# Archived candles from a signal's time handed to a measure: the worst 96-open-candle span of 2020-2035 on the
+# calendar is 4.22 days (the longest closure is 305 candles = 76.25 h).
+REALISTIC_SPAN = 10 * 86_400
+REALISTIC_BACKOFF_KEPT = 10_000  # failed M1 windows of the measures remembered in memory at most
+REALISTIC_NOTE = (
+    "additional measures beside the stored outcome (fill from the close); never replace it, never "
+    "announced; each origin apart; descriptive, not a test"
+)
+_REALISTIC_TABLE = """CREATE TABLE IF NOT EXISTS realistic_outcomes (
+    source TEXT NOT NULL, source_symbol TEXT NOT NULL, timeframe TEXT NOT NULL, id TEXT NOT NULL,
+    measure TEXT NOT NULL, version INTEGER NOT NULL, entry_from INTEGER,
+    state TEXT, fill_price REAL, fill_time INTEGER, stop_loss REAL, take_profit REAL, exit_price REAL,
+    exit_time INTEGER, exit_reason TEXT, gross_r REAL, net_r REAL, costs REAL, resolved_by TEXT,
+    uncertain_reason TEXT, uncertain_time INTEGER, closed_candles_held INTEGER, cost_usd REAL, outcome_at REAL,
+    PRIMARY KEY (source, source_symbol, timeframe, id, measure)) WITHOUT ROWID"""
+_REALISTIC_FINE_TABLE = """CREATE TABLE IF NOT EXISTS realistic_fine_candles (
+    source TEXT NOT NULL, source_symbol TEXT NOT NULL, feed_timeframe TEXT NOT NULL, time INTEGER NOT NULL,
+    open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+    PRIMARY KEY (source, source_symbol, feed_timeframe, time)) WITHOUT ROWID"""
+_REALISTIC_TABLES = (("realistic_outcomes", _REALISTIC_TABLE), ("realistic_fine_candles", _REALISTIC_FINE_TABLE))
+# What's stored of one measure (besides its key): its version and order start, the outcome columns as the main
+# outcome's, the closed candles a broker-hours trade waited through (None for react120), the cost and the moment.
+REALISTIC_COLUMNS = ("version", "entry_from", *OUTCOME_COLUMNS, "closed_candles_held", "cost_usd", "outcome_at")
+# What's shown of one measure per row (GET /api/outcomes rows[i].realistic), priced at the answer's cost.
+REALISTIC_API_COLUMNS = (
+    "state", "entry_from", "fill_price", "fill_time", "exit_price", "exit_time", "exit_reason", "net_r", "resolved_by",
+    "uncertain_reason", "uncertain_time", "closed_candles_held",
+)  # fmt: skip
 # What ``core.quality.diagnostics`` gives, by column (everything else is the journal's own).
 _FROM_QUALITY = (
     "diag_version", "context_complete", "incomplete_reason", "swing_def", "swing_time", "swing_price", "swing_since",
@@ -446,6 +494,16 @@ def migrate(db: sqlite3.Connection, path: Path, feed: Feed, clock: Callable[[], 
     return copy
 
 
+def add_realistic_tables(db: sqlite3.Connection) -> bool:
+    """The extra measures' two tables, created in one transaction when ``sqlite_master`` lacks one (no schema bump:
+    an older build ignores them). A file that has both gets no write. True when something was created."""
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    missing = [(sql, ()) for name, sql in _REALISTIC_TABLES if name not in tables]
+    if missing:
+        _transaction(db, missing)
+    return bool(missing)
+
+
 
 def signal_id(rules_version: int, side: str, signal_time: int) -> str:
     """The same id as ``compare_rules.signal_id``: ``r<rules_version>-<side>-<signal_time>``."""
@@ -500,6 +558,16 @@ class Journal:
     def _entry_cutoff_prefix(self) -> str:
         return "selective.entry_until." + json.dumps(self._key(), separators=(",", ":")) + "."
 
+    def entry_cut_ids(self) -> set[str]:
+        """Ids of this feed's rows whose main (C0) outcome has an entry deadline: a meta key
+        ``_entry_cutoff_prefix() + id``, written when the selective mode cancels a waiting order."""
+        prefix = self._entry_cutoff_prefix()
+        with self._lock:
+            found = self._conn().execute(
+                "SELECT key FROM meta WHERE substr(key, 1, ?) = ?", (len(prefix), prefix)
+            ).fetchall()
+        return {row[0][len(prefix):] for row in found}
+
     def cancel_pending_entries(self, at: float) -> None:
         """Persist the first strict-mode cancellation of each legacy reservation on this feed."""
         with self._lock:
@@ -517,6 +585,7 @@ class Journal:
             db.row_factory = sqlite3.Row
             try:
                 self.backup = migrate(db, self.path, Feed(*key))
+                add_realistic_tables(db)  # the extra measures' tables, only when missing (no schema bump)
             except BaseException:
                 db.close()
                 raise
@@ -939,6 +1008,17 @@ class Journal:
             self._positions_cache = (version, body)
             return body
 
+    def position_bars(self, before: int) -> pd.DataFrame:
+        """This feed's archived M15 candles (``position_candles``) that open before the M15 candle holding
+        ``before``, oldest first: columns time, open, high, low, close, as ``positions`` reads them (GET
+        /api/outcomes/record proves an uncertain row's slot free on them)."""
+        with self._lock:
+            found = self._conn().execute(
+                f"SELECT time, open, high, low, close FROM position_candles WHERE {FEED_KEY} AND time < ? ORDER BY time",
+                (*self._key(), int(before) // sim.BAR_SECONDS * sim.BAR_SECONDS),
+            ).fetchall()
+        return pd.DataFrame.from_records([tuple(row) for row in found], columns=["time", "open", "high", "low", "close"])
+
     def grades(self, row_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
         """The stored grade of each of these rows that exists: {id: {grade, reason, digest_id, graded_at}}."""
         wanted = list(dict.fromkeys(row_ids))
@@ -1147,6 +1227,114 @@ class Journal:
         with self._lock:
             self._conn().execute(f"DELETE FROM fine_windows WHERE {FINE_KEY} AND start = ?", (*self._key(), int(start)))
 
+    # --- extra outcome measures (core/realistic.py; never announced, never read by S1, E1 or positions) ------------
+
+    def archive_start(self) -> int | None:
+        """The open time of this feed's first archived M15 candle (``position_candles``), or None without any."""
+        with self._lock:
+            row = self._conn().execute(f"SELECT MIN(time) FROM position_candles WHERE {FEED_KEY}", self._key()).fetchone()
+        return None if row is None or row[0] is None else int(row[0])
+
+    def archive_candles(self) -> pd.DataFrame:
+        """This feed's archived M15 candles, oldest first: time, open, high, low, close, ``closed`` = True."""
+        with self._lock:
+            found = self._conn().execute(
+                f"SELECT time, open, high, low, close FROM position_candles WHERE {FEED_KEY} ORDER BY time", self._key()
+            ).fetchall()
+        frame = pd.DataFrame([tuple(row) for row in found], columns=["time", "open", "high", "low", "close"])
+        frame = frame.astype({"time": "int64", "open": "float64", "high": "float64", "low": "float64", "close": "float64"})
+        frame["closed"] = True
+        return frame
+
+    def realistic_candidates(self, since: int) -> list[dict[str, Any]]:
+        """This feed's live, late and replay rows from ``since`` on, each with ``entry_from`` (its diagnostics) and
+        ``entry_until`` (as ``unsettled``): live first, then late, then replay, each newest first."""
+        with self._lock:
+            src, sym, tf = self._key()
+            found = self._conn().execute(
+                "SELECT s.*, d.entry_from, CAST(m.value AS REAL) AS entry_until FROM signals s LEFT JOIN signal_diagnostics d "
+                "ON d.source = s.source AND d.source_symbol = s.source_symbol AND d.timeframe = s.timeframe AND d.id = s.id "
+                "LEFT JOIN meta m ON m.key = ? || s.id "
+                "WHERE s.source = ? AND s.source_symbol = ? AND s.timeframe = ? AND s.signal_time >= ? "
+                "AND s.origin IN (?, ?, ?) "
+                "ORDER BY CASE s.origin WHEN ? THEN 0 WHEN ? THEN 1 ELSE 2 END, s.signal_time DESC, s.id DESC",
+                (self._entry_cutoff_prefix(), src, sym, tf, int(since), ORIGIN_LIVE, ORIGIN_LATE, ORIGIN_REPLAY,
+                 ORIGIN_LIVE, ORIGIN_LATE),
+            ).fetchall()  # fmt: skip
+        return [dict(row) for row in found]
+
+    def realistic_outcomes(self) -> dict[str, dict[str, dict[str, Any]]]:
+        """Every stored measure of this feed: ``{id: {measure: {REALISTIC_COLUMNS}}}``."""
+        with self._lock:
+            found = self._conn().execute(
+                f"SELECT id, measure, {', '.join(REALISTIC_COLUMNS)} FROM realistic_outcomes WHERE {FEED_KEY}", self._key()
+            ).fetchall()
+        stored: dict[str, dict[str, dict[str, Any]]] = {}
+        for row in found:
+            stored.setdefault(row["id"], {})[row["measure"]] = {name: row[name] for name in REALISTIC_COLUMNS}
+        return stored
+
+    def save_realistic(self, row_id: str, found: rz.MeasureOutcome, cost_usd: float, at: float) -> None:
+        """Write (or replace) one signal's measure, as of ``rz.MEASURE_VERSION``."""
+        self.save_realistic_many([(row_id, found, cost_usd, at)])
+
+    def save_realistic_many(self, items: Iterable[tuple[str, rz.MeasureOutcome, float, float]]) -> int:
+        """``save_realistic`` for many measures (``(row_id, found, cost_usd, at)``) in one transaction (a first pass
+        writes about 1,200 of them: one commit each would take a minute). Returns how many were written."""
+        columns = ("source", "source_symbol", "timeframe", "id", "measure", *REALISTIC_COLUMNS)
+        sql = f"INSERT OR REPLACE INTO realistic_outcomes ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})"
+        with self._lock:
+            key = self._key()
+            values = []
+            for row_id, found, cost_usd, at in items:
+                data = found.result.to_dict()
+                values.append((
+                    *key, row_id, found.measure, rz.MEASURE_VERSION, None if found.entry_from is None else int(found.entry_from),
+                    *(data.get(n) for n in OUTCOME_COLUMNS),
+                    None if found.closed_candles_held is None else int(found.closed_candles_held), float(cost_usd), float(at),
+                ))  # fmt: skip
+            if not values:
+                return 0
+            db = self._conn()
+            db.execute("BEGIN")
+            try:
+                db.executemany(sql, values)
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+            return len(values)
+
+    def realistic_fine(self, start: int, end: int) -> pd.DataFrame:
+        """The measures' own M1 candles in ``[start, end)`` (``realistic_fine_candles``), ``closed`` = True."""
+        with self._lock:
+            found = self._conn().execute(
+                f"SELECT time, open, high, low, close FROM realistic_fine_candles WHERE {FINE_KEY} "
+                "AND time >= ? AND time < ? ORDER BY time",
+                (*self._key(), int(start), int(end)),
+            ).fetchall()
+        frame = pd.DataFrame([tuple(row) for row in found], columns=["time", "open", "high", "low", "close"])
+        frame["closed"] = True
+        return frame
+
+    def save_realistic_fine(self, frame: pd.DataFrame) -> None:
+        """Keep M1 candles fetched for the measures (never main's ``fine_candles``)."""
+        with self._lock:
+            key = self._key()
+            rows = [(*key, int(r.time), float(r.open), float(r.high), float(r.low), float(r.close)) for r in frame.itertuples()]
+            db = self._conn()
+            db.execute("BEGIN")
+            try:
+                db.executemany(
+                    "INSERT OR REPLACE INTO realistic_fine_candles (source, source_symbol, feed_timeframe, time, open, "
+                    "high, low, close) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    rows,
+                )
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+
 
 @dataclass
 class _FineState:
@@ -1172,6 +1360,8 @@ class Tracker:
         shadow_variants: tuple[shd.ShadowVariant, ...] = shd.VARIANTS,
         grader: Callable[[str, float], Any] | None = None,
         selective_only: bool = False,
+        realistic: bool = False,
+        realistic_closed: Callable[[float], bool] = sessions.calendar_closed,
     ) -> None:
         if not math.isfinite(cost_usd) or cost_usd < 0:
             raise ValueError("outcome_cost_usd must be a finite, non-negative amount")
@@ -1206,6 +1396,13 @@ class Tracker:
         self._gaps: list[int] = []
         self._backfilled = False
         self._evaluated = False
+        # The extra outcome measures (core/realistic.py), off unless asked for: worked out last in each update on the
+        # archived candles, with their own M1 state, budget and in-memory back-off ({window start: (tries, next try)});
+        # main's M1 state is read (its pause, its last request), never written. ``realistic_closed`` is the calendar.
+        self.realistic = bool(realistic)
+        self._realistic_closed = realistic_closed
+        self._realistic_fine = _FineState()
+        self._realistic_backoff: dict[int, tuple[int, float]] = {}
         journal.bind(Feed(source.name, source.symbol, timeframe))
 
     # --- writing ---------------------------------------------------------------------------
@@ -1455,6 +1652,11 @@ class Tracker:
                 self._freeze_evaluation()
             except Exception:  # noqa: BLE001 - tried again on the next update
                 log.exception("journal: the S1 evaluation could not be frozen")
+            if self.realistic:  # last: nothing above waits for it or reads what it writes
+                try:
+                    self._settle_realistic(now)
+                except Exception:  # noqa: BLE001 - an extra measure never costs an update; tried again on the next one
+                    log.exception("journal: the extra outcome measures could not be worked out")
 
     def _record(self, frame: pd.DataFrame, sent: list[tuple[Any, ...]], now: float) -> None:
         """Write one batch. Diagnostics are worked out only for ids not in the file yet (an existing row keeps
@@ -1589,6 +1791,106 @@ class Tracker:
         self.journal.save_fine(closed)
         self.journal.fine_done(start)
         return closed.reset_index(drop=True)
+
+    # --- extra outcome measures (core/realistic.py; never announced) ------------------------------------------------
+
+    def _settle_realistic(self, now: float) -> None:
+        """Work out the extra measures still due (``realistic_due``) of the rows from the first archived candle on,
+        live first, then late, then replay, each newest first (they get the M1 budget first), on the archived
+        candles closed by ``now``. A measure is written only when it is new or differs from the stored one; the
+        writes of one update go in one transaction at its end (also when a later row failed)."""
+        archive = self.journal.archive_candles()
+        archive = archive[archive["time"] + sim.BAR_SECONDS <= now].reset_index(drop=True)
+        if archive.empty:
+            return
+        stored = self.journal.realistic_outcomes()
+        budget = [REALISTIC_FINE_PER_UPDATE]
+        lookup = self._realistic_lookup(budget)
+        changed: list[tuple[str, rz.MeasureOutcome, float, float]] = []
+        try:
+            for row in self.journal.realistic_candidates(int(archive["time"].iloc[0])):
+                kept = stored.get(row["id"], {})
+                todo = [measure for measure in rz.MEASURES if realistic_due(kept.get(measure))]
+                if not todo:
+                    continue
+                span = realistic_span(archive, int(row["signal_time"]))
+                for measure in todo:
+                    try:
+                        found = realistic_measure(
+                            measure, row, span, self._costs, closed=self._realistic_closed, fine=lookup, now=int(now)
+                        )
+                    except ValueError as error:
+                        log.warning("journal: the %s measure of %s not worked out: %s", measure, row["id"], error)
+                        continue
+                    if _realistic_changed(kept.get(measure), found):
+                        changed.append((row["id"], found, self.cost_usd, self._clock()))
+        finally:
+            self.journal.save_realistic_many(changed)
+
+    def _realistic_lookup(self, budget: list[int]) -> sim.FineLookup:
+        """M1 candles for the measures: main's kept ones (read only), else the measures' own, else one request of the
+        measures' own (``_fetch_realistic_fine``)."""
+        def fine(start: int, end: int) -> pd.DataFrame | None:
+            whole = (end - start) // sim.FINE_SECONDS
+            kept = self.journal.fine_candles(start, end)
+            if len(kept) == whole:
+                return kept
+            own = self.journal.realistic_fine(start, end)
+            if len(own) == whole:
+                return own
+            return self._fetch_realistic_fine(start, end, budget)
+
+        return fine
+
+    def _fetch_realistic_fine(self, start: int, end: int, budget: list[int]) -> pd.DataFrame | None:
+        """``_fetch_fine`` for the measures, never touching main's tables or state: nothing is asked while main or the
+        measures are paused or unsupported, past the budget, or before the window's own next try (in memory); the
+        spacing counts from main's last request too. A failure backs off (5 min doubling to 6 h), a refusal pauses
+        the measures only; a full window is kept in ``realistic_fine_candles``."""
+        main, own = self._fine, self._realistic_fine
+        now = self._timer()
+        if main.unsupported or own.unsupported or now < main.blocked_until or now < own.blocked_until or budget[0] <= 0:
+            return None
+        window = self._realistic_backoff.get(int(start))
+        wall = self._clock()
+        if window is not None and wall < window[1]:
+            return None  # failed before; its next try is not due yet
+        wait = max(main.last_request, own.last_request) + self._fine_spacing - now
+        if wait > 0:
+            self._sleep(wait)
+        budget[0] -= 1
+        own.last_request = self._timer()
+        try:
+            frame = self._source.fetch_range(FINE_TIMEFRAME, start, end)
+        except NotImplementedError:
+            own.unsupported = True
+            return None
+        except Exception as error:  # noqa: BLE001 - whatever went wrong, the window is tried again later
+            if not isinstance(error, DataSourceError):
+                log.warning("journal: an M1 request of the extra measures failed: %s", type(error).__name__)
+                error = DataSourceError(type(error).__name__)
+            self._realistic_failed(int(start), window, wall)
+            if error.status in REFUSED:
+                pause = error.retry_after if error.retry_after and math.isfinite(error.retry_after) and error.retry_after > 0 else REFUSED_WAIT
+                own.blocked_until = self._timer() + min(float(pause), 3600.0)
+                log.warning("journal: the source refused an M1 request of the extra measures (HTTP %s); none for %.0f s",
+                            error.status, pause)  # fmt: skip
+            return None
+        closed = frame[frame["closed"].astype(bool)] if "closed" in frame.columns else frame
+        closed = closed[(closed["time"] >= start) & (closed["time"] < end)]
+        if len(closed) != (end - start) // sim.FINE_SECONDS:
+            self._realistic_failed(int(start), window, wall)
+            return closed if len(closed) else None  # the measure says fine_incomplete; tried again later
+        self.journal.save_realistic_fine(closed)
+        self._realistic_backoff.pop(int(start), None)
+        return closed.reset_index(drop=True)
+
+    def _realistic_failed(self, start: int, window: tuple[int, float] | None, wall: float) -> None:
+        tries = (window[0] if window else 0) + 1
+        self._realistic_backoff.pop(start, None)  # re-inserted last: the oldest failure is dropped first
+        self._realistic_backoff[start] = (tries, wall + min(FINE_RETRY_FIRST * 2 ** (tries - 1), FINE_RETRY_MAX))
+        while len(self._realistic_backoff) > REALISTIC_BACKOFF_KEPT:
+            self._realistic_backoff.pop(next(iter(self._realistic_backoff)))
 
 
 class Worker:
@@ -1787,6 +2089,7 @@ def outcomes(
     include_shadow: bool = True,
     limit: int | None = None,
     before: tuple[int, str] | None = None,
+    include_realistic: bool = True,
 ) -> dict[str, Any]:
     """The body of GET /api/outcomes. ``origin``: ``announced`` (the signals this server announced) or ``all``.
 
@@ -1797,7 +2100,11 @@ def outcomes(
     rows just older than the ``before`` cursor (``(signal_time, id)``, see ``parse_cursor``);
     ``next_before`` names the last row of a page when older rows remain, else None.
 
-    ``shadow`` (``shadow_body``) always counts announced signals only, whatever ``origin`` says."""
+    ``shadow`` (``shadow_body``) always counts announced signals only, whatever ``origin`` says.
+
+    ``realistic`` (``realistic_body``; with ``include_realistic``, additive, 2026-12-21) holds the extra measures of
+    every row of the period and side, each origin apart, paired with the stored outcome; each row of the page then
+    also carries its own measures (``realistic_api``). The stored outcome and every count above are unchanged."""
     if period not in PERIODS or side not in SIDES or origin not in ORIGIN_FILTERS:
         raise ValueError("bad period, side or origin")
     if limit is not None and not 1 <= int(limit) <= PAGE_LIMIT_MAX:
@@ -1834,6 +2141,14 @@ def outcomes(
         newest_first = [row for row in newest_first if (int(row["signal_time"]), row["id"]) < (at, row_id)]
     page = newest_first if limit is None else newest_first[: int(limit)]
     more = limit is not None and len(newest_first) > len(page)
+    shown = [api_row(row, cost_usd) for row in page]
+    realistic: dict[str, Any] = {}
+    if include_realistic:
+        stored = journal.realistic_outcomes()
+        shown = [{**item, "realistic": realistic_api(stored.get(row["id"]), row, cost_usd)} for item, row in zip(shown, page)]
+        realistic["realistic"] = realistic_body(
+            every, start, end, SIDES[side], cost_usd, results, stored, journal.late_fill_ids(), journal.archive_start()
+        )
     return {
         "label": "simulation",
         "cost": {"usd": cost_usd, "label": COST_LABEL},
@@ -1846,10 +2161,11 @@ def outcomes(
         "stats_by_origin": by_origin,
         "stats_by_origin_side": by_origin_side,
         "rows_total": len(found),  # every row of the filter, whatever page this is
-        "rows": [api_row(row, cost_usd) for row in page],
+        "rows": shown,
         "next_before": cursor_of(page[-1]) if more and page else None,
         "reference_label": REFERENCE_LABEL,
         **({"shadow": shadow_body(journal, start, end, SIDES[side], cost_usd)} if include_shadow else {}),
+        **realistic,
     }
 
 
@@ -1862,6 +2178,28 @@ def shadow_row(row: dict[str, Any]) -> dict[str, Any]:
 
 
 SHADOW_NOTE = "observed only, never announced; announced signals decided at or after started_at"
+
+
+def e1_block(journal: Journal) -> dict[str, Any]:
+    """The E1 decision rule's counter (``shadow.e1.prereg``; docs/prereg/2026-12-21-e1-decision.md): over all of
+    E1's counted rows, all time and both sides (never the period or side asked for), the closed E1 trades of the
+    on-time sample (``core.e1rule.split``) against the gate, the kept-out rows by reason, and the pre-registration's
+    state (``e1_prereg.status``: draft / frozen / changed, and the one evaluation's guard). Counts only.
+
+    Only the rule's feed (``e1_prereg.RULE_FEED``, binance XAUUSDT M15; pre-registration section 3) is counted: for
+    another feed ``closed`` and ``excluded`` are None (its rows never enter the rule, and the page shows no line)."""
+    if journal.feed is None or journal.feed.key() != e1_prereg.RULE_FEED:
+        return {"name": er.PREREG_NAME, "gate": er.GATE, "closed": None, "excluded": None, **e1_prereg.status()}
+    cut = journal.entry_cut_ids()
+    rows = [{**row, "entry_cut": True if row["id"] in cut else None} for row in journal.shadow_rows(er.VARIANT)]
+    sample, counts = er.split(rows)
+    return {
+        "name": er.PREREG_NAME,
+        "gate": er.GATE,
+        "closed": er.closed_count(sample),
+        "excluded": counts,
+        **e1_prereg.status(),
+    }
 
 
 def shadow_body(
@@ -1880,7 +2218,11 @@ def shadow_body(
     while its shadow outcome keeps the next-open fill (E1 is tracked exactly as before). ``late_fill_rows``
     counts the signals of the block where the two fill rules differ, and ``same_fill`` compares the variant
     with the live rule on the other signals only (like for like); ``stats`` and ``main_stats_same_signals``
-    stay over every counted signal."""
+    stay over every counted signal.
+
+    E1's block also carries ``prereg`` (``e1_block``, 2026-12-21): the pre-registered decision rule's count of closed
+    E1 trades in the on-time sample against its gate of 101, all time and both sides, whatever period and side the
+    rest of the block is for; it never changes the figures above."""
     def summary(rows: list[dict[str, Any]], shadow: bool) -> dict[str, Any]:
         results = [priced(shadow_row(row) if shadow else row, cost_usd) for row in rows]
         return sim.summarize(results, start=start, end=end, side=side).to_dict()
@@ -1904,11 +2246,204 @@ def shadow_body(
             "late_fill_rows": len(found) - len(same),
             "same_fill": {"rows": len(same), "stats": summary(same, True), "main_stats_same_signals": summary(same, False)},
         }
+        if variant.name == er.VARIANT:
+            try:
+                body[variant.name.lower()]["prereg"] = e1_block(journal)
+            except ValueError as error:  # er.BadRow: a counted row the rule cannot read; the line is left out, the route still answers
+                log.warning("journal: the E1 rule's counter could not be worked out: %s", error)
     return body
+
+
+# --- extra outcome measures (core/realistic.py; never announced) -------------------------------------------------
+
+
+def realistic_due(stored: dict[str, Any] | None) -> bool:
+    """Whether a measure is (still) to be worked out: none stored, another version, not settled yet, or uncertain for
+    a reason more data can settle (``RETRY_REASONS``, as the main outcome)."""
+    if stored is None or stored.get("version") != rz.MEASURE_VERSION:
+        return True
+    state = stored.get("state")
+    return state in UNSETTLED or (state == sim.UNCERTAIN and stored.get("uncertain_reason") in RETRY_REASONS)
+
+
+def realistic_span(archive: pd.DataFrame, signal_time: int) -> pd.DataFrame:
+    """The archived candles a measure of a signal reads: ``[signal_time, signal_time + REALISTIC_SPAN)``."""
+    times = archive["time"]
+    first = int(times.searchsorted(int(signal_time), side="left"))
+    last = int(times.searchsorted(int(signal_time) + REALISTIC_SPAN, side="left"))
+    return archive.iloc[first:last]
+
+
+def realistic_measure(
+    measure: str, row: dict[str, Any], span: pd.DataFrame, costs: sim.Costs, *,
+    closed: Callable[[float], bool], fine: sim.FineLookup | None, now: int,
+) -> rz.MeasureOutcome:  # fmt: skip
+    """One measure of one journal row (a ``realistic_candidates`` row): the reaction counts from its decision
+    (``decided_at`` when finite), broker hours start where its stored outcome does (``late_fill_from``). The tracker
+    and backend/scripts/measure_realistic.py both call this. ValueError as ``core.realistic.measure_outcome``."""
+    return rz.measure_outcome(
+        measure, _sim_signal(row), span, costs, origin=row["origin"], decided_at=_finite(row["decided_at"]),
+        late_entry_from=late_fill_from(row["origin"], row["decided_at"], row["signal_time"]), closed=closed,
+        fine=fine, now=int(now),
+    )  # fmt: skip
+
+
+def _realistic_changed(stored: dict[str, Any] | None, found: rz.MeasureOutcome) -> bool:
+    if stored is None or stored.get("version") != rz.MEASURE_VERSION:
+        return True
+    data = found.result.to_dict()
+    return (
+        any(stored.get(name) != data.get(name) for name in OUTCOME_COLUMNS)
+        or stored.get("entry_from") != found.entry_from
+        or stored.get("closed_candles_held") != found.closed_candles_held
+    )
+
+
+def realistic_row(row: dict[str, Any], stored: dict[str, Any] | None) -> dict[str, Any]:
+    """A signal row whose outcome is one stored measure (for ``priced``), as ``shadow_row``: the outcome columns,
+    ``cost_usd`` and ``outcome_at`` are all None (a pending outcome) when none is stored or one of another version."""
+    measured = dict(row)
+    usable = stored is not None and stored.get("version") == rz.MEASURE_VERSION
+    for name in (*OUTCOME_COLUMNS, "cost_usd", "outcome_at"):
+        measured[name] = stored.get(name) if usable and stored is not None else None
+    return measured
+
+
+def realistic_api(found: dict[str, dict[str, Any]] | None, row: dict[str, Any], cost_usd: float) -> dict[str, Any] | None:
+    """One row's measures for GET /api/outcomes (``rows[i].realistic``): None when none of this version is stored,
+    else ``{measure: None | {REALISTIC_API_COLUMNS}}`` priced at ``cost_usd``."""
+    current = {
+        name: one for name, one in (found or {}).items() if one is not None and one.get("version") == rz.MEASURE_VERSION
+    }
+    if not current:
+        return None
+    shown: dict[str, Any] = {}
+    for measure in rz.MEASURES:
+        one = current.get(measure)
+        if one is None:
+            shown[measure] = None
+            continue
+        result = priced(realistic_row(row, one), cost_usd)
+        shown[measure] = {
+            name: one.get(name) if name in ("entry_from", "closed_candles_held") else getattr(result, name)
+            for name in REALISTIC_API_COLUMNS
+        }
+    return shown
+
+
+def realistic_body(
+    every: list[dict[str, Any]],
+    start: int | None,
+    end: int | None,
+    side: str | None,
+    cost_usd: float,
+    main_results: list[sim.SimResult],
+    stored: dict[str, dict[str, dict[str, Any]]],
+    late_ids: set[str],
+    candles_from: int | None,
+) -> dict[str, Any]:
+    """The ``realistic`` block of GET /api/outcomes: every row of the filter (``every``, period and side; never only
+    the page), each origin apart, never pooled. A row is ``no_candles`` when it is older than the first archived
+    candle (``candles_from``), ``pre_fix_late_fill`` when it was decided late but worked out before the late-fill fix
+    (not in ``late_ids``); every other row is kept. Per origin: the kept rows' stored outcomes (``main``, the results
+    already priced for the answer) and, per measure, its stats and ``core.realistic.paired`` with the stored outcome
+    (a measure not worked out, or of another version, counts as pending). No interval."""
+    by_origin: dict[str, Any] = {}
+    for origin in ALL_ORIGINS:
+        rows: list[dict[str, Any]] = []
+        main: list[sim.SimResult] = []
+        excluded = {"no_candles": 0, "pre_fix_late_fill": 0}
+        for row, result in zip(every, main_results):
+            if row.get("origin") != origin:
+                continue
+            if candles_from is None or int(row["signal_time"]) < int(candles_from):
+                excluded["no_candles"] += 1
+            elif late_fill_from(row.get("origin"), row.get("decided_at"), row["signal_time"]) is not None and row["id"] not in late_ids:
+                excluded["pre_fix_late_fill"] += 1
+            else:
+                rows.append(row)
+                main.append(result)
+        block: dict[str, Any] = {
+            "rows": len(rows),
+            "excluded": excluded,
+            "main": sim.summarize(main, start=start, end=end, side=side).to_dict(),
+        }
+        for measure in rz.MEASURES:
+            measured = [priced(realistic_row(row, stored.get(row["id"], {}).get(measure)), cost_usd) for row in rows]
+            block[measure] = {
+                "stats": sim.summarize(measured, start=start, end=end, side=side).to_dict(),
+                "paired": rz.paired(main, measured),
+            }
+        by_origin[origin] = block
+    return {
+        "label": "simulation",
+        "announced": False,
+        "measure_version": rz.MEASURE_VERSION,
+        "note": REALISTIC_NOTE,
+        "available": candles_from is not None,
+        "reaction_seconds": rz.REACTION_SECONDS,
+        "calendar": sessions.CALENDAR_LABEL,
+        "candles_from": candles_from,
+        "measures": list(rz.MEASURES),
+        "by_origin": by_origin,
+    }
 
 
 def _feed_body(feed: Feed | None) -> dict[str, str] | None:
     return None if feed is None else {"source": feed.source, "symbol": feed.symbol, "timeframe": feed.timeframe}
+
+
+def record_body(journal: Journal, period: str, side: str, now: float, offset_hours: int, cost_usd: float) -> dict[str, Any]:
+    """The body of GET /api/outcomes/record («Нэмэлт хэмжүүр», docs/WEB.md): for the period and side of GET
+    /api/outcomes, at ``cost_usd``, each origin apart (``live``, ``late``, ``replay``; never blended), the cards' own
+    counts (equal to ``outcomes()``'s ``stats_by_origin`` and, per side, ``stats_by_origin_side``) with the extra
+    measures of ``core.outcome_record``: the break-even win rate, mean net R with a UTC-day block bootstrap 95%
+    interval (approximate; only from ``MIN_DAYS`` days), the runs and the one-position-at-a-time result.
+
+    Run keys are worked out over the feed's whole journal (every origin, time and rules version), each from the rows
+    known when the row was decided, so a row's run never depends on the filter. The archived candles are read only
+    when an uncertain row has to be proved free. Additive: ``outcomes()``, ``live_stats()`` and ``by_grade()`` are
+    unchanged. Raises ValueError for a bad period or side and sqlite3.Error when the file cannot be read."""
+    if period not in PERIODS or side not in SIDES:
+        raise ValueError("bad period or side")
+    start, end = period_window(period, now, offset_hours)
+    wanted = SIDES[side]
+    every = journal.rows(None, None, None, None)  # the whole feed, oldest first
+    keys = orc.run_keys(
+        orc.RunRow(
+            row["id"], int(row["rules_version"]), row["side"], int(row["signal_time"]), int(row["expires_at"]),
+            row.get("decided_at"),
+        )  # fmt: skip
+        for row in every
+    )
+    # The rows of the filter in the journal's order (as GET /api/outcomes reads them), so the counts are the cards' own.
+    chosen = [
+        row for row in every
+        if (start is None or int(row["signal_time"]) >= start) and (end is None or int(row["signal_time"]) < end)
+        and (wanted is None or row["side"] == wanted)
+    ]  # fmt: skip
+    pairs = [(_sim_signal(row), priced(row, cost_usd)) for row in chosen]
+    bars = journal.position_bars(int(now)) if any(result.state == sim.UNCERTAIN for _, result in pairs) else None
+    by_origin: dict[str, Any] = {}
+    for origin in ALL_ORIGINS:  # a row without an origin is in no block
+        mine = [pair for row, pair in zip(chosen, pairs) if row.get("origin") == origin]
+        by_side = {
+            one: orc.side_block(
+                [] if wanted not in (None, one) else [result for _, result in mine if result.side == one], keys
+            )
+            for one in (BUY, SELL)
+        }
+        by_origin[origin] = {**orc.origin_block(mine, keys, bars), "by_side": by_side}
+    return {
+        "label": "simulation",
+        "cost": {"usd": cost_usd, "label": COST_LABEL},
+        "period": {"name": period, "start": start, "end": end, "utc_offset_hours": int(offset_hours)},
+        "side": side,
+        "feed": _feed_body(journal.feed),
+        "computed_at": int(now),
+        "method": orc.method(),
+        "by_origin": by_origin,
+    }
 
 
 # --- signal quality: S1 shadow selection and diagnostics (schema 5; never announced) ---------------------
@@ -2316,11 +2851,16 @@ def by_grade(journal: Journal, now: float, offset_hours: int, cost_usd: float) -
 
 def live_stats(journal: Journal, now: float, offset_hours: int, cost_usd: float) -> dict[str, Any]:
     """The live part of GET /api/stats: simulated outcomes of the announced signals, all time, and by side."""
-    body = outcomes(journal, "all", "all", now, offset_hours, cost_usd, origin="announced", include_shadow=False)
+    body = outcomes(
+        journal, "all", "all", now, offset_hours, cost_usd, origin="announced", include_shadow=False, include_realistic=False
+    )
     by_side = {
-        side: outcomes(journal, "all", side, now, offset_hours, cost_usd, origin="announced", include_shadow=False)["stats"]
+        side: outcomes(
+            journal, "all", side, now, offset_hours, cost_usd, origin="announced", include_shadow=False,
+            include_realistic=False,
+        )["stats"]
         for side in (BUY, SELL)
-    }
+    }  # fmt: skip
     return {
         "available": True,
         "label": body["label"],

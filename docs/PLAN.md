@@ -278,6 +278,16 @@ is observed in shadow only (built 2026-11-25, `core/shadow.py`, the journal's
 the observation start, which is stored once in data/signals.db when the
 server first runs this code and shown on the page; never announced; no
 conclusion before more than 100 closed trades.
+2026-12-21: E1's decision rule is pre-registered and frozen
+(docs/prereg/2026-12-21-e1-decision.*, frozen 2026-12-21 13:00:02 UTC; E1's
++0.10 R was the highest out-of-sample average of the three finalists, a
+post-hoc observation). One offline run of backend/scripts/evaluate_e1.py
+after 101 closed on-time E1 trades: PASS only if the UTC-day bootstrap lower
+bounds of E1 and of E1 - C0 are above 0 at 0.30; else the E1 question is
+closed (no edge shown). It was fixed after the data were seen (on-time
+sample: 86 closed, E1 -0.047, E1 - C0 0.000 [-0.323, +0.306]; a PASS is out
+of reach), so it is a stopping rule, not a blind test. CLAUDE.md "Status",
+docs/WEB.md "Shadow E1".
 
 Live log: the worker follows the price after each signal and records
 whether TP was hit, SL was hit, or the signal expired. Grades A, B and C

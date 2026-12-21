@@ -39,7 +39,9 @@ Rules kept here:
   that open in [window_start, window_end), window_start = levels_as_of). This live record is
   reported apart from the model's backtest record, and per model: only the rows made under the
   current model file count, with the skill against that model's base rate and a week-block
-  interval; it is read only by the rule fixed before any live row (levelprob.LIVE_MIN_WEEKS).
+  interval; it is read only by the rule fixed before any live row (levelprob.LIVE_MIN_WEEKS). Beside
+  it, descriptive only, its calibration (``live_calibration``: the mean probability shown, the share
+  of those targets reached and their gap, the gap's week-block interval from LIVE_MIN_WEEKS weeks).
 - A side whose outcome is decided shows no percentage, as it is no forecast any more: on every
   check (the one that makes the set included) a side is ``reached`` once a closed M1 candle that
   opened in [window_start, now) traded at or beyond it (``levelprob.first_reach``: the rule of
@@ -676,10 +678,16 @@ VERDICT_CONFIRMED, VERDICT_NOT_CONFIRMED = "confirmed", "not_confirmed"
 
 def _empty_record(model_trained_at: int | None = None) -> dict[str, dict[str, Any]]:
     return {
-        window: {"settled": 0, "hits": 0, "brier": None, "scored": 0, "pending": 0, "excluded": 0, "since": None,
-                 "model_trained_at": model_trained_at, "other_models": 0, **_no_skill()}
+        window: {"settled": 0, "hits": 0, "brier": None, "scored": 0, "scored_hits": 0, "closes": 0, "pending": 0,
+                 "excluded": 0, "since": None, "model_trained_at": model_trained_at, "other_models": 0, **_no_skill(),
+                 **_no_calibration()}
         for window in WINDOW_SECONDS
     }  # fmt: skip
+
+
+def _no_calibration() -> dict[str, Any]:
+    """The calibration fields of a window without scored rows (``live_calibration``)."""
+    return {"mean_prob": None, "reached_share": None, "calibration_gap": None, "gap_lo": None, "gap_hi": None}
 
 
 def _no_skill() -> dict[str, Any]:
@@ -734,6 +742,37 @@ def live_skill(n: np.ndarray, hits: np.ndarray, squared: np.ndarray, climatology
     if out["weeks"] >= lp.LIVE_MIN_WEEKS and total >= lp.LIVE_MIN_SCORED:
         confirmed = out["skill_lo"] is not None and out["skill_lo"] > 0
         out["verdict"] = VERDICT_CONFIRMED if confirmed else VERDICT_NOT_CONFIRMED
+    return out
+
+
+def live_calibration(n: np.ndarray, hits: np.ndarray, prob_sum: np.ndarray) -> dict[str, Any]:
+    """How the shown probabilities compare with what was reached, from one window's week blocks (scored rows,
+    hits and the sum of the shown probabilities per week).
+
+    ``mean_prob`` = the mean probability shown, ``reached_share`` = the share of those targets reached,
+    ``calibration_gap`` = reached - shown (each rounded to 6 places). The gap's 95% interval resamples whole
+    weeks with the very draws ``live_skill`` makes (LIVE_DRAWS draws, seed LIVE_SEED) and is given only from
+    levelprob.LIVE_MIN_WEEKS weeks on (approximate, as the skill's). Descriptive only: no verdict, and the
+    reading rule is unchanged.
+    """
+    out = _no_calibration()
+    n, hits, prob_sum = (np.asarray(a, dtype=float) for a in (n, hits, prob_sum))
+    total = float(n.sum())
+    if total <= 0:
+        return out
+    shown = float(prob_sum.sum()) / total
+    reached = float(hits.sum()) / total
+    out["mean_prob"] = round(shown, 6)
+    out["reached_share"] = round(reached, 6)
+    out["calibration_gap"] = round(reached - shown, 6)
+    if n.size >= lp.LIVE_MIN_WEEKS:
+        picks = np.random.default_rng(lp.LIVE_SEED).integers(0, n.size, (lp.LIVE_DRAWS, n.size))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            drawn = n[picks].sum(axis=1)
+            gaps = hits[picks].sum(axis=1) / drawn - prob_sum[picks].sum(axis=1) / drawn
+        if np.isfinite(gaps).all():
+            lo, hi = np.percentile(gaps, [2.5, 97.5])
+            out["gap_lo"], out["gap_hi"] = round(float(lo), 6), round(float(hi), 6)
     return out
 
 
@@ -912,6 +951,8 @@ class PredictionLog:
         ``scored`` is how many settled rows had a probability shown (the Brier score's count); ``brier``
         is None without any. With the model's base rate per window (``climatology``) also the live skill
         against it, its week-block interval and the verdict of the pre-set reading rule (``live_skill``).
+        With or without it, the calibration of the scored rows (``live_calibration``): ``scored_hits`` of the
+        ``scored`` rows reached their target, ``closes`` is how many distinct M15 closes they come from.
         Rows of other feeds are never counted.
         """
         record = _empty_record(model_trained_at)
@@ -928,6 +969,9 @@ class PredictionLog:
                            SUM(mine AND status = 'pending') AS pending,
                            SUM(mine AND status = 'excluded') AS excluded,
                            SUM(mine AND prob IS NOT NULL AND status IN ('hit', 'miss')) AS scored,
+                           SUM(mine AND prob IS NOT NULL AND status = 'hit') AS scored_hits,
+                           COUNT(DISTINCT CASE WHEN mine AND prob IS NOT NULL AND status IN ('hit', 'miss')
+                                               THEN candle_time END) AS closes,
                            AVG(CASE WHEN mine AND prob IS NOT NULL AND status IN ('hit', 'miss')
                                     THEN (prob - (status = 'hit')) * (prob - (status = 'hit')) END) AS brier,
                            MIN(CASE WHEN mine THEN computed_at END) AS since,
@@ -940,14 +984,15 @@ class PredictionLog:
                 weeks = db.execute(
                     """
                     SELECT window_name, (window_start - ?) / ? AS week, COUNT(*) AS n, SUM(status = 'hit') AS hits,
-                           SUM((prob - (status = 'hit')) * (prob - (status = 'hit'))) AS squared
+                           SUM((prob - (status = 'hit')) * (prob - (status = 'hit'))) AS squared,
+                           SUM(prob) AS prob_sum
                     FROM predictions
                     WHERE source = ? AND symbol = ? AND model_trained_at IS ? AND prob IS NOT NULL
                           AND status IN ('hit', 'miss')
                     GROUP BY window_name, week ORDER BY window_name, week
                     """,
                     (MONDAY, WEEK, *self._feed, model_trained_at),
-                ).fetchall() if climatology else []
+                ).fetchall()
             except sqlite3.OperationalError as error:
                 if "no such table" in str(error):
                     return record
@@ -962,22 +1007,25 @@ class PredictionLog:
                     "hits": int(row["hits"] or 0),
                     "brier": None if row["brier"] is None else round(float(row["brier"]), 6),
                     "scored": int(row["scored"] or 0),
+                    "scored_hits": int(row["scored_hits"] or 0),
+                    "closes": int(row["closes"] or 0),
                     "pending": int(row["pending"] or 0),
                     "excluded": int(row["excluded"] or 0),
                     "since": None if row["since"] is None else int(row["since"]),
                     "model_trained_at": model_trained_at,
                     "other_models": int(row["other_models"] or 0),
                     **_no_skill(),
+                    **_no_calibration(),
                 }
         for window, found in blocks.items():
-            if window in record and climatology and window in climatology:
+            if window not in record:
+                continue
+            n = np.array([float(r["n"]) for r in found])
+            hits = np.array([float(r["hits"] or 0) for r in found])
+            record[window].update(live_calibration(n, hits, np.array([float(r["prob_sum"] or 0.0) for r in found])))
+            if climatology and window in climatology:
                 record[window].update(
-                    live_skill(
-                        np.array([float(r["n"]) for r in found]),
-                        np.array([float(r["hits"] or 0) for r in found]),
-                        np.array([float(r["squared"] or 0.0) for r in found]),
-                        climatology[window],
-                    )
+                    live_skill(n, hits, np.array([float(r["squared"] or 0.0) for r in found]), climatology[window])
                 )
         return record
 
