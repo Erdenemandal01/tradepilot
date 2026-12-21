@@ -1,0 +1,8 @@
+# SHA-256 per file, LF form; line endings are not part of it. Frozen on the owner's approval.
+# Code at freeze (informational, LF form):
+# backend/app/core/ledger.py 1bea1bd94cc4e514f0a07a81516dc110f24e3c1d892fdf6a2293d0a93d1c0141
+# backend/app/core/retdist.py c94a133dc02e4925cdb8fada35933745082387b9e7d091739b94a2b6a5548b75
+# backend/app/ledger.py 70484db92ddc1fdc92d0b3fa1ab22643caf18c9de6b18e6f503b379258ac729d
+32e6612aabd86da41984b496c8544cce666c531b4c92f21d41ac795bfa3f7a7a  2026-12-20-prediction-ledger.md
+e9079d5ac7d5b804dcd0e7fd7fda49fa8562786d0d33ac1b9a64bc1e38481249  2026-12-20-prediction-ledger.json
+frozen 2026-12-20 15:20:44 UTC
