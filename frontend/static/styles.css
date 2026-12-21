@@ -4440,8 +4440,18 @@ html.chart-max body {
 }
 
 .outcomes.is-stale .out-stats,
-.outcomes.is-stale .table-wrap {
+.outcomes.is-stale .out-real-box,
+.outcomes.is-stale .table-wrap,
+.out-record.is-stale .origin-cards {
   opacity: 0.7;
+}
+
+/* «Илүү бодит нөхцөлөөр тооцвол»: the extra measures beside the stored outcomes, under their own help. */
+.out-real-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .out-total {

@@ -6233,6 +6233,7 @@
     outcomes: 60000, legs: 120000, swing: 120000, backtest: 1800000, grades: 120000, recent: 60000, today: 60000,
     e1: 120000, quality: 120000, positions: 10000, paper: 15000,
     ledgerNow: 60000, ledger: 120000, levelrec: 300000,
+    outRecord: 60000,
   };
   // «Шууд самбар»: the newest announced signals («Сүүлийн дохио», /api/outcomes limit) and today's count from
   // the journal (the same rows as «Дохионы түүх» with «Өнөөдөр» and «Зөвхөн зарласан»).
@@ -6272,6 +6273,9 @@
     },
     // «Цааш»: one older page under the rows drawn (asked for by the reader only).
     outMore: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null },
+    // «Нэмэлт хэмжүүр» under the cards: GET /api/outcomes/record for the period and side on show (key: that pair;
+    // every origin in one answer, so an origin-only change redraws without asking).
+    outRecord: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, viewKey: '', key: '' },
     // Qualified real-time simulation fills, with a separate cursor trail from the M15 journal.
     paper: { data: null, at: 0, busy: false, fail: 0, seq: 0, error: null, retryAt: 0, okServer: null, cursors: [] },
     // «Ажиглалт: E1» on «Судалгаа»: its own request (period=all, origin=announced, limit=1: "shadow" covers every row).
@@ -6537,6 +6541,18 @@
       '/api/outcomes?period=' + encodeURIComponent(period) + '&side=' + encodeURIComponent(side) +
       '&origin=' + encodeURIComponent(origin)
     );
+  }
+
+  // For the jobs that never show the extra measures (the legs, «Сүүлийн дохио», «Өнөөдөр», «Ажиглалт: E1»): the
+  // answer leaves out the "realistic" block and each row's own (about 0.85 KB a row). An older server ignores it.
+  const NO_REALISTIC = '&realistic=false';
+
+  // The extra measures of «Дохионы түүх» (docs/WEB.md "The extra measures"): the same period and side filter as
+  // /api/outcomes, every origin apart in one answer.
+  const RECORD_URL = '/api/outcomes/record';
+
+  function recordUrl(period, side) {
+    return RECORD_URL + '?period=' + encodeURIComponent(period) + '&side=' + encodeURIComponent(side);
   }
 
   /*
@@ -6835,10 +6851,29 @@
         safe(renderOutcomes); // the answer, or the error line
       });
     }
+    // «Нэмэлт хэмжүүр»: the record of the same period and side (every origin apart), refused when it is another feed's,
+    // so it is asked for once the feed is known.
+    const rec = panels.outRecord;
+    const recKey = panels.period + '|' + panels.side;
+    if (outShown && state.source.name && (rec.key !== recKey || (!rec.busy && panelDue(rec, PANEL_EVERY_MS.outRecord)))) {
+      rec.key = recKey;
+      const period = panels.period;
+      const side = panels.side;
+      runPanelJob(rec, recordUrl(period, side), function (body) {
+        const answer = recordAnswer(body, period, side);
+        if (period === panels.period && side === panels.side) {
+          rec.data = answer;
+        }
+      }).then(function () {
+        safe(renderOutRecord);
+      });
+    }
     // The markers' leg ids: every sent signal of 7 days in one answer (the history's pages hold 50 rows only).
+    // This job and the three below never show the extra measures, so they ask without them (realistic=false): only
+    // «Дохионы түүх» gets the block and each row's own.
     const legs = panels.legs;
     if (panelDue(legs, PANEL_EVERY_MS.legs)) {
-      runPanelJob(legs, outcomesUrl('7d', 'all', 'all'), takeLegs);
+      runPanelJob(legs, outcomesUrl('7d', 'all', 'all') + NO_REALISTIC, takeLegs);
     }
     pollPositionStudy();
     pollRangeCone();
@@ -6848,7 +6883,7 @@
     // (small answers: limit) so the screen is current the moment it shows.
     const recent = panels.recent;
     if (panelDue(recent, PANEL_EVERY_MS.recent)) {
-      runPanelJob(recent, outcomesUrl('all', 'all', 'announced') + '&limit=' + RECENT_ROWS, function (body) {
+      runPanelJob(recent, outcomesUrl('all', 'all', 'announced') + '&limit=' + RECENT_ROWS + NO_REALISTIC, function (body) {
         recent.data = outcomesAnswer(body, 'recent');
       }).then(function () {
         safe(renderRecent); // the answer, or the error line
@@ -6856,7 +6891,7 @@
     }
     const today = panels.today;
     if (panelDue(today, PANEL_EVERY_MS.today)) {
-      runPanelJob(today, outcomesUrl('today', 'all', 'announced') + '&limit=' + TODAY_LIMIT, function (body) {
+      runPanelJob(today, outcomesUrl('today', 'all', 'announced') + '&limit=' + TODAY_LIMIT + NO_REALISTIC, function (body) {
         today.data = outcomesAnswer(body, 'today');
       }).then(function () {
         safe(renderToday);
@@ -6893,7 +6928,7 @@
     // the smallest page).
     const e1 = panels.e1;
     if (wantsGrades() && panelDue(e1, PANEL_EVERY_MS.e1)) {
-      runPanelJob(e1, outcomesUrl('all', 'all', 'announced') + '&limit=1', function (body) {
+      runPanelJob(e1, outcomesUrl('all', 'all', 'announced') + '&limit=1' + NO_REALISTIC, function (body) {
         const answer = outcomesAnswer(body, 'e1');
         const shadow = answer.shadow && typeof answer.shadow === 'object' ? answer.shadow : null;
         if (!shadow || !shadow.e1 || typeof shadow.e1 !== 'object') {
@@ -7309,7 +7344,7 @@
         'div',
         'panel-note',
         span + ' · ' + sideWords + ' · ' + originsText(data) +
-          ' · хаагдсан = ашигтай + алдагдалтай + тэнцсэн; win rate, дундаж R нь зөвхөн тэдгээр дээр; 95% интервал тооцоогүй: n цөөн бол хувь азаар их хэлбэлзэнэ'
+          ' · хаагдсан = ашигтай + алдагдалтай + тэнцсэн; win rate, дундаж R нь зөвхөн тэдгээр дээр; эдгээр картад 95% интервал тооцоогүй (дундаж цэвэр R-ийнхийг доорх «Нэмэлт хэмжүүр»-ээс харна): n цөөн бол хувь азаар их хэлбэлзэнэ'
       )
     );
     return nodes;
@@ -7396,6 +7431,7 @@
       show($('out-wrap'), false);
       show($('out-pager'), false);
       show($('out-empty'), false);
+      show($('out-real-box'), false);
       return;
     }
     // An answer is on screen: a failed refresh keeps it, marked «Хуучирсан» with the last success and a retry.
@@ -7409,6 +7445,10 @@
     status.replaceChildren.apply(status, notes);
     show(status, notes.length > 0);
     host.replaceChildren.apply(host, outStatsNodes(data, now));
+    // «Илүү бодит нөхцөлөөр тооцвол»: the same answer's extra measures, under the help (hidden from an older server).
+    safe(function () {
+      renderRealistic(data);
+    });
 
     const rows = out.rows || [];
     const body = $('out-rows');
@@ -7482,6 +7522,559 @@
       }
     }
     safe(markFocusedRows);
+  }
+
+  // ----- «Нэмэлт хэмжүүр» (GET /api/outcomes/record): per origin, apart, under the cards
+
+  /*
+   * The extra measures of the period and side on show (backend/app/core/outcome_record.py; docs/WEB.md "The extra
+   * measures"): the break-even win rate, the mean net R with an approximate UTC-day block-bootstrap 95% interval (only
+   * from method.min_days days), the runs known at each decision and the one-position-at-a-time result, each origin
+   * apart and never blended. The page computes no statistic: it formats what the server sent, once every block adds
+   * up with its own n (recordAnswer). Words carry every meaning, never a colour alone.
+   */
+  const RECORD_BE_REASONS = [null, 'no_closed', 'no_win', 'no_loss'];
+  const RECORD_MEAN_REASONS = [null, 'no_closed', 'too_few_days'];
+  const RECORD_POSITIONS = ['above', 'below', 'equal', null];
+  const RECORD_SIDE_WORDS = { above: 'дээш', below: 'доош', equal: 'тэнцүү' };
+  // The taken row that still holds the one slot (outcome_record.release_at): its state in words.
+  const RECORD_HELD_WORDS = {
+    open: 'нээлттэй',
+    pending_entry: 'орохыг хүлээж буй',
+    uncertain: 'тодорхойгүй',
+    win: 'гарсан цаг нь журналд алга',
+    loss: 'гарсан цаг нь журналд алга',
+    breakeven: 'гарсан цаг нь журналд алга',
+  };
+
+  /* A mean_net_r block: n closed trades, its UTC days, the mean exactly when n > 0, both bounds exactly without a reason. */
+  function recordIntervalOk(mean, n) {
+    if (!mean || typeof mean !== 'object' || mean.n !== n || !Number.isInteger(mean.days) || mean.days < 0) {
+      return false;
+    }
+    if (RECORD_MEAN_REASONS.indexOf(mean.reason) === -1 || isNum(mean.mean) !== (n > 0) || (n === 0) !== (mean.reason === 'no_closed')) {
+      return false;
+    }
+    if (mean.reason === null) {
+      return isNum(mean.lo) && isNum(mean.hi) && mean.lo <= mean.hi;
+    }
+    return mean.lo === null && mean.hi === null;
+  }
+
+  /*
+   * One block of the record (an origin with `serial`, or one of its sides): its stats, the break-even block over the
+   * same closed rows (a reason exactly when there is no rate, and the reason the counts give), the interval with the
+   * same n, the runs over the same closed rows; an origin also has the one-at-a-time result (taken + skipped + not
+   * judged = the origin's total; a row not judged only behind a held one) and BUY and SELL adding up to its total.
+   */
+  function recordBlockOk(block, serial) {
+    if (!block || typeof block !== 'object' || !statsShape(block.stats)) {
+      return false;
+    }
+    const stats = block.stats;
+    const n = stats.n_closed;
+    const be = block.break_even;
+    if (!be || typeof be !== 'object' || be.n_closed !== n) {
+      return false;
+    }
+    if (!['win', 'loss', 'breakeven'].every(function (key) { return Number.isInteger(be[key]) && be[key] >= 0; }) ||
+        be.win + be.loss + be.breakeven !== n) {
+      return false;
+    }
+    const reason = n === 0 ? 'no_closed' : be.win === 0 ? 'no_win' : be.loss === 0 ? 'no_loss' : null;
+    if (RECORD_BE_REASONS.indexOf(be.reason) === -1 || be.reason !== reason || RECORD_POSITIONS.indexOf(be.position) === -1 ||
+        (be.reason === null) !== isNum(be.break_even_win_rate) || (be.reason === null) !== (be.position !== null)) {
+      return false;
+    }
+    if (be.reason === null && !(isNum(be.avg_win_r) && isNum(be.avg_loss_r) && isNum(be.win_rate) &&
+        (be.breakeven === 0 || isNum(be.avg_breakeven_r)))) {
+      return false;
+    }
+    if (!recordIntervalOk(block.mean_net_r, n)) {
+      return false;
+    }
+    const runs = block.runs;
+    if (!runs || typeof runs !== 'object' || runs.closed !== n || !Number.isInteger(runs.runs) || runs.runs < 0 ||
+        runs.runs > runs.closed || (runs.runs === 0) !== (runs.closed === 0)) {
+      return false;
+    }
+    if (runs.runs === 0 ? runs.largest !== null : !(Number.isInteger(runs.largest) && runs.largest >= 1 && runs.largest <= runs.closed)) {
+      return false;
+    }
+    if (!serial) {
+      return true;
+    }
+    const one = block.one_at_a_time;
+    if (!one || typeof one !== 'object' ||
+        !['taken', 'skipped', 'not_judged'].every(function (key) { return Number.isInteger(one[key]) && one[key] >= 0; }) ||
+        one.taken + one.skipped + one.not_judged !== stats.total) {
+      return false;
+    }
+    if (!statsShape(one.stats) || one.stats.total !== one.taken || !recordIntervalOk(one.mean_net_r, one.stats.n_closed)) {
+      return false;
+    }
+    const held = one.held_by;
+    if (held !== null && !(held && typeof held === 'object' && typeof held.id === 'string' && typeof held.state === 'string' &&
+        isNum(held.signal_time))) {
+      return false;
+    }
+    if (one.not_judged > 0 && held === null) {
+      return false;
+    }
+    const sides = block.by_side;
+    return Boolean(sides) && typeof sides === 'object' && recordBlockOk(sides.BUY, false) && recordBlockOk(sides.SELL, false) &&
+      sides.BUY.stats.total + sides.SELL.stats.total === stats.total;
+  }
+
+  /*
+   * A GET /api/outcomes/record answer checked before anything is drawn from it: the filter it was asked for, the feed
+   * the page shows, the method's whole numbers (a 95% interval, as every line says) and every origin's block (with a
+   * side filter, the other side counts nothing). Anything else throws, so runPanelJob keeps it as a failure.
+   */
+  function recordAnswer(body, period, side) {
+    if (!body || typeof body !== 'object' || body.label !== 'simulation' || !body.period || typeof body.period !== 'object' ||
+        body.period.name !== period || body.side !== side) {
+      throw new Error('record: not the expected answer');
+    }
+    const feed = body.feed;
+    if (!feed || typeof feed !== 'object' || feed.source !== state.source.name || feed.symbol !== state.source.symbol) {
+      throw new Error('record: another feed');
+    }
+    const method = body.method;
+    if (!method || typeof method !== 'object' || !Number.isInteger(method.resamples) || !Number.isInteger(method.seed) ||
+        !Number.isInteger(method.min_days) || method.confidence !== 0.95) {
+      throw new Error('record: not the expected answer');
+    }
+    const by = body.by_origin;
+    const other = side === 'BUY' ? 'SELL' : side === 'SELL' ? 'BUY' : null;
+    const ok = Boolean(by) && typeof by === 'object' && STAT_ORIGINS.every(function (origin) {
+      return recordBlockOk(by[origin], true) && (other === null || by[origin].by_side[other].stats.total === 0);
+    });
+    if (!ok) {
+      throw new Error('record: not the expected answer');
+    }
+    return body;
+  }
+
+  /* «Тэнцэх win rate 43.9% (…; n = 100 хаагдсан) · бодит win rate 45.0% нь үүнээс дээш», or why there is none. */
+  function recordBreakEvenText(be) {
+    if (be.reason === 'no_closed') {
+      return 'Тэнцэх win rate: хаагдсан арилжаа алга';
+    }
+    if (be.reason === 'no_win' || be.reason === 'no_loss') {
+      return 'Тэнцэх win rate: тооцох боломжгүй, ' + (be.reason === 'no_win' ? 'ашигтай' : 'алдагдалтай') + ' арилжаа алга (n = ' +
+        countOf(be.n_closed) + ' хаагдсан)';
+    }
+    const even = be.breakeven > 0 ? ', тэнцсэн ' + countOf(be.breakeven) + ' нь дунджаар ' + fmtR(be.avg_breakeven_r) : '';
+    return 'Тэнцэх win rate ' + fmtPct(be.break_even_win_rate) + ' (ашигтай арилжаа дунджаар ' + fmtR(be.avg_win_r) +
+      ', алдагдалтай нь ' + fmtR(-be.avg_loss_r) + even + '; n = ' + countOf(be.n_closed) + ' хаагдсан) · бодит win rate ' +
+      fmtPct(be.win_rate) + (be.position === 'equal' ? ' нь үүнтэй тэнцүү' : ' нь үүнээс ' + RECORD_SIDE_WORDS[be.position]);
+  }
+
+  /* Where 0 stands against the interval, in words: never a claim of an edge (the interval is no pre-registered test). */
+  function recordZeroWords(mean) {
+    if (mean.lo > 0) {
+      return 'бүхэлдээ 0-ээс дээш, гэхдээ урьдчилан бүртгэсэн шалгалт биш тул ашигтай нь нотлогдоогүй';
+    }
+    if (mean.hi < 0) {
+      return 'бүхэлдээ 0-ээс доош';
+    }
+    return '0-ийг агуулж байна, ашигтай эсэх нь тодорхойгүй';
+  }
+
+  function recordIntervalText(mean, method) {
+    if (mean.reason === 'no_closed') {
+      return 'Дундаж цэвэр R: хаагдсан арилжаа алга';
+    }
+    const lead = 'Дундаж цэвэр R ' + fmtSigned(mean.mean, 2) + ' (n = ' + countOf(mean.n) + '), 95% интервал ';
+    if (mean.reason === 'too_few_days') {
+      return lead + 'тооцоогүй: ' + countOf(mean.days) + ' өдөр, ' + countOf(method.min_days) + ' хэрэгтэй';
+    }
+    return lead + fmtSigned(mean.lo, 2) + ' … ' + fmtSigned(mean.hi, 2) + ' R (UTC өдрөөр бүлэглэсэн bootstrap, ' +
+      countOf(mean.days) + ' өдөр): ' + recordZeroWords(mean);
+  }
+
+  /* «95% интервал −0.36 … +0.44 R (14 өдөр)», or why there is none. */
+  function recordShortInterval(mean, method) {
+    if (mean.reason === 'too_few_days') {
+      return '95% интервал тооцоогүй: ' + countOf(mean.days) + ' өдөр, ' + countOf(method.min_days) + ' хэрэгтэй';
+    }
+    if (mean.reason !== null) {
+      return '95% интервал тооцоогүй: хаагдсан арилжаа алга';
+    }
+    return '95% интервал ' + fmtSigned(mean.lo, 2) + ' … ' + fmtSigned(mean.hi, 2) + ' R (' + countOf(mean.days) + ' өдөр)';
+  }
+
+  function recordRunsText(runs) {
+    if (runs.closed === 0) {
+      return 'Цуврал: хаагдсан дохио алга';
+    }
+    return 'Цуврал: ' + countOf(runs.closed) + ' хаагдсан дохио ' + countOf(runs.runs) + ' цувралд (цувралд дунджаар ' +
+      (runs.closed / runs.runs).toFixed(1) + ' дохио, хамгийн урт нь ' + countOf(runs.largest) + ')';
+  }
+
+  function recordOneText(one, method) {
+    let text = 'Нэг удаад нэг позиц: авсан ' + countOf(one.taken) + ' · алгассан ' + countOf(one.skipped);
+    if (one.not_judged > 0) {
+      text += ' · шүүгээгүй ' + countOf(one.not_judged);
+    }
+    const stats = one.stats;
+    if (stats.n_closed > 0) {
+      text += ' · хаагдсан ' + countOf(stats.n_closed) + ' (ашигтай ' + countOf(stats.win) + ' · алдагдалтай ' + countOf(stats.loss) +
+        (stats.breakeven > 0 ? ' · тэнцсэн ' + countOf(stats.breakeven) : '') + ') · win rate ' + fmtPct(stats.win_rate) +
+        ' · дундаж цэвэр R ' + fmtSigned(one.mean_net_r.mean, 2) + ' (n = ' + countOf(stats.n_closed) + '), ' +
+        recordShortInterval(one.mean_net_r, method);
+    } else {
+      text += ' · хаагдсан арилжаа алга';
+    }
+    if (one.held_by) {
+      text += ' · сүүлд авсан дохио ' + (pick(RECORD_HELD_WORDS, one.held_by.state) || 'төлөв нь тодорхойгүй') +
+        (one.not_judged > 0 ? ': түүнээс хойших дохиог хараахан шүүгээгүй' : '');
+    }
+    return text;
+  }
+
+  /* «SELL (62 хаагдсан): тэнцэх win rate 43.8%, бодит 46.8% (дээш) · дундаж цэвэр R +0.07, 95% интервал … · 16 цуврал» */
+  function recordSideText(side, block, method) {
+    const stats = block.stats;
+    if (stats.total === 0) {
+      return side + ': дохио алга';
+    }
+    if (stats.n_closed === 0) {
+      return side + ': хаагдсан арилжаа алга';
+    }
+    const be = block.break_even;
+    const rate = be.reason === null
+      ? fmtPct(be.break_even_win_rate) + ', бодит ' + fmtPct(be.win_rate) + ' (' + RECORD_SIDE_WORDS[be.position] + ')'
+      : 'тооцох боломжгүй (' + (be.reason === 'no_win' ? 'ашигтай' : 'алдагдалтай') + ' арилжаа алга)';
+    return side + ' (' + countOf(stats.n_closed) + ' хаагдсан): тэнцэх win rate ' + rate + ' · дундаж цэвэр R ' +
+      fmtSigned(block.mean_net_r.mean, 2) + ', ' + recordShortInterval(block.mean_net_r, method) + ' · ' + countOf(block.runs.runs) +
+      ' цуврал';
+  }
+
+  function recordMethodText(method) {
+    return (
+      'Гарал бүрийг тусад нь, дээрх шүүлтүүрээр (хугацаа, чиглэл) тооцсон; нэг нийлбэр гаргахгүй. 95% интервал: хаагдсан арилжааг UTC ' +
+      'өдрөөр бүлэглэж ' + fmtCount(method.resamples) + ' удаа дахин сонгосон bootstrap (seed ' + method.seed +
+      ', S1-ийн үнэлгээтэй ижил арга); өдрийн тоо ' + method.min_days + ' хүрэхгүй бол өгөхгүй. Интервал ойролцоо (өдөр цөөн үед ' +
+      'нарийн гарах хандлагатай) бөгөөд урьдчилан бүртгэсэн шалгалт биш: олон шүүлтүүр, гарал, чиглэлийн аль нэгэнд 0-ээс дээш ' +
+      'гарах нь санамсаргүй тохиолдож болно. Цуврал, нэг удаад нэг позицын дүрмийг «Энэ юу гэсэн үг вэ?»-оос үзнэ үү.'
+    );
+  }
+
+  /* One origin's extra measures (data-record-origin: the cards above are counted by their data-origin). */
+  function recordCard(origin, block, shown, method) {
+    const card = el('div', 'origin-card');
+    card.setAttribute('data-record-origin', origin);
+    const head = el('div', 'origin-card-head');
+    head.append(originNode(origin), el('span', 'origin-card-total', countOf(block.stats.total) + ' дохио'));
+    card.append(
+      head,
+      el('div', 'origin-card-line', recordBreakEvenText(block.break_even)),
+      el('div', 'origin-card-line', recordIntervalText(block.mean_net_r, method)),
+      el('div', 'origin-card-line', recordRunsText(block.runs)),
+      el('div', 'origin-card-line', recordOneText(block.one_at_a_time, method))
+    );
+    for (const side of ['BUY', 'SELL']) {
+      if (shown.indexOf(side) !== -1) {
+        const line = el('div', 'origin-card-line record-side', recordSideText(side, block.by_side[side], method));
+        line.setAttribute('data-side', side);
+        card.appendChild(line);
+      }
+    }
+    return card;
+  }
+
+  /* The cards in the order of the cards above: «Зөвхөн зарласан» the announced ones only; «Бүх гарал» each origin apart. */
+  function outRecordNodes(data) {
+    const by = data.by_origin;
+    const shown = data.side === 'BUY' || data.side === 'SELL' ? [data.side] : ['BUY', 'SELL'];
+    const origins = panels.origin === 'announced' ? ['live'] : ['live', 'replay', 'late'].filter(function (origin) {
+      return origin !== 'late' || by.late.stats.total > 0;
+    });
+    const cards = el('div', 'origin-cards');
+    for (const origin of origins) {
+      cards.appendChild(recordCard(origin, by[origin], shown, data.method));
+    }
+    return [el('h3', 'label', 'Нэмэлт хэмжүүр'), cards, el('div', 'panel-note', recordMethodText(data.method))];
+  }
+
+  /*
+   * «Нэмэлт хэмжүүр» under the cards: loading, the error line with «Дахин оролдох», or the answer (with «Хуучирсан» over
+   * it after a failed refresh). An answer counts only for the period and side on show.
+   */
+  function renderOutRecord() {
+    const host = $('out-record');
+    if (!host) {
+      return;
+    }
+    const job = panels.outRecord;
+    const raw = job.data;
+    const data = raw && raw.period && raw.period.name === panels.period && raw.side === panels.side ? raw : null;
+    const key = JSON.stringify([data, job.error, job.okServer, panels.origin, state.offset]);
+    if (key === job.viewKey) {
+      return;
+    }
+    job.viewKey = key;
+    host.classList.toggle('is-stale', Boolean(data && job.error));
+    if (!data) {
+      host.replaceChildren(job.error ? panelErrorNode(job, 'Нэмэлт хэмжүүрийг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
+      return;
+    }
+    const nodes = [];
+    if (job.error) {
+      nodes.push(staleNode(job, 'Нэмэлт хэмжүүрийг шинэчилж чадсангүй; доорх нь өмнөх хариу.'));
+    }
+    host.replaceChildren.apply(host, nodes.concat(outRecordNodes(data)));
+  }
+
+  // ----- «Илүү бодит нөхцөлөөр тооцвол» (GET /api/outcomes "realistic")
+
+  /*
+   * Two extra measures beside the stored outcomes (backend/app/core/realistic.py; docs/WEB.md "Signal outcomes"): the
+   * order working only from the first whole minute 120 s after the decision, settlement in the broker's hours on the
+   * calendar of core.sessions, and both together. Each is compared with the stored outcome on the same rows where both
+   * are settled, each origin apart: never pooled, never in place of the figures above, no interval. The block shows
+   * only what /api/outcomes sends (hidden for a server without the key); a shape that does not add up is said in words.
+   */
+  const REAL_MEASURES = ['react120', 'hours', 'react120_hours'];
+  const REAL_WORDS = {
+    react120: '2 минутын дараа захиалсан бол',
+    hours: 'Брокерын цагаар тооцвол',
+    react120_hours: 'Хоёуланг нь тооцвол',
+  };
+  // Why a row is left out of the comparison, in the order the line names them.
+  const REAL_UNPAIRED_WORDS = [
+    ['measure_uncertain', 'тодорхойгүй'],
+    ['measure_unsettled', 'хараахан тооцоогүй'],
+    ['main_uncertain', 'хаалтын мөчийн тооцоо тодорхойгүй'],
+    ['main_unsettled', 'хаалтын мөчийн тооцоо дуусаагүй'],
+  ];
+  // A measure uncertain at the candle its order starts in: the 1 minute candles after the order are not fetched yet.
+  const REAL_UNCERTAIN_WHY = {
+    no_fine_data: 'Захиалга ажиллаж эхэлсэн минутаас хойших 1 минутын лаа хараахан алга. Дараа дахин шалгана.',
+    fine_incomplete: '1 минутын лаа 15 минутыг бүрэн хамраагүй. Дараа дахин шалгана.',
+  };
+
+  /*
+   * The "realistic" block of an /api/outcomes answer: null when the server sends none (the block stays hidden),
+   * {bad: true} when it is there but does not add up (said in words), else {real}. Per origin: rows = the main counts =
+   * each measure's counts; paired + unpaired = rows; both paired counts over the paired rows; rows + excluded = the
+   * origin's count above. Every measure the page names must be there (an unknown extra one is ignored).
+   */
+  function realisticCheck(data) {
+    const real = data ? data.realistic : undefined;
+    if (real === undefined) {
+      return null;
+    }
+    const blockOk = function (block, whole) {
+      if (!block || typeof block !== 'object' || !statsShape(whole) || !Number.isInteger(block.rows) || block.rows < 0) {
+        return false;
+      }
+      const excluded = block.excluded;
+      if (!excluded || typeof excluded !== 'object' || !Number.isInteger(excluded.no_candles) || excluded.no_candles < 0 ||
+          !Number.isInteger(excluded.pre_fix_late_fill) || excluded.pre_fix_late_fill < 0 ||
+          block.rows + excluded.no_candles + excluded.pre_fix_late_fill !== whole.total) {
+        return false;
+      }
+      if (!statsShape(block.main) || block.main.total !== block.rows) {
+        return false;
+      }
+      return REAL_MEASURES.every(function (measure) {
+        const one = block[measure];
+        const pair = one && typeof one === 'object' ? one.paired : null;
+        if (!pair || typeof pair !== 'object' || !statsShape(one.stats) || one.stats.total !== block.rows ||
+            !Number.isInteger(pair.rows) || pair.rows < 0 || !pair.unpaired || typeof pair.unpaired !== 'object') {
+          return false;
+        }
+        let left = 0;
+        for (const item of REAL_UNPAIRED_WORDS) {
+          const count = pair.unpaired[item[0]];
+          if (!Number.isInteger(count) || count < 0) {
+            return false;
+          }
+          left += count;
+        }
+        return pair.rows + left === block.rows && statsShape(pair.main) && statsShape(pair.measure) &&
+          pair.main.total === pair.rows && pair.measure.total === pair.rows;
+      });
+    };
+    const by = real && typeof real === 'object' ? real.by_origin : null;
+    const whole = data.stats_by_origin;
+    // The words say «2 минут» and «Симуляц»: a block of another reaction time or label is not drawn under them.
+    const ok =
+      Boolean(by) && typeof by === 'object' && real.label === 'simulation' && real.announced === false &&
+      typeof real.available === 'boolean' && Number.isInteger(real.measure_version) && real.reaction_seconds === 120 &&
+      (real.candles_from === null || isNum(real.candles_from)) && real.available === (real.candles_from !== null) &&
+      Array.isArray(real.measures) && REAL_MEASURES.every(function (measure) { return real.measures.indexOf(measure) !== -1; }) &&
+      Boolean(whole) && typeof whole === 'object' &&
+      STAT_ORIGINS.every(function (origin) { return blockOk(by[origin], whole[origin]); });
+    return ok ? { real: real } : { bad: true };
+  }
+
+  /* «2 минутын дараа захиалсан бол: ижил 65 дохион дээр дундаж цэвэр R +0.20 R → +0.08 R · win rate …» */
+  function realPairLine(measure, pair) {
+    const line = el('div', 'origin-card-line');
+    line.setAttribute('data-measure', measure);
+    const label = REAL_WORDS[measure];
+    if (pair.rows === 0) {
+      line.textContent = label + ': харьцуулах дохио хараахан алга';
+      return line;
+    }
+    const main = pair.main;
+    const other = pair.measure;
+    line.append(
+      label + ': ижил ' + countOf(pair.rows) + ' дохион дээр дундаж цэвэр R ',
+      el('strong', null, fmtR(main.avg_net_r)),
+      ' → ',
+      el('strong', null, fmtR(other.avg_net_r)),
+      ' · win rate ' + fmtPct(main.win_rate) + ' → ' + fmtPct(other.win_rate) + ' (n = ' + countOf(main.n_closed) + ' → ' +
+        countOf(other.n_closed) + ' хаагдсан) · оролтгүй дууссан ' + countOf(main.no_entry) + ' → ' + countOf(other.no_entry)
+    );
+    return line;
+  }
+
+  /* One origin's measures: each paired line with what it left out, then the rows no measure was worked out for. */
+  function realCard(origin, block, real) {
+    const card = el('div', 'origin-card');
+    card.setAttribute('data-real-origin', origin);
+    const head = el('div', 'origin-card-head');
+    head.append(originNode(origin), el('span', 'origin-card-total', countOf(block.rows) + ' дохио'));
+    card.appendChild(head);
+    if (block.rows === 0) {
+      card.appendChild(el('div', 'origin-card-line', 'Энэ шүүлтүүрт тооцох дохио алга.'));
+    } else {
+      for (const measure of REAL_MEASURES) {
+        const pair = block[measure].paired;
+        card.appendChild(realPairLine(measure, pair));
+        const parts = [];
+        let left = 0;
+        for (const item of REAL_UNPAIRED_WORDS) {
+          const count = pair.unpaired[item[0]];
+          if (count > 0) {
+            parts.push(item[1] + ' ' + countOf(count));
+            left += count;
+          }
+        }
+        if (left > 0) {
+          const counts = el('div', 'origin-card-counts', 'Харьцуулалтад ороогүй ' + countOf(left) + ': ' + parts.join(', '));
+          counts.setAttribute('data-measure', measure);
+          card.appendChild(counts);
+        }
+      }
+    }
+    const excluded = block.excluded;
+    if (excluded.no_candles + excluded.pre_fix_late_fill > 0) {
+      const parts = [];
+      if (excluded.no_candles > 0) {
+        parts.push('лаа хадгалагдаагүй ' + countOf(excluded.no_candles));
+      }
+      if (excluded.pre_fix_late_fill > 0) {
+        parts.push('хоцорсон дүүргэлтийн засвараас өмнөх ' + countOf(excluded.pre_fix_late_fill));
+      }
+      if (excluded.no_candles > 0 && isNum(real.candles_from)) {
+        parts.push('хадгалсан лаа эхэлсэн: ' + fmtDateTime(real.candles_from));
+      }
+      card.appendChild(el('div', 'origin-card-counts', 'Тооцоонд ороогүй: ' + parts.join(' · ')));
+    }
+    return card;
+  }
+
+  /* «Зөвхөн зарласан»: the announced signals only; «Бүх гарал»: each origin apart (late only when it has rows). */
+  function realisticNodes(data, real) {
+    if (!real.available) {
+      return [el('div', 'panel-note', 'Нэмэлт хэмжүүрийн тооцоо хараахан алга: журналд хадгалсан 15 минутын лаа алга.')];
+    }
+    const by = real.by_origin;
+    const origins = data.origin === 'announced' ? ['live'] : ['live', 'replay', 'late'].filter(function (origin) {
+      return origin !== 'late' || by.late.rows + by.late.excluded.no_candles + by.late.excluded.pre_fix_late_fill > 0;
+    });
+    return origins.map(function (origin) {
+      return realCard(origin, by[origin], real);
+    });
+  }
+
+  /* The block under the help, from the answer on show (renderOutcomes): its loading, error and stale are the panel's. */
+  function renderRealistic(data) {
+    const host = $('out-real');
+    if (!host) {
+      return;
+    }
+    const check = realisticCheck(data);
+    show($('out-real-box'), check !== null);
+    if (check === null) {
+      host.replaceChildren();
+    } else if (check.bad) {
+      host.replaceChildren(
+        el('div', 'panel-note', 'Нэмэлт хэмжүүрийн тооцоог серверийн хариунаас уншиж чадсангүй: хэлбэр нь таарахгүй байна.')
+      );
+    } else {
+      host.replaceChildren.apply(host, realisticNodes(data, check.real));
+    }
+  }
+
+  /* Whether a measure stopped, without a fill, at the candle its order starts in (the minutes after it are missing). */
+  function realOrderStart(v, row) {
+    return v.fill_price === null && isNum(v.entry_from) && isNum(row.signal_time) &&
+      v.uncertain_time === v.entry_from - ((v.entry_from - row.signal_time) % 900);
+  }
+
+  function realStateNode(v, row) {
+    const tag = outStateNode(v);
+    const why = v.state === 'uncertain' && realOrderStart(v, row) ? pick(REAL_UNCERTAIN_WHY, v.uncertain_reason) : undefined;
+    if (why) {
+      tag.title = why;
+    }
+    return tag;
+  }
+
+  /*
+   * The row dialog's extra measures (only when the answer sends row.realistic): per measure its state, its fill or
+   * exit, its net R, why it is uncertain, how long the market was closed while it was held and the minute its order
+   * started working. null: none worked out for this row.
+   */
+  function realDetailItems(list, row, now) {
+    const real = row.realistic;
+    if (real === null) {
+      detailItem(list, 'Нэмэлт хэмжүүр', 'Тооцоогүй: энэ дохионы 15 минутын лаа хадгалагдаагүй эсвэл хараахан тооцоогүй.');
+      return;
+    }
+    if (!real || typeof real !== 'object') {
+      return;
+    }
+    for (const measure of REAL_MEASURES) {
+      if (!Object.prototype.hasOwnProperty.call(real, measure)) {
+        continue;
+      }
+      const v = real[measure];
+      const term = 'Нэмэлт хэмжүүр: ' + REAL_WORDS[measure];
+      if (!v || typeof v !== 'object') {
+        detailItem(list, term, 'Хараахан тооцоогүй.');
+        continue;
+      }
+      const tone = toneOf(v.net_r);
+      const value = [
+        realStateNode(v, row),
+        ' · ' + (v.exit_reason ? exitWords(v) : fillWords(v)),
+        ' · цэвэр ',
+        el('strong', 'tone-' + (tone === 'zero' ? 'muted' : tone), fmtR(v.net_r)),
+      ];
+      if (v.state === 'uncertain') {
+        const own = realOrderStart(v, row) ? pick(REAL_UNCERTAIN_WHY, v.uncertain_reason) : undefined;
+        value.push(' · ' + (own || pick(UNCERTAIN_WHY, v.uncertain_reason) || 'Лаагаар үр дүнг шийдэж чадаагүй.'));
+      }
+      const held = v.closed_candles_held;
+      if (Number.isInteger(held) && held > 0) {
+        const hours = Math.floor(held / 4);
+        const minutes = (held % 4) * 15;
+        const span = [hours ? hours + ' цаг' : '', minutes ? minutes + ' минут' : ''].filter(Boolean).join(' ');
+        value.push(' · зах зээл хаалттай үед ' + span + ' хүлээсэн');
+      }
+      if (isNum(v.entry_from)) {
+        value.push(' · захиалга ажиллаж эхэлсэн минут ' + fmtDateTime(Math.ceil(v.entry_from / 60) * 60));
+      }
+      detailItem(list, term, value);
+    }
   }
 
   // ----- a row's dialog («Дохионы дэлгэрэнгүй») and «График дээр харах»
@@ -7601,6 +8194,9 @@
     detailItem(list, 'Жишиг түвшний хүрэлт', [referenceNode(row.reference, now), ' · ашиг, алдагдлын тоонд орохгүй']);
     detailItem(list, 'Зэрэглэл', gradeTitle(row) || DASH);
     detailItem(list, 'Эх үүсвэр', feedWords(row, feed));
+    if (row.realistic !== undefined) {
+      realDetailItems(list, row, now); // the extra measures, only from a server that sends them
+    }
     return [
       chips,
       list,
@@ -8006,6 +8602,69 @@
   }
 
   /*
+   * The E1 decision rule's line (shadow.e1.prereg; docs/prereg/2026-12-21-e1-decision.md): counts only, never a
+   * statistic. The state comes from the server (draft / frozen / changed, and the one offline evaluation's guard);
+   * the page never evaluates anything. A wrong shape gives no line at all, and so does closed null (a feed other than
+   * the rule's binance XAUUSDT M15, whose rows never enter it).
+   */
+  function shadowPreregLine(p) {
+    if (!p || typeof p !== 'object' || ['draft', 'frozen', 'changed'].indexOf(p.state) < 0) {
+      return null;
+    }
+    const excluded = p.excluded && typeof p.excluded === 'object' ? p.excluded : null;
+    if (!Number.isInteger(p.gate) || !Number.isInteger(p.closed) || !excluded || !Number.isInteger(excluded.late_decided)) {
+      return null;
+    }
+    const evaluated = p.evaluated;
+    if (evaluated !== null && typeof evaluated !== 'object') {
+      return null;
+    }
+    if (evaluated && evaluated.state === 'evaluated') {
+      if (typeof evaluated.passed !== 'boolean') {
+        return null;
+      }
+      return el(
+        'div',
+        'shadow-note',
+        'Урьдчилан бүртгэсэн шалгалт хийгдсэн (нэг удаа; өгөгдлийн ихэнхийг харсны дараа тогтоосон дүрмээр): ' +
+          (evaluated.passed
+            ? 'ТЭНЦСЭН — зөвхөн энэ түүврийн нотолгоо, шууд дүрэм өөрчлөгдөхгүй.'
+            : 'ТЭНЦЭЭГҮЙ — давуу тал харагдсангүй; E1 муу гэсэн нотолгоо биш.') +
+          ' Дэлгэрэнгүй: docs/reports доторх «e1-decision» тайлан.'
+      );
+    }
+    if (evaluated) {
+      return evaluated.state === 'running'
+        ? el('div', 'shadow-note', 'Нэг удаагийн шалгалт эхэлсэн боловч дүн бичигдээгүй: эзэмшигч шалгана.')
+        : null;
+    }
+    if (p.state === 'changed') {
+      return el('div', 'shadow-note', 'Урьдчилан бүртгэсэн дүрэм эсвэл түүний код өөрчлөгдсөн байна: энэ байдлаар шалгалт хийхгүй (эзэмшигч шалгана).');
+    }
+    if (p.state === 'draft') {
+      return el('div', 'shadow-note', 'Шалгах дүрэм: эзэмшигч хараахан баталгаажуулаагүй (төсөл).');
+    }
+    const closed = p.closed;
+    const gate = p.gate;
+    // The frozen document's own caveat (its lines 3-4 and section 11), fixed words, no count typed in: in the text,
+    // not only in the title, which a phone never shows.
+    const seenFirst = ' Дүрмийг өгөгдлийн ихэнхийг харсны дараа тогтоосон: сохор шалгалт биш, харсан өгөгдлөөр ТЭНЦЭХ боломжгүй ' +
+      '(docs/prereg/2026-12-21-e1-decision.md, 11-р хэсэг).';
+    const line = el(
+      'div',
+      'shadow-note',
+      (closed < gate
+        ? 'Урьдчилан бүртгэсэн шалгалт: ' + fmtCount(closed) + ' / ' + fmtCount(gate) +
+            ' хаагдсан (зөвхөн цагтаа шийдсэн дохио; 60 секундээс хойш шийдсэн ' + fmtCount(excluded.late_decided) +
+            ' дохиог тусад нь тоолно, холихгүй). ' + fmtCount(gate) + ' хүрсний дараа эзэмшигч нэг удаа шалгана; түүнээс өмнө дүгнэлт хийхгүй.'
+        : 'Урьдчилан бүртгэсэн шалгалт: ' + fmtCount(closed) + ' / ' + fmtCount(gate) +
+            ' хаагдсан — хэмжээнд хүрсэн. Эзэмшигч нэг удаагийн шалгалтыг ажиллуулна; дүн гартал дүгнэлт хийхгүй.') + seenFirst
+    );
+    line.title = 'Лаа хаагдсанаас хойш 60 секундээс илүү хоцорч шийдсэн дохиог энэ шалгалтад тоолохгүй: E1-ийн симуляц ийм дохиог зарлагдахаас өмнө биелсэн гэж тооцож болох байсан.';
+    return line;
+  }
+
+  /*
    * «Ажиглалт: E1» on «Судалгаа», from its own request (all time, announced signals only: the scope is said on the
    * card). Loading, a failure without data (with «Дахин оролдох») and a stale answer are each said in words.
    */
@@ -8061,6 +8720,10 @@
       nodes.push(
         el('div', 'shadow-note', 'Одоогоор ' + fmtCount(closed) + ' / ' + SHADOW_ENOUGH + ' хаагдсан (бүх хугацаа, зөвхөн зарласан дохио; интервал тооцоогүй · n = ' + fmtCount(closed) + ').')
       );
+      const pl = shadowPreregLine(e1.prereg);
+      if (pl) {
+        nodes.push(pl);
+      }
     }
     nodes.push(
       el('div', null, 'Энэ нь баталгаа биш: шинэ өгөгдөл цуглуулж байна. Хангалттай (100-аас дээш хаагдсан) болохоос өмнө дүгнэлт хийхгүй.')
@@ -8708,6 +9371,7 @@
     if (period === panels.period && side === panels.side && origin === panels.origin) {
       return;
     }
+    const recordGone = period !== panels.period || side !== panels.side; // the record holds every origin: kept for those
     panels.period = period;
     panels.side = side;
     panels.origin = origin;
@@ -8730,7 +9394,15 @@
     more.seq += 1; // a «Цааш» of the old filter still on its way is dropped
     more.busy = false;
     more.error = null;
+    if (recordGone) {
+      const rec = panels.outRecord; // nor the old filter's extra measures, nor their error
+      rec.data = null;
+      rec.error = null;
+      rec.retryAt = 0;
+      rec.viewKey = '';
+    }
     safe(renderOutcomes);
+    safe(renderOutRecord);
     safe(panelTick);
   }
 
@@ -11842,6 +12514,26 @@
         facts.push('өмнөх загварын ' + fmtCount(record.other_models) + ' зорилтыг энд тооцоогүй');
       }
       nodes.push(el('p', 'analysis-record', lead + facts.join(' · ')));
+      // «Нийцэл»: the percentage shown on average beside the share reached, over the same scored targets (the server's
+      // numbers; its gap's week-block interval only from the reading rule's weeks on). An older server sends none.
+      const scoredRows = record.scored;
+      if (isNum(record.mean_prob) && isNum(record.reached_share) && isNum(record.calibration_gap) && Number.isInteger(scoredRows) &&
+          scoredRows > 0) {
+        const gap = Math.round(record.calibration_gap * 1000) / 10;
+        const gapWords = gap < 0 ? Math.abs(gap).toFixed(1) + ' нэгж хувиар бага' : gap > 0 ? gap.toFixed(1) + ' нэгж хувиар их' : 'зөрүүгүй';
+        const closes = Number.isInteger(record.closes) && record.closes > 0 ? ', ' + fmtCount(record.closes) + ' M15 хаалт' : '';
+        const interval = isNum(record.gap_lo) && isNum(record.gap_hi)
+          ? 'зөрүүгийн 95% (ойролцоо, долоо хоногоор): ' + fmtSigned(record.gap_lo * 100, 1) + '…' + fmtSigned(record.gap_hi * 100, 1) + ' нэгж хувь'
+          : 'зөрүүгийн интервал тооцоогүй' + (Number.isInteger(record.min_weeks) ? ': ' + record.min_weeks + ' долоо хоногоос өмнө өгөхгүй' : '');
+        nodes.push(
+          el(
+            'p',
+            'analysis-record analysis-calibration',
+            'Нийцэл: дунджаар ' + fmtPct(record.mean_prob) + ' гэж харуулсан, үүнээс ' + fmtPct(record.reached_share) + ' нь хүрсэн (' +
+              gapWords + '; n = ' + fmtCount(scoredRows) + ' магадлалтай зорилт' + closes + ') · ' + interval + '.'
+          )
+        );
+      }
       if (Number.isInteger(record.min_weeks) && Number.isInteger(record.min_scored)) {
         // The reading rule's threshold and how far the record is (never «… хүрээгүй», which reads as "targets not hit").
         const weeks = Number.isInteger(record.weeks) ? record.weeks : 0;
@@ -15678,6 +16370,7 @@
     safe(renderToday);
     safe(renderPaperHistory);
     safe(renderOutcomes);
+    safe(renderOutRecord);
     safe(renderOutDialog);
     safe(renderShadow);
     safe(renderQuality);

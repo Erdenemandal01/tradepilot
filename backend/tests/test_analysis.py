@@ -255,7 +255,9 @@ def test_the_answer_has_every_timeframe_from_closed_candles_only(tmp_path):
                                          "excluded": 0, "since": None, "model_trained_at": None,
                                          "other_models": 0, "brier_reference": None, "skill": None,
                                          "skill_lo": None, "skill_hi": None, "weeks": 0, "verdict": None,
-                                         "min_weeks": lp.LIVE_MIN_WEEKS, "min_scored": lp.LIVE_MIN_SCORED}  # fmt: skip
+                                         "min_weeks": lp.LIVE_MIN_WEEKS, "min_scored": lp.LIVE_MIN_SCORED,
+                                         "scored_hits": 0, "closes": 0, "mean_prob": None, "reached_share": None,
+                                         "calibration_gap": None, "gap_lo": None, "gap_hi": None}  # fmt: skip
     assert body["last_fresh_at"] == body["updated_at"] == int(NOW)  # the feed is ok and M15 in time
 
 

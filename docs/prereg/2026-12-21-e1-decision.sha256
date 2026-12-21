@@ -1,0 +1,6 @@
+# SHA-256 per file, LF form (evaluate_e1 --hashes); frozen on the owner's approval.
+# Code at freeze (LF form): backend/app/core/e1rule.py ccb98e662f56bcee9c181fe0ded510f89bdebfacd1c2cfb90552b6eeab4be42f
+# Informational (LF form): backend/app/core/simulate.py e280344539515a8ac60e27c8ec0be2c938ecc404012f6d8ca8efd74c900a5f8a; backend/app/core/shadow.py abe6cf4d8de97536e28f742ebfa4d08fc110c5ddc6f8504dcd4a25a5c196ecf7
+5c23ac1372e1d33c9b9cec628d74b9436cd42d724e5b77177c0a41d527401878  2026-12-21-e1-decision.md
+67745b7bdca622bcd2da504e97ebccc72b4a95c96b50e02bd34154f6597b6391  2026-12-21-e1-decision.json
+frozen 2026-12-21 13:00:02 UTC

@@ -21,6 +21,7 @@ Signals only. Full plan: docs/PLAN.md.
 - Tests first for core/. Run `pytest -q` before reporting done.
 - End each phase by showing the acceptance checks and their output.
 - Stop after Phase 4 and report the backtest results.
+- Web tests: the `site` fixture (backend/tests/test_web.py) runs the live feed's and the chart's stopwatch on `s.stopwatch`, moved only by hand; no web test may depend on how much real time passes (audit K7). Deliberate time budgets (`time.monotonic()` or `time.perf_counter()` minus a start, below N seconds) are the exception.
 
 ## Commands
 - Windows dev PC: `python` is the Store stub; use `py -m venv .venv`, then `.venv\Scripts\python`.
@@ -78,6 +79,24 @@ Signals only. Full plan: docs/PLAN.md.
   .sha256. Run it from the folder whose data/ the server uses. The server's three cone files sit beside the journal:
   data/volcone_candles.db (candle store, filled through the source's history call, at most 120 calls a day),
   data/cone_forecasts.db (forward log), data/volcone_record.json (the script's record).
+- Extra outcome measures offline («Илүү бодит нөхцөлөөр тооцвол», 2026-12-21): python -m backend.scripts.measure_realistic
+  --db data/signals.db [--cost 0.30] [--feed SRC:SYM:TF] [--out FILE.md] (works on a copy made through a read-only
+  connection, stored M1 candles only, no network, nothing written into data/; --out whole or not at all; exit 2 on a
+  refusal): the at-close recompute against the stored outcomes, the stored measures that differ, and the paired table
+  GET /api/outcomes shows. After a deploy both counts should be 0.
+- S1 evaluation (offline, once, at the gate): python -m backend.scripts.evaluate_s1 --db data/signals.db [--feed
+  SRC:SYM:TF]; --hashes prints the LF-form hash lines of the S1 pre-registration and its addenda for its .sha256
+  (--db is required unless --hashes).
+- E1 decision rule (offline, once; docs/prereg/2026-12-21-e1-decision.*): python -m backend.scripts.evaluate_e1
+  --db data/signals.db [--feed SRC:SYM:TF] (refuses before 101 closed on-time E1 trades, while an evaluated row is
+  not final, or when the pre-registration or core/e1rule.py differs; exit 2); --status prints the counts and the
+  state only (read-only, no guard) and the retry_pending rows (E1 or C0 uncertain for a reason a later M1 retry can
+  settle, with their age); before the one run, wait until --status lists no retry_pending row younger than the
+  server's candle window (1,500 M15 candles, about 15.6 days; pre-registration section 9), since the run counts such
+  rows as ambiguous; --hashes prints the LF-form lines for its .sha256. Run it from the development
+  folder with --db naming the server's journal (only a read-only copy of it is read), then commit the guard
+  docs/prereg/2026-12-21-e1-decision.evaluated and both reports (docs/reports/<date>-e1-decision.md and -mn.md); the
+  page shows the result only after that commit is deployed and the server restarted.
 - Worker: python -m backend.app.worker (from Phase 6)
 
 ## Conventions
@@ -100,7 +119,10 @@ Signals only. Full plan: docs/PLAN.md.
   the holiday (market_holiday). sessions.is_open and HOURS_LABEL stay unchanged (the level-hit model is checked
   against the label); pricecheck.probably_closed stays for the forecast feature and backtest.py / compare_rules.py; MT5
   readings are flagged when either rule says closed. The filter is part of S1's C0: the change is recorded in the S1
-  pre-registration's addendum 2 and in the journal's meta market_hours.calendar_since.
+  pre-registration's addendum 2 and in the journal's meta market_hours.calendar_since. The earlier C0 filter change
+  (commit 3fe75da: the H1 candle closing at floor(at / 3600) x 3600 or INSUFFICIENT_BARS, and the market-hours test
+  also at dispatch; on the server from 2026-12-13 13:39:01 UTC) is recorded in addendum 3 (frozen 2026-12-21): rows
+  before and after it are pooled, evaluate_s1 reports the split (FILTERS_SINCE) descriptively, never tested apart.
 - When the server ran (2026-12-16, backend/app/runlog.py): data/server_runs.db beside the journal, written only while
   the live feed runs (a heartbeat a minute); gaps (down / asleep) are system alerts and GET /api/state "uptime". The
   server's log lines carry their UTC time (main.configure_logging).
@@ -160,10 +182,15 @@ Signals only. Full plan: docs/PLAN.md.
 - TRADEPILOT_SIGNAL_TIMEFRAME sets the M15 announced-signal feed. GET /api/timeframe-positions
   exposes each of the six chart studies and the selected interval's simulated entries.
 - GET /api/outcomes: limit (1-200) and before ("<signal_time>:<id>", newest first) page only the rows; stats,
-  stats_by_origin {live, late, replay}, stats_by_origin_side (each origin by BUY / SELL, 2026-12-16), rows_total and
-  shadow cover every filtered row. The page shows each origin
+  stats_by_origin {live, late, replay}, stats_by_origin_side (each origin by BUY / SELL, 2026-12-16), rows_total,
+  shadow and realistic (the extra measures, 2026-12-21; each row of the page also carries its own; realistic=false
+  leaves both out, as the page's legs, recent, today and E1 jobs ask) cover every filtered row. The page shows each origin
   apart (never one blended win rate) and never draws a row of another feed. MT5 readings count per
-  (source, source_symbol).
+  (source, source_symbol). Its companion GET /api/outcomes/record («Нэмэлт хэмжүүр», 2026-12-21,
+  core/outcome_record.py) gives for the same period and side, each origin and side apart and never blended: the
+  break-even win rate, mean net R with a UTC-day block-bootstrap 95% interval (approximate, not a pre-registered test;
+  only from 10 UTC days with a closed trade), the runs known at each decision and the one-position-at-a-time result
+  on the cards' own trades; /api/outcomes and /api/stats carry none of its keys.
 - A failed request is never shown as empty or 0: with earlier data «Хуучирсан · сүүлд амжилттай HH:MM» plus
   «Дахин оролдох»; without data an error line plus «Дахин оролдох»; «Хоосон» only after a successful 0-row answer;
   answers are shape-checked; no interval is shown that the API does not give.
@@ -174,6 +201,11 @@ Signals only. Full plan: docs/PLAN.md.
 - Simulated outcomes never use "SL first": a same-candle order is settled with M1 candles or the
   outcome is "uncertain". The old reference touch (filters.outcome) is shown apart and never
   counted in P&L. MT5 prices typed on the page never reach candles, quotes, signals or the forecast.
+  Two extra measures and both together (2026-12-21, core/realistic.py, «Илүү бодит нөхцөлөөр тооцвол»: the order
+  working from 120 s after the decision; broker-hours settlement on core.sessions.calendar_closed) are stored apart
+  (realistic_outcomes, own M1 cache realistic_fine_candles; created when missing, no schema bump), paired with the
+  stored outcome on the same rows, each origin apart, never replacing it; they never write fine_candles, fine_windows
+  or main's M1 state, so no main or E1 outcome_at and no chart position moves. A rule change bumps MEASURE_VERSION.
 
 ## Status
 - Phase 0 (repo and environment): done.
@@ -190,6 +222,18 @@ Signals only. Full plan: docs/PLAN.md.
   `shadow_outcomes`, /api/outcomes "shadow", the page's «Ажиглалт: E1» block): announced signals decided
   after the start stored in data/signals.db on the server's first run with this code; never announced
   (no card, push, email or marker); no conclusion before more than 100 closed trades.
+  Decision rule pre-registered 2026-12-21 (docs/prereg/2026-12-21-e1-decision.*, frozen by the owner's .sha256 at
+  2026-12-21 13:00:02 UTC; core/e1rule.py pinned by its LF SHA-256): one run of backend/scripts/evaluate_e1.py on the
+  on-time live rows (decided <= 60 s after the close; other_rules, sl_mismatch, tp_mismatch, entry_cut and
+  late_decided kept out, counted apart) in decision order up to the 101st closed E1 trade, every evaluated row final;
+  PASS only if the UTC-day bootstrap lower bounds of E1's mean net R and of E1 - C0 on the same signals are > 0 at
+  0.30, else E1's question is closed (no edge shown, not evidence that E1 is worse). Fixed after the data were seen
+  (its section 11, 2026-12-21 12:57:58 UTC): all 95 counted rows, E1 94 closed at -0.066 (C0 on the same signals
+  -0.017); on-time sample 86 pairs, E1 -0.047, E1 - C0 0.000 [-0.323, +0.306], 14 UTC days; a PASS is out of reach
+  on the data seen (a stopping rule, not a blind test). /api/outcomes shadow.e1.prereg and one labelled page line
+  count the on-time closed trades against 101 (counts only; only the rule's feed e1_prereg.RULE_FEED, binance
+  XAUUSDT M15: another feed gets closed null and no line; the line says the rule was fixed after the data were seen,
+  not a blind test); the server never evaluates or freezes anything for E1.
 - Page wording (2026-11-25, the owner's request): the swing tab and the outcomes / backtest panels in plain
   words for a beginner («Том зураг», «Ойрын хөдөлгөөн», conflict warning, «Дэлгэрэнгүй», «Энэ юу гэсэн үг вэ?»).
 - Phase 5 (calendar and news window): built on the server side 2026-11-24 at the owner's request.
@@ -240,7 +284,9 @@ Signals only. Full plan: docs/PLAN.md.
   session, ATR regime, news context; grade joined). GET /api/quality, the «Дохионы чанар» card on «Судалгаа».
   Pre-registration frozen in docs/prereg/2026-12-10-s1-swing-first.* (.sha256): forward live sample from
   selection.S1.started_at, one frozen evaluation at >= 100 closed S1 (UTC-day bootstrap; pass = S1 and S1 - C0 lower
-  bounds > 0 at 0.30); backend/scripts/evaluate_s1.py checks it offline. C0 generation and E1 unchanged; late live
+  bounds > 0 at 0.30); backend/scripts/evaluate_s1.py checks it offline. S1 changed neither C0 nor E1 (C0's own
+  filter changes during the sample: addenda 2 and 3; addendum 3, frozen 2026-12-21, records commit 3fe75da of
+  2026-12-13, pooled, with a descriptive before / after split in the report); late live
   fills now start at decided_at for the C0 outcome only (> 60 s late). On reused history S1 did worse than C0
   (research/2026-12-10-s1-history, descriptive only).
 - Volatility cone «Хэлбэлзлийн хүрээ» (built 2026-12-20 from the reviewed spec; every owner question took its default):
@@ -269,3 +315,22 @@ Signals only. Full plan: docs/PLAN.md.
   .sha256; until then writer.reason is no_prereg and no row exists (the 90-day history is still loaded whenever the
   feed runs: about 6 Binance requests per start). At the server's mid-December uptime the first evaluation is 27 to 33
   weeks away.
+- Honest live record «Нэмэлт хэмжүүр» (built 2026-12-21 from the reviewed spec; every owner question took its default):
+  GET /api/outcomes/record and its block right under the «Дохионы түүх» cards, plus the analysis card's calibration
+  line «Нийцэл» (live_record mean_prob / reached_share / calibration_gap; the gap's interval only from 8 weeks;
+  descriptive, the level-hit reading rule unchanged). Intervals: 10,000 resamples of UTC days, seed 20261210, only from
+  10 days; runs from the rows known at each decision (the stored run column is process-local and unused); one
+  position at a time on the cards' own trades. Journal as of 2026-12-21 07:30 UTC, live, all time: win rate 45.0%
+  against a break-even 43.9% (n = 100), mean net R +0.03 with 95% -0.36 … +0.45 over 14 UTC days (0 inside: no edge
+  shown), 27 runs (longest 10), one at a time 37 taken / 64 skipped / 1 not judged. Level hits were shown above what
+  was reached (1 h: 40.8% shown, 36.4% reached, n = 434, 3 weeks). The terms («Тэнцэх win rate», «Цуврал», «Нийцэл»,
+  «нэгж хувь», «шүүгээгүй», «seed», and «нэмэлт хэмжүүр» on both new blocks) need the owner's reading.
+- Extra outcome measures «Илүү бодит нөхцөлөөр тооцвол» (built 2026-12-21 from the reviewed spec; every owner question
+  took its default: 120 s, replay rows assumed announced at the close, the 9 pre-fix rows kept in the old figures, this
+  title): react120, hours and react120_hours (MEASURE_VERSION 1), worked out by the tracker last in each update
+  (main.create_app passes realistic=True), in GET /api/outcomes "realistic" and the block under the cards' help, each
+  origin apart, paired with the stored outcome, no interval. On a journal copy of 2026-12-21: hours left live
+  unchanged (89 paired) and moved replay from +0.025 to +0.032 R (318 paired); the 120 s measure needs about 408 M1
+  requests (about 34 h of server uptime at 3 per update) before it is mostly paired. The calendar is CME's; MOT
+  Capital's own is not confirmed. Waiting for the owner: merge and deploy, then measure_realistic on the server's
+  journal (0 at-close differences on the copy).

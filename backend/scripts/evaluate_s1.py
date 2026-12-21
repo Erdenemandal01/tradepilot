@@ -1,11 +1,14 @@
 """The one evaluation of the S1 pre-registration (docs/prereg/2026-12-10-s1-swing-first.md), offline.
 
     .venv/Scripts/python -m backend.scripts.evaluate_s1 --db data/signals.db
+    .venv/Scripts/python -m backend.scripts.evaluate_s1 --hashes   (LF-form hash lines for the .sha256; nothing else)
 
 Steps, in this order. A refusal exits with code 2.
 
-1. The pre-registration's hash file (docs/prereg/2026-12-10-s1-swing-first.sha256): every file it names,
-   the .md, the .json and every addendum (``<name>.addendum*``) among them, must have that SHA-256. Line
+1. The pre-registration's hash file (docs/prereg/2026-12-10-s1-swing-first.sha256, read as UTF-8 with or
+   without a BOM, or as UTF-16 with a BOM): every file it names, the .md, the .json and every addendum
+   (``<name>.addendum*``) among them, must have that SHA-256. An addendum enters docs/prereg only together
+   with its hash line, in the owner's freeze commit (``--hashes`` prints its LF-form line). Line
    endings are not part of a frozen hash (addendum 1, A2): the bytes as they are, with CRLF turned into LF,
    or with every line ending turned into CRLF. A missing or different hash is refused, and so is code that
    differs from the pre-registration: core/quality.py's frozen constants and span bound, and the SHA-256 of
@@ -28,7 +31,11 @@ Steps, in this order. A refusal exits with code 2.
    reports any difference; nothing is written back. Without a frozen one, the sample is cut at the close
    of the exit candle of the 100th closed S1 trade (exit order) and the result is labelled as computed
    offline.
-7. It writes docs/reports/<date>-s1-forward.md and docs/reports/<date>-s1-forward-mn.md.
+7. It writes docs/reports/<date>-s1-forward.md and docs/reports/<date>-s1-forward-mn.md. Beside the test, and
+   never tested apart, the reports give the evaluated C0 and S1 rows decided before and after each change of
+   C0's filters during the sample: the market-hours rule (addendum 2, meta market_hours.calendar_since) and the
+   H1 / dispatch filters of commit 3fe75da (addendum 3, ``FILTERS_SINCE``, the server's start at 2026-12-13
+   13:39:01 UTC). The rows of both sides are pooled in the test.
 
 Simulation on the feed's candles ("Симуляц"): not the owner's trades, not broker fills, not financial
 advice. S1 is never announced, and nothing here changes the live rule.
@@ -37,6 +44,7 @@ advice. S1 is never announced, and nothing here changes the live rule.
 from __future__ import annotations
 
 import argparse
+import codecs
 import hashlib
 import json
 import math
@@ -62,6 +70,11 @@ DEFAULT_GUARD = PREREG_DIR / f"{PREREG_NAME}.evaluated"
 START_KEY = "selection.S1.started_at"
 HOURS_KEY = "market_hours.calendar_since"  # addendum 2: the live filter's calendar rule from this moment
 EVALUATION_KEY = "selection.S1.evaluation"
+# Addendum 3: C0's filters changed (commit 3fe75da: the H1 candle closed at the top of the hour, the market-hours
+# check at dispatch)
+# when the server started at 2026-12-13 13:39:01 UTC. No meta key marks it; the split is by decided_at only.
+FILTERS_SINCE = 1797169141.0
+FILTERS_COMMIT = "3fe75da"
 MIN_SCHEMA = 5
 FEED_COLUMNS = ("source", "source_symbol", "timeframe")
 KEY_COLUMNS = (*FEED_COLUMNS, "id")
@@ -137,15 +150,28 @@ def _structure_hash(json_path: Path) -> str:
     return value.lower()
 
 
+def read_hash_file(path: Path) -> str:
+    """The hash file's text: UTF-8 with or without a BOM, or UTF-16 with a BOM (Windows PowerShell 5.1's ``>``),
+    as journal._read_prereg_sha, ledger.check_prereg and volcone_log read theirs."""
+    raw = path.read_bytes()
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return raw.decode("utf-16")
+    return raw.decode("utf-8-sig")
+
+
 def check_prereg(prereg_dir: Path, name: str = PREREG_NAME) -> dict[str, Any]:
     """Every file the hash file names has that SHA-256 (in any line-ending form); the .md, the .json and
     every addendum present (``<name>.addendum*``) must be named. Lines starting with '#' are comments."""
     sums = prereg_dir / f"{name}.sha256"
     if not sums.is_file():
         raise Refused("prereg_hash_missing", f"{sums.name} is missing: the pre-registration is not frozen")
+    try:
+        text = read_hash_file(sums)
+    except (OSError, ValueError) as error:
+        raise Refused("prereg_hash_unreadable", f"{sums.name} cannot be read as UTF-8 or UTF-16 text ({error})") from None
     files: dict[str, str] = {}
     frozen: str | None = None
-    for raw in sums.read_text(encoding="utf-8").splitlines():
+    for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -518,6 +544,7 @@ class Result:
     notes: list[str] = field(default_factory=list)  # causes of a re-derivation difference the script can name
     nonstandard: list[str] = field(default_factory=list)  # paths other than the standard ones (tests only)
     hours: dict[str, Any] | None = None  # addendum 2: the evaluated rows decided before / after the hours change
+    filters: dict[str, Any] | None = None  # addendum 3: the same around the C0 filter change of commit 3fe75da
 
 
 def _variant_rows(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -604,6 +631,7 @@ def evaluate_journal(data: JournalData, prereg: dict[str, Any], now: float) -> R
         computed_at=now,
         notes=notes,
         hours=hours_split(rows, data.hours_since),
+        filters=filters_split(rows, FILTERS_SINCE),
     )
 
 
@@ -640,6 +668,41 @@ def _hours_line_mn(r: Result) -> list[str]:
         f"- Зах зээлийн цагийн дүрэм (addendum 2): {utc(h['since'])} хүртэл `pricecheck.probably_closed`, түүнээс хойш "
         f"`core.sessions.calendar_closed`. Үнэлсэн мөр өмнө / дараа: C0 {h['before']['c0']} / {h['after']['c0']}, "
         f"S1 {h['before']['s1']} / {h['after']['s1']} (тайлбар; тестэд нийлүүлж тооцно)."
+    ]
+
+
+def filters_split(rows: list[dict[str, Any]], since: float | None) -> dict[str, Any] | None:
+    """Addendum 3 (descriptive, never a test): the evaluated rows decided before and after the C0 filter change
+    of commit 3fe75da reached the server (``FILTERS_SINCE``), C0 and S1 counts each."""
+    split = hours_split(rows, since)
+    return None if split is None else {**split, "commit": FILTERS_COMMIT}
+
+
+def _seconds(seconds: float) -> str:
+    return datetime.fromtimestamp(float(seconds), tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _filters_line(r: Result) -> list[str]:
+    if r.filters is None:
+        return []
+    f = r.filters
+    return [
+        f"- C0 filter change (addendum 3, commit {f['commit']}: the H1 candle closed at the top of the hour, the "
+        f"market-hours check at dispatch), on the server from {_seconds(f['since'])}. Evaluated rows before / after: C0 {f['before']['c0']} / "
+        f"{f['after']['c0']}, S1 {f['before']['s1']} / {f['after']['s1']} (descriptive, pooled in the test, never "
+        "tested apart)."
+    ]
+
+
+def _filters_line_mn(r: Result) -> list[str]:
+    if r.filters is None:
+        return []
+    f = r.filters
+    return [
+        f"- C0-ийн шүүлтүүрийн өөрчлөлт (addendum 3, commit {f['commit']}: цагийн эхэнд хаагдсан H1 лаа, илгээх мөчийн зах "
+        f"зээлийн цагийн шалгалт) {_seconds(f['since'])}-д серверт орсон. Үнэлсэн мөр өмнө / дараа: C0 "
+        f"{f['before']['c0']} / {f['after']['c0']}, S1 {f['before']['s1']} / {f['after']['s1']} (тайлбар; тестэд "
+        "нийлүүлж тооцно, тусад нь шалгахгүй)."
     ]
 
 
@@ -732,7 +795,8 @@ def report_en(r: Result) -> str:
         "",
         f"Written {utc(r.computed_at)} by backend/scripts/evaluate_s1.py from a read-only copy of the journal. "
         "Simulation on the price feed's candles: not the owner's trades, not broker fills, not financial advice. "
-        "S1 is never announced. The live rule (C0) is unchanged.",
+        "S1 is never announced. S1 did not change the live rule (C0); C0's filter changes during the sample are in "
+        "addenda 2 and 3.",
         "",
         f"- Pre-registration: docs/prereg/{PREREG_NAME}.md, SHA-256 `{r.prereg['sha256']}` "
         f"(json `{r.prereg['json_sha256']}`; frozen {r.prereg.get('frozen') or '-'}).",
@@ -740,6 +804,7 @@ def report_en(r: Result) -> str:
         f"- Pre-registration addenda: {', '.join(r.prereg.get('addenda') or []) or 'none'}. core/structure.py matches its "
         f"frozen SHA-256 `{r.prereg.get('structure_sha256') or '-'}`.",
         *_hours_line(r),
+        *_filters_line(r),
         *([f"- NON-STANDARD PATHS (not the command line's): {'; '.join(r.nonstandard)}."] if r.nonstandard else []),
         f"- Result source: {source}. Cut: {utc(r.cut)}.",
         f"- Forward rows: {r.forward_rows}; at the cut: {r.rows_at_cut}; after the cut (not part of the evaluation): "
@@ -841,10 +906,12 @@ def report_mn(r: Result) -> str:
         "",
         f"{utc(r.computed_at)}-д backend/scripts/evaluate_s1.py журналын зөвхөн уншдаг хуулбараас бичив. "
         "Симуляц: үнийн эх үүсвэрийн лаан дээрх тооцоо, эзэмшигчийн арилжаа биш, брокерын биелэлт биш, санхүүгийн "
-        "зөвлөгөө биш. S1 хэзээ ч зарлагдахгүй. Шууд дүрэм (C0) өөрчлөгдөөгүй.",
+        "зөвлөгөө биш. S1 хэзээ ч зарлагдахгүй. S1 шууд дүрмийг (C0) өөрчлөөгүй; түүвэр цуглуулах хугацаанд C0-ийн "
+        "шүүлтүүрт орсон өөрчлөлтийг addendum 2, 3-т бичсэн.",
         "",
         f"- Урьдчилсан бүртгэл: docs/prereg/{PREREG_NAME}.md, SHA-256 `{r.prereg['sha256'][:12]}…`.",
         *_hours_line_mn(r),
+        *_filters_line_mn(r),
         f"- Эхэлсэн: {utc(r.started_at)}. Дүнгийн эх: {source}. Таслалт: {utc(r.cut)}.",
         f"- Хаагдсан арилжаа (таслалтаар): C0 {_dig(ev, ('n_closed', 'c0'))}, S1 {_dig(ev, ('n_closed', 's1'))}; "
         f"UTC өдөр: {ev.get('days')}.",
@@ -898,6 +965,21 @@ def report_paths(reports_dir: Path, when: float) -> tuple[Path, Path]:
     return reports_dir / f"{day}-s1-forward.md", reports_dir / f"{day}-s1-forward-mn.md"
 
 
+def shown_path(path: Path) -> str:
+    """A path as the guard records it: relative to the repo, else only its name (no local folder is committed)."""
+    try:
+        return Path(path).resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return Path(path).name
+
+
+def shown_db(db_path: str | Path) -> str:
+    """``--db`` as the guard records it: a relative path as typed (forward slashes), an absolute one as
+    ``shown_path``."""
+    path = Path(db_path)
+    return shown_path(path) if path.is_absolute() else path.as_posix()
+
+
 def write_guard(guard: Path, content: dict[str, Any]) -> None:
     """Created exclusively: when it exists, this pre-registration was evaluated already (or is being so)."""
     guard.parent.mkdir(parents=True, exist_ok=True)
@@ -934,12 +1016,17 @@ def run(
     for path in paths:
         if path.exists():
             raise Refused("report_exists", f"{path} exists already")
+    db_shown = shown_db(db_path)
     # The one-run guard, before the journal is read (addendum 1, A4).
-    write_guard(guard, {"state": "running", "started": utc(now), "prereg_sha256": prereg["sha256"], "db": str(db_path)})
+    write_guard(guard, {"state": "running", "started": utc(now), "prereg_sha256": prereg["sha256"], "db": db_shown})
     try:
-        with tempfile.TemporaryDirectory(prefix="evaluate_s1_") as folder:
-            copy = copy_journal(db_path, Path(folder))
-            data = read_journal(copy, feed)
+        try:
+            with tempfile.TemporaryDirectory(prefix="evaluate_s1_") as folder:
+                copy = copy_journal(Path(db_path), Path(folder))
+                data = read_journal(copy, feed)
+        except (sqlite3.Error, OSError, ValueError) as error:
+            # Not a journal (or unreadable): nothing was seen, so the guard is released like any refusal.
+            raise Refused("journal_unreadable", f"{db_path} cannot be read as a journal ({error})") from None
         result = evaluate_journal(data, prereg, now)
     except Refused:
         guard.unlink(missing_ok=True)  # refused before any statistic was computed: nothing was seen
@@ -948,9 +1035,9 @@ def run(
     guard.write_text(
         json.dumps(
             {
-                "state": "evaluated", "started": utc(now), "prereg_sha256": prereg["sha256"], "db": str(db_path),
+                "state": "evaluated", "started": utc(now), "prereg_sha256": prereg["sha256"], "db": db_shown,
                 "feed": list(result.feed), "cut_source": result.cut_source, "cut": result.cut,
-                "passed": bool(result.evaluation.get("passed")), "reports": [str(p) for p in paths],
+                "passed": bool(result.evaluation.get("passed")), "reports": [shown_path(p) for p in paths],
                 "nonstandard": nonstandard,
             },
             indent=1,
@@ -970,12 +1057,37 @@ def _feed(text: str) -> tuple[str, str, str]:
     return parts[0], parts[1], parts[2]
 
 
+def print_hashes(folder: Path | None = None, stream: Any = None) -> None:
+    """The LF-form SHA-256 lines of the .md, the .json and every addendum in ``folder`` (the real folder by
+    default), for the owner's freeze of an addendum: add only the line the hash file lacks (the existing .md and
+    .json lines are in CRLF form and stay valid). Reads the files only; writes nothing."""
+    folder = folder or PREREG_DIR
+    stream = stream or sys.stdout
+    stream.write("# LF form (evaluate_s1 --hashes); add only the line(s) the hash file lacks, the others stay valid.\n")
+    stream.write(
+        f"# Code (informational, LF form): backend/app/core/quality.py {content_hashes(Path(q.__file__))['lf']}; "
+        f"backend/app/core/structure.py {content_hashes(STRUCTURE_PATH)['lf']}\n"
+    )
+    names = [f"{PREREG_NAME}.md", f"{PREREG_NAME}.json"]
+    names += sorted(p.name for p in folder.glob(f"{PREREG_NAME}.addendum*") if p.is_file())
+    for name in names:
+        path = folder / name
+        if path.is_file():
+            stream.write(f"{content_hashes(path)['lf']}  {name}\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--db", type=Path, required=True, help="the journal file (read through a read-only copy)")
+    parser.add_argument("--db", type=Path, default=None, help="the journal file (read through a read-only copy)")
     parser.add_argument("--feed", type=_feed, default=None, help="source:symbol:timeframe when several feeds exist")
+    parser.add_argument("--hashes", action="store_true", help="print the LF-form SHA-256 lines of the pre-registration's files")
     # No option moves the pre-registration folder or the one-run guard (addendum 1, A4).
     args = parser.parse_args(argv)
+    if args.hashes:
+        print_hashes()
+        return 0
+    if args.db is None:
+        parser.error("--db is required (or --hashes)")
     try:
         result, paths = run(args.db, feed=args.feed)
     except Refused as refused:

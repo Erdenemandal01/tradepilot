@@ -1,15 +1,17 @@
 """The web app: who may see what, the login, and what the API hands the dashboard.
 
 Every app here is built over stand-in frontend files in a temporary folder
-(the real frontend/ is never read), the fake price source of test_live and a
-clock moved by hand. The endless /api/stream response is never read through
-the test client: its generator is driven directly, with a time limit on
-every step.
+(the real frontend/ is never read), the fake price source of test_live, a
+clock moved by hand for the sessions, and a stopwatch moved by hand on which
+the live feed and the chart measure how old their data is (audit K7). The
+endless /api/stream response is never read through the test client: its
+generator is driven directly, with a time limit on every step.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import hmac
 import json
@@ -26,6 +28,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import __version__, auth, live, main, notify
+from backend.app.chart import ChartCandles
 from backend.app.config import Settings
 from backend.scripts import set_password
 from backend.tests.test_live import (
@@ -81,8 +84,17 @@ class FakeTime:
 
 
 class Site:
-    def __init__(self, app: Any, source: FakeSource, notifier: notify.Notifier, clock: FakeTime, frontend: Any) -> None:
+    def __init__(
+        self,
+        app: Any,
+        source: FakeSource,
+        notifier: notify.Notifier,
+        clock: FakeTime,
+        frontend: Any,
+        stopwatch: FakeClock,
+    ) -> None:
         self.app, self.source, self.notifier, self.clock, self.frontend = app, source, notifier, clock, frontend
+        self.stopwatch = stopwatch  # the feed's and the chart's stopwatch (time.monotonic in the real app): moved only by hand
         self.feed = app.state.feed
         self.loaded = False
 
@@ -119,6 +131,14 @@ def site(tmp_path, monkeypatch):
     clock = FakeTime()
     monkeypatch.setattr(main, "time", clock)
     monkeypatch.setattr(live, "REPLAY", 12)  # the real 192 candles cost half a second per load
+    # The live feed and the chart measure how old their data is on this stopwatch (time.monotonic in the real
+    # app). It moves only when a test moves it: s.stopwatch.now += seconds. On the real one, a full run on six
+    # workers once read "late" where these tests expect "ok" (audit K7): the feed stamps fresh data before the
+    # first load's own work (the replay, two SQLite files read for the first time), and under CPU load a probe
+    # saw that work take up to 15 s, over LATE_AFTER (10 s).
+    stopwatch = FakeClock(5000.0)
+    monkeypatch.setattr(main, "LiveFeed", functools.partial(live.LiveFeed, timer=stopwatch))
+    monkeypatch.setattr(main, "ChartCandles", functools.partial(ChartCandles, timer=stopwatch))
     sites: list[Site] = []
 
     def make(
@@ -149,7 +169,7 @@ def site(tmp_path, monkeypatch):
         source = FakeSource(UP, cursor, FakeClock(opens_at(cursor - 1) + 3))
         notifier = notify.MemoryNotifier() if notifier is None else notifier
         app = main.create_app(settings, source=source, notifier=notifier, run_feed=False)
-        sites.append(Site(app, source, notifier, clock, frontend))
+        sites.append(Site(app, source, notifier, clock, frontend, stopwatch))
         return sites[-1]
 
     yield make
@@ -774,6 +794,35 @@ def test_state_is_the_feeds_snapshot_and_the_smaller_routes_are_parts_of_it(site
     assert member.get("/api/signals?limit=1").json() == state["log"][:1]
     assert member.get("/api/signals?limit=5000").json() == state["log"]
     assert member.get("/api/signals?limit=many").status_code == 422
+
+
+def test_the_state_route_tells_the_feeds_own_lateness_by_the_sites_stopwatch(site):
+    # Audit K7: the site's feed and chart run on s.stopwatch, never on real time. Moving it by hand must still
+    # reach the routes, so the fixture cannot hide a feed that reads late or down, or a chart that is old.
+    s = site()
+    s.load()
+    member = s.member()
+    chart = s.app.state.chart
+    state = member.get("/api/state").json()
+    assert (state["feed"], state["age"]) == ("ok", 0.0)
+    assert chart.live("M15")["age"] == 0.0  # what /api/candles/stream sends
+    s.stopwatch.now += live.LATE_AFTER - 0.5
+    assert member.get("/api/state").json()["feed"] == "ok"
+    s.stopwatch.now += 0.5  # LATE_AFTER seconds without fresh data (the late limit with the default 2 s poll)
+    state = member.get("/api/state").json()
+    assert (state["feed"], state["age"]) == ("late", live.LATE_AFTER)
+    assert chart.live("M15")["age"] == live.LATE_AFTER
+    stale = float(Settings(_env_file=None).stale_after_seconds)  # 60 s by default
+    s.stopwatch.now += stale - live.LATE_AFTER
+    state = member.get("/api/state").json()
+    assert (state["feed"], state["age"]) == ("down", stale) and state["bars"] == {}
+    assert member.get("/api/quote").json()["feed"] == "down"
+    # Fresh data again: the source's clock as far on as the stopwatch, so the new quote is not behind the feed's
+    # clock and its time changes the answer (an unchanged answer would not count as fresh).
+    s.source.clock.now += stale
+    s.load()
+    assert member.get("/api/state").json()["feed"] == "ok"
+    assert chart.live("M15")["age"] == 0.0
 
 
 def test_the_app_applies_the_market_hours_rule_at_the_weekend(site):

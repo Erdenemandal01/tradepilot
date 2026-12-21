@@ -189,6 +189,76 @@ def test_the_outcomes_panel_explains_its_words_and_shows_the_e1_block():
                  "'Энэ нь баталгаа биш: шинэ өгөгдөл цуглуулж байна. Хангалттай (100-аас дээш хаагдсан) болохоос өмнө дүгнэлт хийхгүй.'",
                  "e1.announced !== false", "'Түүхэн шалгалтаар ашиг нотлогдоогүй (интервал 0-ийг агуулж байна). '"):
         assert word in APP, word
+    # 2026-12-21: the E1 decision rule's own line (shadow.e1.prereg; docs/prereg/2026-12-21-e1-decision.md), counts only.
+    for word in ("const pl = shadowPreregLine(e1.prereg);", "function shadowPreregLine(p) {",
+                 # evaluated (once), passed or not
+                 "'Урьдчилан бүртгэсэн шалгалт хийгдсэн (нэг удаа; өгөгдлийн ихэнхийг харсны дараа тогтоосон дүрмээр): '",
+                 "'ТЭНЦСЭН — зөвхөн энэ түүврийн нотолгоо, шууд дүрэм өөрчлөгдөхгүй.'",
+                 "'ТЭНЦЭЭГҮЙ — давуу тал харагдсангүй; E1 муу гэсэн нотолгоо биш.'",
+                 "' Дэлгэрэнгүй: docs/reports доторх «e1-decision» тайлан.'",
+                 # running, changed, draft
+                 "'Нэг удаагийн шалгалт эхэлсэн боловч дүн бичигдээгүй: эзэмшигч шалгана.'",
+                 "'Урьдчилан бүртгэсэн дүрэм эсвэл түүний код өөрчлөгдсөн байна: энэ байдлаар шалгалт хийхгүй (эзэмшигч шалгана).'",
+                 "'Шалгах дүрэм: эзэмшигч хараахан баталгаажуулаагүй (төсөл).'",
+                 # frozen, before the gate
+                 "' хаагдсан (зөвхөн цагтаа шийдсэн дохио; 60 секундээс хойш шийдсэн '",
+                 "' дохиог тусад нь тоолно, холихгүй). '",
+                 "' хүрсний дараа эзэмшигч нэг удаа шалгана; түүнээс өмнө дүгнэлт хийхгүй.'",
+                 # frozen, at the gate
+                 "' хаагдсан — хэмжээнд хүрсэн. Эзэмшигч нэг удаагийн шалгалтыг ажиллуулна; дүн гартал дүгнэлт хийхгүй.'",
+                 # both frozen lines: the frozen document's caveat (fixed after most of the data was seen; section 11)
+                 "' Дүрмийг өгөгдлийн ихэнхийг харсны дараа тогтоосон: сохор шалгалт биш, харсан өгөгдлөөр ТЭНЦЭХ боломжгүй ' +",
+                 "'(docs/prereg/2026-12-21-e1-decision.md, 11-р хэсэг).'",
+                 "дүн гартал дүгнэлт хийхгүй.') + seenFirst",
+                 # the frozen lines' title
+                 "'Лаа хаагдсанаас хойш 60 секундээс илүү хоцорч шийдсэн дохиог энэ шалгалтад тоолохгүй: E1-ийн симуляц ийм дохиог "
+                 "зарлагдахаас өмнө биелсэн гэж тооцож болох байсан.'"):
+        assert word in APP, word
+    assert APP.count("'Урьдчилан бүртгэсэн шалгалт: ' + fmtCount(closed) + ' / ' + fmtCount(gate) +") == 2
+
+
+def test_the_e1_rule_line_says_each_state_in_words_and_drops_a_wrong_shape_in_node(tmp_path):
+    script = FAKE_DOM + js_parts("fmtCount", "el", "shadowPreregLine") + r"""
+const base = { name: '2026-12-21-e1-decision', gate: 101, closed: 86,
+  excluded: { other_rules: 0, sl_mismatch: 0, tp_mismatch: 0, entry_cut: 0, late_decided: 8 }, state: 'frozen', evaluated: null };
+const cases = [
+  base, Object.assign({}, base, { closed: 101 }), Object.assign({}, base, { state: 'draft' }),
+  Object.assign({}, base, { state: 'changed' }),
+  Object.assign({}, base, { evaluated: { state: 'running', passed: null, cut: null } }),
+  Object.assign({}, base, { evaluated: { state: 'evaluated', passed: false, cut: 1797000000 } }),
+  Object.assign({}, base, { evaluated: { state: 'evaluated', passed: true, cut: 1797000000 } }),
+  null, Object.assign({}, base, { state: 'evaluated' }), Object.assign({}, base, { closed: 8.5 }),
+  Object.assign({}, base, { excluded: {} }), Object.assign({}, base, { evaluated: 'x' }),
+  Object.assign({}, base, { evaluated: undefined }), Object.assign({}, base, { evaluated: { state: 'evaluated', passed: 'no' } }),
+  // another feed (journal.e1_block): closed and excluded null, also once evaluated
+  Object.assign({}, base, { closed: null, excluded: null }),
+  Object.assign({}, base, { closed: null, excluded: null, evaluated: { state: 'evaluated', passed: false, cut: 1797000000 } }),
+];
+console.log(JSON.stringify(cases.map(function (c) {
+  const line = shadowPreregLine(c);
+  return line === null ? null : [line.className, line.textContent, line.title];
+})));
+"""
+    got = run_node(tmp_path, "e1_rule_line.js", script)
+    title = ("Лаа хаагдсанаас хойш 60 секундээс илүү хоцорч шийдсэн дохиог энэ шалгалтад тоолохгүй: E1-ийн симуляц ийм "
+             "дохиог зарлагдахаас өмнө биелсэн гэж тооцож болох байсан.")
+    seen_first = (" Дүрмийг өгөгдлийн ихэнхийг харсны дараа тогтоосон: сохор шалгалт биш, харсан өгөгдлөөр ТЭНЦЭХ боломжгүй "
+                  "(docs/prereg/2026-12-21-e1-decision.md, 11-р хэсэг).")
+    assert got[0] == ["shadow-note", "Урьдчилан бүртгэсэн шалгалт: 86 / 101 хаагдсан (зөвхөн цагтаа шийдсэн дохио; 60 секундээс "
+                      "хойш шийдсэн 8 дохиог тусад нь тоолно, холихгүй). 101 хүрсний дараа эзэмшигч нэг удаа шалгана; түүнээс "
+                      "өмнө дүгнэлт хийхгүй." + seen_first, title]
+    assert got[1] == ["shadow-note", "Урьдчилан бүртгэсэн шалгалт: 101 / 101 хаагдсан — хэмжээнд хүрсэн. Эзэмшигч нэг удаагийн "
+                      "шалгалтыг ажиллуулна; дүн гартал дүгнэлт хийхгүй." + seen_first, title]
+    assert got[2][1] == "Шалгах дүрэм: эзэмшигч хараахан баталгаажуулаагүй (төсөл)." and got[2][2] == ""
+    assert got[3][1].startswith("Урьдчилан бүртгэсэн дүрэм эсвэл түүний код өөрчлөгдсөн байна") and got[3][2] == ""
+    assert got[4][1] == "Нэг удаагийн шалгалт эхэлсэн боловч дүн бичигдээгүй: эзэмшигч шалгана."
+    lead = "Урьдчилан бүртгэсэн шалгалт хийгдсэн (нэг удаа; өгөгдлийн ихэнхийг харсны дараа тогтоосон дүрмээр): "
+    assert got[5][1] == (lead + "ТЭНЦЭЭГҮЙ — давуу тал харагдсангүй; E1 муу гэсэн "
+                         "нотолгоо биш. Дэлгэрэнгүй: docs/reports доторх «e1-decision» тайлан.")
+    assert got[6][1].startswith(lead + "ТЭНЦСЭН — зөвхөн энэ түүврийн нотолгоо")
+    assert got[7:14] == [None] * 7  # a wrong shape says nothing rather than something made up
+    assert got[14:] == [None, None]  # another feed's rows never enter the rule: no line
+    assert not any("сигнал" in line[1] for line in got[:7])
 
 
 def test_the_calendar_card_names_the_official_provider_and_lists_its_sources_as_text():
@@ -445,6 +515,7 @@ def test_every_section_sits_on_its_screen_with_its_ids_kept():
                  "rules-status", "mt5-btn"],
         "history": ["outcomes", "out-period", "out-side", "out-origin", "out-stats", "out-help", "out-rows", "out-empty",
                     "out-status", "out-pager", "out-count", "out-more", "out-reset", "out-dialog", "out-dialog-chart",
+                    "out-real-box", "out-real", "out-real-help",
                     "log", "log-body", "log-empty", "log-count", "log-status", "log-retry"],
         # The E1 block left the history (2026-12-04, stage 3): its own request on «Судалгаа», all time, announced only.
         "research": ["out-shadow", "research-e1", "out-grades", "bt", "bt-body"],
@@ -491,8 +562,11 @@ def test_the_panels_asked_for_follow_the_screen_on_show():
     assert "if (wantsGrades() && panelDue(grades, PANEL_EVERY_MS.grades))" in tick
     # The swing view, the news, the marker legs and the backtest (the rules tile) are asked for on every screen.
     for always in ("runPanelJob(swing, '/api/swing'", "runPanelJob(news, '/api/news', takeNews)",
-                   "runPanelJob(legs, outcomesUrl('7d', 'all', 'all'), takeLegs)", "runPanelJob(bt, '/api/backtest'"):
+                   "runPanelJob(legs, outcomesUrl('7d', 'all', 'all') + NO_REALISTIC, takeLegs)", "runPanelJob(bt, '/api/backtest'"):
         assert always in tick, always
+    # Only «Дохионы түүх» asks with the extra measures; the legs, recent, today and E1 jobs leave them out (review P2).
+    assert "const NO_REALISTIC = '&realistic=false';" in APP and tick.count("+ NO_REALISTIC") == 4
+    assert "outcomesUrl(period, side, origin) + '&limit=' + OUT_PAGE, function" in tick  # the history keeps the block
     show_screen = APP[APP.index("  function showScreen(name, moveFocus) {"):]
     show_screen = show_screen[:show_screen.index("\n  }\n")]
     assert "safe(loadMt5List);" in show_screen and "safe(panelTick);" in show_screen  # the MT5 list loads on «Тохиргоо»
@@ -1139,8 +1213,8 @@ def test_the_recent_signals_and_todays_count_never_show_a_failure_as_empty_in_no
     # «Сүүлийн дохио»: GET /api/outcomes, announced only, three rows (the backend's limit); today's tile from the
     # journal too (today + announced), never from the in-memory log with its replay.
     tick = js_part("panelTick")
-    assert "outcomesUrl('all', 'all', 'announced') + '&limit=' + RECENT_ROWS" in tick and "const RECENT_ROWS = 3;" in APP
-    assert "outcomesUrl('today', 'all', 'announced') + '&limit=' + TODAY_LIMIT" in tick
+    assert "outcomesUrl('all', 'all', 'announced') + '&limit=' + RECENT_ROWS + NO_REALISTIC" in tick and "const RECENT_ROWS = 3;" in APP
+    assert "outcomesUrl('today', 'all', 'announced') + '&limit=' + TODAY_LIMIT + NO_REALISTIC" in tick
     assert "recent.data = outcomesAnswer(body, 'recent');" in tick and "today.data = outcomesAnswer(body, 'today');" in tick
     assert "state.snap.today" not in APP
     # A failed first /api/state no longer leaves every panel on «Ачаалж байна»: they are asked for after it failed.
@@ -1247,7 +1321,7 @@ def test_the_history_screen_has_labelled_filters_a_pager_an_empty_state_and_a_ro
     tick = js_part("panelTick")
     assert "outcomesUrl(period, side, origin) + '&limit=' + OUT_PAGE" in tick and "outcomesPage(body, OUT_PAGE, true);" in tick
     assert "takeOutPage(page);" in tick and "markersFromOut" not in tick
-    assert "if (wantsGrades() && panelDue(e1, PANEL_EVERY_MS.e1))" in tick and "outcomesUrl('all', 'all', 'announced') + '&limit=1'" in tick
+    assert "if (wantsGrades() && panelDue(e1, PANEL_EVERY_MS.e1))" in tick and "outcomesUrl('all', 'all', 'announced') + '&limit=1' + NO_REALISTIC" in tick
     more = js_part("loadMore")
     assert "'&before=' + encodeURIComponent(cursor)" in more and "CURSOR_RE.test(out.cursor)" in more
     assert "if (key !== outKey() || cursor !== out.cursor || !out.rows || !out.data) {" in more  # a moved-on list drops it
@@ -1381,7 +1455,8 @@ def history_script() -> str:
         FAKE_DOM
         + js_parts("MINUS", "DASH", "EN_DASH", "REQUEST_TIMEOUT_MS", "SVG_NS", "CIRCLE", "ICONS", "SOURCE_NAMES", "OUT_COUNTS",
                    "OUT_STATE", "EXIT_WORDS", "ORIGIN_BADGES", "ORIGIN_NAMES", "PERIOD_WORDS", "UNCERTAIN_WHY", "OUT_PAGE",
-                   "GRADE_LETTERS", "GRADE_REASONS", "GRADE_LEGACY")
+                   "GRADE_LETTERS", "GRADE_REASONS", "GRADE_LEGACY", "REAL_MEASURES", "REAL_WORDS", "REAL_UNPAIRED_WORDS",
+                   "REAL_UNCERTAIN_WHY")
         + "const state = { offset: 8, tick: null, source: { name: 'binance', symbol: 'XAUUSDT' }, timeframe: 'M15' };\n"
         + "const NOW_S = 1795189800;\n"  # 2026-11-20 15:50 UTC: 23:50 in the display zone (UTC+8)
         + "function estimatedNow() { return NOW_S; }\n"
@@ -1397,7 +1472,10 @@ def history_script() -> str:
                    "sidePair", "sideLine", "originCard", "outStatsNodes",
                    "outRowNode", "outDividerNode", "renderOutcomes", "outDialog",
                    "signedFrom", "costWords", "fillWords", "exitWords", "settleWords", "feedWords", "detailItem",
-                   "outDetailNodes", "feedMismatch", "rowFeedProblem")
+                   "outDetailNodes", "feedMismatch", "rowFeedProblem",
+                   # «Илүү бодит нөхцөлөөр тооцвол» (2026-12-21): drawn by renderOutcomes, listed in the row dialog.
+                   "realisticCheck", "realPairLine", "realCard", "realisticNodes", "renderRealistic", "realOrderStart",
+                   "realStateNode", "realDetailItems")
     )
 
 
