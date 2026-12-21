@@ -1,0 +1,5 @@
+# SHA-256 per file, LF form (evaluate_volcone --hashes); frozen on the owner's approval.
+# Code at freeze (informational, LF form): backend/app/core/volcone.py 6e391a38bd2888ecdae8aa8243e508c0bbe860d0e1dd1cdfbe73d9c823e56044
+7a7b31a7ec52157f8714df3e7862a68930f3188c65451cfe652d681e4ae79f2b  2026-12-20-volcone-v1.md
+e0b26882a00f79ff8ee7bd273ac20bca1cce6d69a188d702a4abecfb16e7fc87  2026-12-20-volcone-v1.json
+frozen 2026-12-20 15:20:44 UTC
