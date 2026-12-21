@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -124,15 +126,21 @@ def test_without_a_file_the_routes_answer_200_unavailable_and_create_none(site, 
 def test_the_bodies_have_the_documented_shape_as_strict_json(site, tmp_path):
     path = tmp_path / "prediction_ledger.db"
     populate(path)
+    with closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro&immutable=1", uri=True)) as db:
+        stored = db.execute("SELECT value FROM meta WHERE key = ?", (f"prereg.{lg.RULE}",)).fetchone()
+    assert stored is not None  # the populated rows carry the fake world's frozen text hash
     before, files = digest(path), sorted(p.name for p in tmp_path.glob("prediction_ledger*"))
     s = site()
     s.load()
     member = s.member()
     latest, record = strict(member.get(ROUTES["latest"])), strict(member.get(ROUTES["record"]))
     prereg = ledger.check_prereg()
+    # Before the freeze the real check is not ok. After it, this file's rows were written under the fake world's text,
+    # whose hash differs from the real one: the service must then say prereg_changed (ok false), never ok.
+    expected_ok = bool(prereg["ok"]) and stored[0] == prereg["sha256"]
     for body in (latest, record):
         assert body["feed"] == FEED and body["rule"] == lg.RULE
-        assert body["prereg"] == {"file": f"{ledger.PREREG_NAME}.md", "sha256": prereg["sha256"], "ok": prereg["ok"]}
+        assert body["prereg"] == {"file": f"{ledger.PREREG_NAME}.md", "sha256": prereg["sha256"], "ok": expected_ok}
         assert set(body["writer"]) == {"state", "reason", "history", "skipped"}
         assert body["writer"]["state"] in ("writing", "waiting", "off") and body["writer"]["reason"] in WRITER_REASONS
         assert body["writer"]["state"] == "off"  # the site's feed thread does not run: nothing is written
