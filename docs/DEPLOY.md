@@ -51,7 +51,7 @@ Because of the first point the app needs two settings, which `start_tradepilot.p
 The script starts uvicorn with `--no-proxy-headers`, so the app's own rule above is the only
 place that reads `X-Forwarded-For`. (uvicorn's default, used by the plain command in the
 README, also replaces a `127.0.0.1` peer by the last `X-Forwarded-For` entry; the brake is then
-per visitor as well. Checked on uvicorn 0.54.0.)
+per visitor as well. Checked on uvicorn 0.54.0, the version `requirements-lock.txt` pins.)
 
 ### Secure cookies and opening the site on this PC
 
@@ -82,6 +82,25 @@ address.
    The screen may still turn off (`monitor-timeout-ac` does not matter). On battery the PC can
    still sleep; the site is down while it sleeps.
 
+## Python packages and the lock file (2026-12-23)
+
+`requirements.txt` says which libraries the app needs; `requirements-lock.txt` pins the exact versions the whole
+test suite passed with (Python 3.11 on Windows). Install with both, in the repository folder:
+
+    py -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install -r requirements.txt -c requirements-lock.txt
+
+Take a newer library only through a pull request that refreshes the lock and nothing else, so the CI check runs
+on the new versions first; not with `pip install -U` in this folder. A library added to `requirements.txt` goes into
+the lock too, with everything it pulls in: `-c` pins only what the lock lists, and CI fails when it installed
+something the lock does not have.
+
+The live server still shares this development venv: `..\start_release.ps1` runs the release checkout with
+`tradepilot\.venv\Scripts\python.exe`. A package installed or upgraded in the development folder therefore reaches
+the live server at its next restart, with no test in between. A venv of the release checkout's own (installed from
+the lock of the commit it runs) would end that; whether to set one up is the owner's decision, and nothing here
+does it.
+
 ## Start the app
 
 Manually, in a PowerShell window in the repository folder:
@@ -109,6 +128,18 @@ check out, then start: a server started in the middle of a checkout would keep a
 Browsers that still show the old page get «Шинэ хувилбар гарсан · хуудсыг дахин ачаална уу» with a
 reload button. (The release launcher outside the repository, `../run_release.py`, still describes
 checking out while the server runs; its docstring is the owner's to change.)
+
+## Which commit the live server runs (CI, 2026-12-23)
+
+Every pull request and every push to `main` runs the test suite on GitHub (`.github/workflows/tests.yml`:
+Windows, Python 3.11 installed with the lock file, Node 24; the check "tests / pytest"). Move
+`..\tradepilot-release` only to a `main` commit whose "tests / pytest" check is green, then restart in the order
+stop, check out, start (above).
+
+Two GitHub settings of the repository are the owner's to turn on: protect `main` (require a pull request and the
+"pytest" check; the check can be picked only after the workflow has run once), and Dependabot alerts and security
+updates, so that their pull requests go through the same check. Dependabot reads `requirements-lock.txt` because its
+name ends in `.txt`; it skips a pip requirements file that ends in `.lock` (seen on public repositories, 2026-12-23).
 
 ## Before Funnel is turned on again (2026-12-17 audit)
 

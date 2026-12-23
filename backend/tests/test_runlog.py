@@ -317,9 +317,9 @@ process.stdout.write(JSON.stringify(out));
 
 
 def test_the_app_keeps_the_record_only_while_the_live_feed_runs():
-    from backend.tests.test_page_text import APP, PAGE
+    from backend.tests.test_page_text import APP, PAGE, ROOT
 
-    main_text = open("backend/app/main.py", encoding="utf-8").read()
+    main_text = (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")  # never relative: conftest.py
     # Opened, beaten and closed inside the lifespan's «if feed_on:» only: the tests' apps (run_feed=False) never write.
     lifespan = main_text[main_text.index("    async def lifespan("):main_text.index("    app = FastAPI(")]
     assert "        if feed_on:\n            configure_logging()" in lifespan  # before any thread starts

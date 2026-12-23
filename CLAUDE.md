@@ -22,12 +22,30 @@ Signals only. Full plan: docs/PLAN.md.
 - End each phase by showing the acceptance checks and their output.
 - Stop after Phase 4 and report the backtest results.
 - Web tests: the `site` fixture (backend/tests/test_web.py) runs the live feed's and the chart's stopwatch on `s.stopwatch`, moved only by hand; no web test may depend on how much real time passes (audit K7). Deliberate time budgets (`time.monotonic()` or `time.perf_counter()` minus a start, below N seconds) are the exception.
+- Pull requests (2026-12-23, audit 2026-12-16 engineering 0): every PR and every push to main runs the tests job
+  (.github/workflows/tests.yml; the check "pytest", shown as "tests / pytest"); merge only when it is green, and answer
+  .github/pull_request_template.md (the five yes / no questions, the tests run, pre-registered files touched). The page
+  tests run app.js in node: TRADEPILOT_REQUIRE_NODE=1 (CI sets it) makes a missing node fail them instead of skipping
+  them (test_page_text.find_node); pytest -rs lists what skipped. CI skips the checks on real M15 history (12 on
+  2026-12-23; data/binance_XAUUSDT_M15_history.csv is not in git), so a PR that changes backend/app/core/ also needs a
+  run on a PC that has the file, 0 skipped: pytest -q -rs backend/tests/test_quality.py backend/tests/test_smc.py
+  backend/tests/test_volcone.py backend/tests/test_retdist.py backend/tests/test_structure.py
+  backend/tests/test_ledger_core.py. A developer without the file asks the other one to run it. Requiring the check on
+  main is the owner's GitHub setting (it can be picked only after the workflow has run once).
 
 ## Commands
 - Windows dev PC: `python` is the Store stub; use `py -m venv .venv`, then `.venv\Scripts\python`.
-- Install: pip install -r requirements.txt
-- Test: pytest -q -n auto (pytest-xdist on every CPU: the full suite in about 1-2 min instead of 4-5;
-  plain pytest -q still works; use it for a single file or when debugging)
+- Install: pip install -r requirements.txt -c requirements-lock.txt (the lock pins the exact versions the suite passed
+  with, Python 3.11 on Windows; refresh it only in its own PR, from pip freeze of a venv where the full suite passes; a
+  package added to requirements.txt goes into it with everything it pulls in, or CI fails; its name must end in .txt,
+  or Dependabot does not read it)
+- Test: pytest -q -n auto (pytest-xdist on every CPU: the full suite, about 3,840 tests, took 3-8 min on 6 workers on
+  2026-12-23; plain pytest -q still works; use it for a single file or when debugging). The page tests need node
+  (Node.js; CI uses 24); without it they skip, or fail with TRADEPILOT_REQUIRE_NODE=1.
+- CI: .github/workflows/tests.yml (windows-latest, Python 3.11, Node 24, 30 min limit) installs with the lock, checks
+  that pip freeze equals the lock, and runs python -m pytest -q -n auto -rs with TRADEPILOT_REQUIRE_NODE=1 and
+  PYTHONUTF8=1 (the server PC reads text as UTF-8); no secrets, no .env. Only the tests that need
+  data/binance_XAUUSDT_M15_history.csv (not in git) skip there (see "Pull requests" above).
 - Collect candles: python -m backend.scripts.collect_candles --hours 24
 - Gap check: python -m backend.scripts.check_candles data/collect_binance_M15.csv
 - Price comparison: python -m backend.scripts.compare_prices (then --report)
@@ -72,6 +90,8 @@ Signals only. Full plan: docs/PLAN.md.
   TRADEPILOT_BACKUP_DIR (empty: off; read-only connections, quick_check, 14 days + 8 weeks kept; a failure is a
   system alert). By hand: python -m backend.scripts.backup_data [--dest DIR] [--list]. Restoring: docs/DEPLOY.md.
   Tests never back up or plan from the real data folder: every data path in their settings points into tmp_path.
+  test_web.data_paths moves every *_path setting into tmp_path; a new data file setting must be added there (a test
+  checks it).
 - Volatility cone back-test («Хэлбэлзлийн хүрээ», 2026-12-20): python -m backend.scripts.evaluate_volcone
   [--store data/volcone_candles.db | --csv FILE ...] [--out data/volcone_record.json] (opens the store read-only,
   writes the record whole or not at all and docs/reports/<date>-volcone-backtest.md; the server re-reads the record,
@@ -195,6 +215,32 @@ Signals only. Full plan: docs/PLAN.md.
   «Дахин оролдох»; without data an error line plus «Дахин оролдох»; «Хоосон» only after a successful 0-row answer;
   answers are shape-checked; no interval is shown that the API does not give.
 - Tests and checks never press #email-test and never call /api/notify/test (it sends a real e-mail).
+- Tests run cut off from this PC (backend/tests/conftest.py, audit 2026-12-16 engineering 3): an autouse fixture removes
+  every TRADEPILOT_* variable, runs each test from an empty working folder of its own (no .env, no data/; relative
+  data/... defaults land there) and empties get_settings()'s cache before and after. A test that needs a setting sets
+  it itself (monkeypatch.setenv or Settings(...)); committed files are read from conftest.ROOT, never by a relative
+  path. backend.app.main builds its module-level app when it is imported: conftest.py imports it once, from an empty
+  folder and without those variables, before any test file is collected; no test uses that app (test_health builds its
+  own with Settings(_env_file=None)).
+- A failed paper-account cutover never keeps the price feed from starting (audit K1, 2026-12-23; main.create_app's
+  "live-feed" thread runs tracker.prepare_entry_cutoff and timeframe_positions.capture_legacy before feed.run). An
+  OSError or sqlite3.Error (a locked or damaged journal) is retried every 5 s, 12 tries (main.CUTOVER_TRIES; about 1
+  minute for a damaged file, 2-3 for a locked one); after that, as at once on any other error, the failure is logged
+  with its traceback, the chart paper account's worker stays off for that run (timeframe_positions.fail();
+  /api/timeframe-positions says "unavailable"), the system alert paper_cutover_failed is listed (page only, no e-mail)
+  and the feed starts. In selective mode nothing is announced for that run (only the paper account's worker announces
+  there). While the journal cannot be read, or has a newer schema (a release rolled back), the feed announces the M15
+  signals but writes none to it: the log and the history panels' error lines say so. Tests:
+  backend/tests/test_k1_feed_start.py.
+- Selective mode (TRADEPILOT_SELECTIVE_ONLY; audit K4, 2026-12-23) is off by default, in config.py and in .env.example,
+  whose comment explains it. When true, the M15 signals are not announced, e-mailed or journalled; only plans the
+  verified model (TRADEPILOT_SELECTIVE_MODEL_PATH) admits are announced, none without that file. The system alert
+  e-mails (feed down, backups) stop too and the browser shows no feed-down notice; the alerts are still listed
+  (live.py, app.js checkNotifications, pinned by test_selective_delivery.py; against the hard rule's "send a system
+  alert"; the audit's fix, e-mailing system alerts in every mode, waits for the owner; the example's comment and the
+  banner then lose their words about it). Every screen then shows
+  #selective-banner «Сонгомол горим асаалттай: M15 дохио зарлагдахгүй» (fixed words; app.js renderSelectiveBanner,
+  on every tick and snapshot, from their selective_only). Tests: backend/tests/test_k4_selective_default.py.
 - The pages load nothing from other hosts (strict content security policy). Third-party
   browser code is kept in frontend/static/vendor with its licence. No inline scripts.
 - Server strings never go into innerHTML.

@@ -117,6 +117,32 @@ class Site:
         self.feed.poll()
 
 
+def data_paths(folder: Path) -> dict[str, str]:
+    """Every data path setting, inside ``folder``: never a file in data/ on this PC (audit engineering 3)."""
+    return {
+        "csv_path": str(folder / "xauusd_m15.csv"),
+        # Never the model a training run left in data/ on this PC.
+        "forecast_model_path": str(folder / "no_forecast_model.json"),
+        "selective_model_path": str(folder / "no_selective_direction_model.json"),
+        "levelprob_model_path": str(folder / "no_levelprob_model.json"),
+        # Never the journal, the readings or the backtest summary in data/ on this PC.
+        "journal_path": str(folder / "signals.db"),
+        "price_compare_path": str(folder / "price_compare.csv"),
+        "backtest_summary_path": str(folder / "backtest_summary.json"),
+        # Never the level-hit prediction log in data/ on this PC (analysis.py opens it read-write).
+        "level_predictions_path": str(folder / "level_predictions.db"),
+        # Never the calendar cache, fixture or news audit log in data/ on this PC.
+        "calendar_cache_path": str(folder / "calendar_cache.json"),
+        "calendar_csv_path": str(folder / "calendar.csv"),
+        "news_audit_path": str(folder / "news_decisions.db"),
+        # Never the digest or headline files in data/ on this PC (Phase 8).
+        "digest_path": str(folder / "news_digests.db"),
+        "headlines_path": str(folder / "news_headlines.db"),
+        # Never the prediction ledger in data/ on this PC (backup.PATH_SETTINGS names it: test_backup).
+        "prediction_ledger_path": str(folder / "prediction_ledger.db"),
+    }
+
+
 @pytest.fixture
 def site(tmp_path, monkeypatch):
     for name in [name for name in os.environ if name.upper().startswith("TRADEPILOT_")]:
@@ -145,26 +171,7 @@ def site(tmp_path, monkeypatch):
         notifier: notify.Notifier | None = None, settings: Settings | None = None, cursor: int = FRIDAY, **values: Any
     ) -> Site:
         if settings is None:
-            base = {
-                "password_hash": HASH,
-                "session_secret": SECRET,
-                "history_candles": HISTORY,
-                # Never the model a training run left in data/ on this PC.
-                "forecast_model_path": str(tmp_path / "no_forecast_model.json"),
-                # Never the journal, the readings or the backtest summary in data/ on this PC.
-                "journal_path": str(tmp_path / "signals.db"),
-                "price_compare_path": str(tmp_path / "price_compare.csv"),
-                "backtest_summary_path": str(tmp_path / "backtest_summary.json"),
-                # Never the calendar cache, fixture or news audit log in data/ on this PC.
-                "calendar_cache_path": str(tmp_path / "calendar_cache.json"),
-                "calendar_csv_path": str(tmp_path / "calendar.csv"),
-                "news_audit_path": str(tmp_path / "news_decisions.db"),
-                # Never the digest or headline files in data/ on this PC (Phase 8).
-                "digest_path": str(tmp_path / "news_digests.db"),
-                "headlines_path": str(tmp_path / "news_headlines.db"),
-                # Never the prediction ledger in data/ on this PC (backup.PATH_SETTINGS names it: test_backup).
-                "prediction_ledger_path": str(tmp_path / "prediction_ledger.db"),
-            }
+            base = {"password_hash": HASH, "session_secret": SECRET, "history_candles": HISTORY, **data_paths(tmp_path)}
             settings = Settings(_env_file=None, **{**base, **values})
         source = FakeSource(UP, cursor, FakeClock(opens_at(cursor - 1) + 3))
         notifier = notify.MemoryNotifier() if notifier is None else notifier
@@ -689,10 +696,29 @@ def test_logout_clears_the_cookie(site):
 def test_a_password_set_by_the_script_logs_in(site, tmp_path):
     env = tmp_path / ".env"
     assert set_password.main(["--env", str(env)], ask=lambda prompt: "set by the script") == 0
-    visitor = site(settings=Settings(_env_file=env)).visitor()
+    visitor = site(settings=Settings(_env_file=env, **data_paths(tmp_path))).visitor()
     assert login(visitor, "set by the Script").status_code == 401
     assert login(visitor, "set by the script").status_code == 200
     assert visitor.get("/api/state").status_code == 200
+
+
+def test_the_site_fixture_moves_every_data_path_setting_into_the_tests_folder(site, tmp_path, monkeypatch):
+    # A new data file setting must be added to data_paths, or the web tests would open it in data/ on this PC.
+    named = {name for name in Settings.model_fields if name.endswith("_path")}
+    assert named == set(data_paths(tmp_path)), named ^ set(data_paths(tmp_path))
+    built: list[Settings] = []
+    create_app = main.create_app
+
+    def recorded(settings: Settings, **options: Any) -> Any:
+        built.append(settings)
+        return create_app(settings, **options)
+
+    monkeypatch.setattr(main, "create_app", recorded)
+    site()
+    (settings,) = built
+    for name in named:
+        assert Path(getattr(settings, name)).parent == tmp_path, name
+    assert settings.backup_dir == ""  # the one data folder setting: empty, so off
 
 
 # --- security headers ------------------------------------------------------------------------

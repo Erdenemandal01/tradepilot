@@ -121,6 +121,24 @@ replay checks each candle against the news windows known at its own close
 and keeps what the live news filter recorded for it (the audit log), so it
 never turns a blocked or held signal into a sent one.
 
+Before the feed's first cycle its thread runs the chart paper account's
+cutover (`tracker.prepare_entry_cutoff`, `timeframe_positions.capture_legacy`).
+An `OSError` or `sqlite3.Error` (a locked or damaged journal) is retried every
+5 s, 12 tries (`main.CUTOVER_RETRY_SECONDS`, `CUTOVER_TRIES`), before either
+starts: about 1 minute for a damaged file, 2 to 3 for a locked one, where each
+try itself waits a few seconds. After that, as at once on any other error, the
+failure is logged with its traceback, the paper account's worker stays off for
+that run (`/api/timeframe-positions` says `unavailable`; the next start tries
+the cutover again), the system alert `paper_cutover_failed` is listed (no
+e-mail), and the feed starts all the same (audit K1, 2026-12-23;
+backend/tests/test_k1_feed_start.py). In selective mode nothing is announced
+for that run: only the paper account's worker announces there. While the
+journal cannot be read, or has a newer schema (a release rolled back), the
+feed runs and announces, but no signal is written to it. The log says so, and
+the journal's routes fail (503 for an unreadable file, where only `/api/stats`
+answers, with `journal_unavailable`; 500 for a newer schema), so the page's
+history panels show an error line.
+
 ## Login
 
 `python -m backend.scripts.set_password` writes the scrypt hash and a session
@@ -378,7 +396,10 @@ alerts    newest first: {id, time, level: "ok" | "warn" | "down", code, text}
           ажиллаагүй ...»: signals of that time were not announced, the last 48 hours were decided again,
           «дахин»), server_asleep (the process was frozen, the laptop slept, from the heartbeat thread's
           last wake-up to now: signals of that time were decided late after the wake; one still valid
-          then was announced, the rest are «дахин»). A signal
+          then was announced, the rest are «дахин»), paper_cutover_failed (at start-up the chart
+          paper account's cutover failed, after 12 tries on a locked or damaged journal, at once on any
+          other error; names the error's class; not e-mailed; the feed runs, the paper account stays off
+          for the run; see "Flow"). A signal
           has ONE alert: its code and
           text change from signal_pending to signal_emailed or signal_email_failed when the
           send returns (same id). email_failed names the kind of failure. `text` is Mongolian,
@@ -655,6 +676,16 @@ On the six analysis intervals, `GET /api/timeframe-positions?tf=<interval>` incl
 Version 2 adds the same timing check to live and historical selection. The candle body and both one-bar and four-bar changes must point in the proposed direction. The close must be on that side of EMA20, at most one ATR away. Re-evaluate older model files with the updated evaluator to measure this combined rule.
 
 Set `TRADEPILOT_SELECTIVE_ONLY=true` and point `TRADEPILOT_SELECTIVE_MODEL_PATH` to the evaluation artifact. Restart the app to load it. In this mode the shared simulator admits fresh qualified episodes only. Browser and email signal announcements follow an admitted paper plan, including its entry zone, SL and TP. An already filled position continues through settlement. [Evaluation and reproduction](reports/2026-12-14-selective-direction.md)
+
+While `TRADEPILOT_SELECTIVE_ONLY=true` every screen shows the banner «Сонгомол горим асаалттай: M15 дохио
+зарлагдахгүй» (`#selective-banner`, under the news window banner; fixed words in index.html; app.js
+`renderSelectiveBanner` follows the tick's or the snapshot's `selective_only`, which the server sends only in this
+mode; it runs on every tick and with every snapshot, so the ticks alone show the banner while `/api/state` fails).
+`.env.example` sets the switch to `false`, the code's default (audit K4, 2026-12-23). In this mode the
+feed-down e-mail and the other system alert e-mails (a failed backup, say) are not sent either, and the browser
+shows no feed-down or feed-back notice; the alerts are still listed on the page. The banner and the comment in
+`.env.example` say so; if system alerts are one day e-mailed in every mode, both lose those words. Tests:
+backend/tests/test_k4_selective_default.py, backend/tests/test_selective_delivery.py.
 
 ## The announced signals come first on the chart (2026-12-16)
 
@@ -3626,10 +3657,11 @@ switch on «Тохиргоо» (`tradepilot.page.bgNet`, on by default). It neve
 data. Everything below is drawn from the real API.
 
 Shell. The top bar keeps the brand, the status pill (feed state and price age),
-the clock and «Системээс гарах»; under it two global banners: the build banner
+the clock and «Системээс гарах»; under it the global banners: the build banner
 («Шинэ хувилбар гарсан · хуудсыг дахин ачаална уу» with a reload button when
 `/api/state` `build` differs from the page's `<meta name="tp-build">`; the page
-never reloads by itself) and the news window banner. A left rail (icons in a
+never reloads by itself), the news window banner, and in selective mode only
+the selective-mode banner (2026-12-23, "Selective BUY/SELL direction"). A left rail (icons in a
 column of glass, each word kept for screen readers and as its tooltip; a row
 with the words under the icons under 860 px) links the screens:
 

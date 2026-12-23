@@ -998,6 +998,7 @@
       }
     }
     renderLive();
+    safe(renderSelectiveBanner); // here too: the ticks alone must say it while the snapshot fails (audit K4)
     safe(function () {
       applyBars(tick.bars);
     });
@@ -2088,6 +2089,7 @@
     safe(renderEmail);
     safe(updateMarkers);
     safe(renderBuild);
+    safe(renderSelectiveBanner);
   }
 
   function renderSource() {
@@ -5964,6 +5966,11 @@
   /* TRADEPILOT_SELECTIVE_ONLY on the server: the admitted paper plans are the announced signals (with their boxes). */
   function selectiveMode() {
     return Boolean(state.tick?.selective_only || state.snap?.selective_only);
+  }
+
+  /* While selective mode is on, the M15 signals are not announced: the banner says why (audit K4). Its words are fixed. */
+  function renderSelectiveBanner() {
+    show($('selective-banner'), selectiveMode());
   }
 
   function syncPositionToggle() {

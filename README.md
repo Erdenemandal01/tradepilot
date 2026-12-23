@@ -39,7 +39,7 @@ Windows PowerShell (`python` ажиллахгүй бол `py` гэж бичнэ)
 ```powershell
 py -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements.txt -c requirements-lock.txt
 pytest -q
 uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
@@ -49,10 +49,13 @@ macOS / Linux:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt -c requirements-lock.txt
 pytest -q
 uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
+
+`requirements-lock.txt` нь бүх тест давсан яг тэр хувилбаруудыг тогтоодог (Windows, Python 3.11); GitHub дээрх шалгалт ч
+үүгээр суулгана.
 
 Дараа нь <http://127.0.0.1:8000/api/health> хаягийг нээхэд ийм хариу ирнэ:
 

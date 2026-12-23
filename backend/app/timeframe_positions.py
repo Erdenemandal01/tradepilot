@@ -148,6 +148,12 @@ class TimeframePositions:
         self._save_checkpoint(db, self._initial)
         return self._initial
 
+    def fail(self) -> None:
+        """The worker stays off for this run (main: a failed cutover): ``block`` and the background studies'
+        ``range_cone`` answer "unavailable", never a "warming_up" that would not end."""
+        with self._lock:
+            self._error = True
+
     def run(self, stop: threading.Event) -> None:
         while not stop.is_set():
             pause = 3
