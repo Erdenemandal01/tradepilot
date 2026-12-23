@@ -67,6 +67,9 @@ ALERT_TEXTS = {
     "news_shadow": "{side} дохио мэдээний цонхонд орсон: {event}. Shadow горим тул хаагаагүй, бүртгэв.",
     "backup_failed": "Өгөгдлийн нөөц хуулбар хийгдсэнгүй: {reason}. Нэг цагийн дараа дахин оролдоно.",
     "backup_back": "Өгөгдлийн нөөц хуулбар дахин хийгдлээ.",
+    # Promises nothing about the signals: in selective mode none is announced then, and a journal that a newer
+    # version wrote records none (docs/WEB.md "Flow").
+    "paper_cutover_failed": "Графикийн симуляцын данс энэ удаа асаагүй: эхлэх үеийн шилжилт амжилтгүй ({reason}). Ханшийн урсгал үргэлжилнэ; дохионы бүртгэл болон серверийн логийг шалгана уу.",
     "server_gap": "Сервер {start}–{end} хооронд ({length}) ажиллаагүй. Тэр хугацааны дохио зарлагдаагүй: сүүлийн 48 цагийнх «дахин» гэж тооцогдсон.",
     "server_asleep": "Компьютер {start}–{end} хооронд ({length}) унтсан: тэр үеийн дохиог сэрсний дараа хоцорч шийдсэн. Хүчинтэй хэвээр байсныг нь зарласан, бусад нь «дахин».",
 }

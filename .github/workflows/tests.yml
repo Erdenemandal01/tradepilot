@@ -1,0 +1,51 @@
+# Runs the whole test suite on every pull request and on every push to main. The check is called "pytest"
+# (shown as "tests / pytest"); that is the name to require in main's branch protection.
+# Windows, because the live server runs on a Windows PC. Node is installed because the page tests run app.js
+# functions in node; TRADEPILOT_REQUIRE_NODE=1 makes a missing node fail those tests instead of skipping them.
+# No secrets and no .env: the tests use fakes and tmp_path. Tests that need data/*.csv (not in git) skip.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TRADEPILOT_REQUIRE_NODE: "1"
+      # The server PC runs with the UTF-8 code page (65001); the runner's default is 1252. Read and write text
+      # as the server does.
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-lock.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"  # an LTS line, the same major as the dev PC's node
+      - name: Versions
+        run: |
+          python --version
+          node --version
+      - name: Install
+        run: python -m pip install -r requirements.txt -c requirements-lock.txt
+      # -c only constrains the packages the lock lists: one missing from it would be installed at its newest version
+      # with nothing to say so. "<" lines are installed but not locked, ">" lines are locked but not installed.
+      - name: The lock lists everything installed
+        shell: bash
+        run: diff <(python -m pip freeze | tr -d '\r' | sort -f) <(grep -Ev '^(#|$)' requirements-lock.txt | tr -d '\r' | sort -f)
+      - name: Tests
+        run: python -m pytest -q -n auto -rs

@@ -176,6 +176,7 @@ def test_every_documented_alert_code_has_a_mongolian_text():
     values["news_blocked"] = values["news_shadow"] = {"side": "BUY", "event": "Nonfarm Payrolls"}
     values["news_held"] = values["news_unavailable"] = {"side": "SELL"}
     values["backup_failed"] = {"reason": "дискэнд зай хүрэлцэхгүй байна"}
+    values["paper_cutover_failed"] = {"reason": "ValueError"}
     values["server_gap"] = values["server_asleep"] = {"start": "12.16 20:00", "end": "12.16 22:05", "length": "2 цаг 5 мин"}
     documented = {"started", "feed_down", "feed_back", "reloaded", "email_failed", "email_test"}
     documented |= {"signal", "signal_pending", "signal_emailed", "signal_email_failed", "history_gaps"}
@@ -183,6 +184,7 @@ def test_every_documented_alert_code_has_a_mongolian_text():
     documented |= {"news_blocked", "news_held", "news_unavailable", "news_shadow"}
     documented |= {"backup_failed", "backup_back"}  # 2026-12-16: the data backups (backend/app/backup.py)
     documented |= {"server_gap", "server_asleep"}  # 2026-12-16: the run record (backend/app/runlog.py)
+    documented.add("paper_cutover_failed")  # 2026-12-23: the chart paper account at start-up (main.py, audit K1)
     assert set(notify.ALERT_TEXTS) == documented
     for code in documented:
         text = notify.alert_text(code, **values.get(code, {}))

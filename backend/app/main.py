@@ -113,6 +113,11 @@ _PAGE_ANCHORS = (  # where the build meta goes when a page has none: after the f
 )
 JOURNAL_RETRY_SECONDS = 10  # Retry-After of a 503 when the journal file is held by another program
 READINGS_RETRY_SECONDS = 10  # the same when the readings CSV is (Excel on Windows)
+# At start-up a journal that cannot be read (OSError, sqlite3.Error: locked or damaged) is tried this often, this many
+# times, before the live feed starts without the chart paper account (audit K1): about 1 minute for a damaged file, 2 to
+# 3 for a locked one, since each try on a locked file waits a few seconds itself.
+CUTOVER_RETRY_SECONDS = 5
+CUTOVER_TRIES = 12
 _monotonic = time.monotonic  # kept apart from ``time``, which the tests replace with a clock they move
 
 log = logging.getLogger("tradepilot.web")
@@ -672,22 +677,43 @@ def create_app(
                 # Fix the cutover time before starting ingestion. On a temporary old-journal lock
                 # the web app stays available and no competing position can be created.
                 cutoff = feed.now()
+                paper, tries = True, 0
                 while not stop.is_set():
                     try:
                         tracker.prepare_entry_cutoff()
                         timeframe_positions.capture_legacy(lambda: legacy_position(journal, cutoff, settings.outcome_cost_usd))
                         break
-                    except (OSError, sqlite3.Error):
-                        log.warning("timeframe positions: waiting for the existing journal at cutover")
-                        stop.wait(5)
+                    except Exception as error:  # noqa: BLE001 - audit K1: the cutover never keeps the price feed from starting
+                        tries += 1
+                        if isinstance(error, (OSError, sqlite3.Error)) and tries < CUTOVER_TRIES:
+                            log.warning("timeframe positions: waiting for the existing journal at cutover (%s)", type(error).__name__)
+                            stop.wait(CUTOVER_RETRY_SECONDS)
+                            continue
+                        # The M15 signals do not need the chart paper account; in selective mode nothing is announced this
+                        # run. Its worker stays off, so no position competes with one the cutover did not adopt; the feed
+                        # starts and the page lists the alert.
+                        log.exception(
+                            "timeframe positions: the cutover failed (tries: %d); the live feed starts without the chart "
+                            "paper account", tries,
+                        )
+                        paper = False
+                        timeframe_positions.fail()
+                        try:
+                            feed.report("warn", "paper_cutover_failed", reason=type(error).__name__)
+                        except Exception:  # noqa: BLE001 - an alert never keeps the feed from starting either
+                            log.exception("timeframe positions: the cutover alert could not be listed")
+                        break
                 if stop.is_set():
                     return
-                worker = threading.Thread(target=timeframe_positions.run, args=(stop,), name="timeframe-positions", daemon=True)
-                worker.start()
+                worker = None
+                if paper:
+                    worker = threading.Thread(target=timeframe_positions.run, args=(stop,), name="timeframe-positions", daemon=True)
+                    worker.start()
                 try:
                     feed.run(stop)
                 finally:
-                    worker.join(timeout=2)
+                    if worker is not None:
+                        worker.join(timeout=2)
 
             thread = threading.Thread(target=run_feed_with_positions, name="live-feed", daemon=True)
             thread.start()

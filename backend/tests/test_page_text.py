@@ -15,15 +15,27 @@ from typing import Any
 
 import pytest
 
+from backend.tests import conftest
+
 ROOT = Path(__file__).resolve().parents[2]
 APP = (ROOT / "frontend" / "static" / "app.js").read_text(encoding="utf-8")
 PAGE = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
 
 
-def test_app_js_parses():
+def find_node() -> str:
+    """The node program. Without it the test skips, or fails when TRADEPILOT_REQUIRE_NODE=1 was set for the run."""
     node = shutil.which("node")
     if node is None:
+        if conftest.NODE_REQUIRED:
+            pytest.fail(
+                "node is not installed, and TRADEPILOT_REQUIRE_NODE=1 says the node tests must run", pytrace=False
+            )
         pytest.skip("node is not installed")
+    return node
+
+
+def test_app_js_parses():
+    node = find_node()
     result = subprocess.run([node, "--check", str(ROOT / "frontend" / "static" / "app.js")], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
@@ -281,9 +293,7 @@ def test_the_calendar_card_names_the_official_provider_and_lists_its_sources_as_
 
 
 def test_the_sources_line_reads_as_designed_in_node(tmp_path):
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("node is not installed")
+    node = find_node()
     constants = APP[APP.index("  const NEWS_SOURCE_NAMES = {"):]
     constants = constants[:constants.index("\n", constants.index("const NEWS_SOURCE_WAITING"))]
     start = APP.index("  /* One source's error kind in a plain word")
@@ -326,9 +336,7 @@ def digest_text_script() -> str:
 
 
 def run_node(tmp_path, name: str, script: str) -> Any:
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("node is not installed")
+    node = find_node()
     path = tmp_path / name
     path.write_text(script, encoding="utf-8")
     result = subprocess.run([node, str(path)], capture_output=True, text=True, encoding="utf-8")
