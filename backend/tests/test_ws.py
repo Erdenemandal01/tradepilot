@@ -20,6 +20,7 @@ import pytest
 
 from backend.app.datasource import ws
 from backend.app.datasource.base import DataSourceError
+from backend.tests.waits import PATIENCE, PROMPT
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -110,10 +111,10 @@ class Server:
         return socket.create_connection(("127.0.0.1", self.port), timeout=timeout)
 
     def connect(self, **options: Any) -> ws.WebSocket:
-        return ws.connect("wss://stream.example/market/ws/xauusdt@kline_1m", opener=self.opener, timeout=5, **options)
+        return ws.connect("wss://stream.example/market/ws/xauusdt@kline_1m", opener=self.opener, timeout=PATIENCE, **options)
 
     def finish(self) -> Any:
-        self.thread.join(timeout=5)
+        self.thread.join(timeout=PATIENCE)
         self.listener.close()
         assert not self.thread.is_alive(), "the server script never ended"
         if self.errors:
@@ -131,16 +132,16 @@ def test_a_handshake_then_text_messages_a_ping_answered_with_a_pong_and_a_close(
 
     server = Server(script)
     sock = server.connect()
-    assert sock.recv(5) == '{"e":"kline"}'
-    assert sock.recv(5) == "ünïcode"  # the ping in between was answered, not returned
+    assert sock.recv(PATIENCE) == '{"e":"kline"}'
+    assert sock.recv(PATIENCE) == "ünïcode"  # the ping in between was answered, not returned
     with pytest.raises(DataSourceError, match="code 1001"):
-        sock.recv(5)
+        sock.recv(PATIENCE)
     request, pong, close = server.finish()
     assert request.startswith("GET /market/ws/xauusdt@kline_1m HTTP/1.1\r\nHost: stream.example\r\n")
     assert "Sec-WebSocket-Version: 13" in request and "Upgrade: websocket" in request
     assert pong == (ws.PONG, True, b"are you there")  # masked, with the ping's own payload
     assert close == (ws.CLOSE, True, struct.pack("!H", 1001))  # the closing handshake said back
-    assert server.opened == [("stream.example", 443, True, 5)]  # wss: TLS asked for
+    assert server.opened == [("stream.example", 443, True, PATIENCE)]  # wss: TLS asked for
     assert sock.closed
 
 
@@ -192,8 +193,8 @@ def test_an_oversized_frame_is_refused_before_its_payload_is_read():
     sock = server.connect(max_message=4096)
     started = time.monotonic()
     with pytest.raises(DataSourceError, match="longer than 4096"):
-        sock.recv(5)
-    assert time.monotonic() - started < 2  # judged on the header: not after waiting for 10 MB
+        sock.recv(PATIENCE)
+    assert time.monotonic() - started < PROMPT  # judged on the header: not after waiting for 10 MB
     assert sock.closed
     server.finish()
 
@@ -206,7 +207,7 @@ def test_a_fragmented_message_that_grows_past_the_cap_is_refused():
     server = Server(script)
     sock = server.connect(max_message=4096)
     with pytest.raises(DataSourceError, match="longer than 4096"):
-        sock.recv(5)
+        sock.recv(PATIENCE)
     server.finish()
 
 
@@ -223,8 +224,8 @@ def test_endless_empty_fragments_are_counted_against_the_cap():
     sock = server.connect(max_message=64 * 1024)
     started = time.monotonic()
     with pytest.raises(DataSourceError, match="longer than"):
-        sock.recv(5)
-    assert time.monotonic() - started < 2
+        sock.recv(PATIENCE)
+    assert time.monotonic() - started < PROMPT
     assert len(sock._parts or []) <= 64 * 1024 // ws.FRAME_COST  # never more fragments kept than the cap allows
     server.finish()
 
@@ -245,7 +246,7 @@ def test_one_recv_ends_in_its_time_while_frames_without_a_message_keep_coming():
         threading.Thread(target=drain, daemon=True).start()
         pings = frame(ws.PING, b"") * 20_000
         try:
-            deadline = time.monotonic() + 2.0
+            deadline = time.monotonic() + PATIENCE
             while time.monotonic() < deadline and not stop.is_set():
                 peer.conn.sendall(pings)
         except OSError:
@@ -259,7 +260,7 @@ def test_one_recv_ends_in_its_time_while_frames_without_a_message_keep_coming():
     stop.set()
     sock.close()
     server.finish()
-    assert took < 1.2
+    assert took < PROMPT
 
 
 def test_a_status_code_that_is_not_three_ascii_digits_is_not_an_answer():
@@ -284,7 +285,7 @@ def test_a_close_in_the_middle_of_a_frame_is_a_failure_not_a_message():
     server = Server(script)
     sock = server.connect()
     with pytest.raises(DataSourceError, match="in the middle of a frame"):
-        sock.recv(5)
+        sock.recv(PATIENCE)
     server.finish()
 
 
@@ -301,7 +302,7 @@ def test_fragments_with_a_ping_between_them_make_one_message():
 
     server = Server(script)
     sock = server.connect()
-    assert sock.recv(5) == '{"part": "two", "end": 3}'
+    assert sock.recv(PATIENCE) == '{"part": "two", "end": 3}'
     assert server.finish() == (ws.PONG, True, b"1")
 
 
@@ -312,7 +313,7 @@ def test_a_timeout_returns_none_and_a_frame_split_across_the_wait_is_kept_whole(
         peer.handshake()
         whole = frame(ws.TEXT, b"x" * 300)  # a 126-length header: split inside it
         peer.conn.sendall(whole[:3])
-        release.wait(5)
+        release.wait(PATIENCE)
         peer.conn.sendall(whole[3:])
         time.sleep(0.2)
 
@@ -320,7 +321,7 @@ def test_a_timeout_returns_none_and_a_frame_split_across_the_wait_is_kept_whole(
     sock = server.connect()
     assert sock.recv(0.2) is None  # nothing whole yet
     release.set()
-    assert sock.recv(5) == "x" * 300
+    assert sock.recv(PATIENCE) == "x" * 300
     server.finish()
 
 
@@ -345,7 +346,7 @@ def test_a_broken_frame_is_a_failure(data, complaint):
     server = Server(script)
     sock = server.connect()
     with pytest.raises(DataSourceError, match=complaint):
-        sock.recv(5)
+        sock.recv(PATIENCE)
     server.finish()
 
 
@@ -362,8 +363,8 @@ def test_close_from_another_thread_ends_a_waiting_recv():
     threading.Timer(0.2, sock.close).start()
     started = time.monotonic()
     with pytest.raises(DataSourceError):
-        sock.recv(5)
-    assert time.monotonic() - started < 3
+        sock.recv(PATIENCE)
+    assert time.monotonic() - started < PROMPT
     assert server.finish() == (ws.CLOSE, True, struct.pack("!H", 1000))
 
 

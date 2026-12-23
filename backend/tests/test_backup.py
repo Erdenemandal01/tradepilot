@@ -18,6 +18,7 @@ from backend.app import backup, notify
 from backend.app.config import Settings
 from backend.scripts import backup_data
 from backend.tests.test_web import site  # noqa: F401 - the fixture
+from backend.tests.waits import PATIENCE, wait_for
 
 NOW = float(calendar.timegm((2026, 12, 16, 5, 0, 0)))  # a Wednesday, 05:00 UTC
 DAY = 86_400.0
@@ -301,11 +302,9 @@ def test_an_unexpected_error_is_an_alert_and_the_thread_goes_on(tmp_path):
     stop = threading.Event()
     thread = threading.Thread(target=keeper.run, args=(stop,))
     thread.start()
-    deadline = time.monotonic() + 5
-    while not reports and time.monotonic() < deadline:
-        time.sleep(0.01)
+    wait_for(lambda: reports)
     stop.set()
-    thread.join(timeout=5)
+    thread.join(timeout=PATIENCE)
     assert not thread.is_alive()
     assert reports[0] == ("warn", "backup_failed", True, {"reason": backup.REASONS["unexpected"]})
     assert keeper.status()["error"] == "unexpected"

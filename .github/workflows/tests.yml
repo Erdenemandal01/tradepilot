@@ -47,5 +47,11 @@ jobs:
       - name: The lock lists everything installed
         shell: bash
         run: diff <(python -m pip freeze | tr -d '\r' | sort -f) <(grep -Ev '^(#|$)' requirements-lock.txt | tr -d '\r' | sort -f)
+      # The tests' files (hundreds of small SQLite databases, each commit flushed to the disk) go to the runner's work
+      # drive instead of its system drive, where a wait for one of them ran past 10 s (2026-12-23). --durations lists
+      # the slowest tests, so a run shows whether that helps.
       - name: Tests
-        run: python -m pytest -q -n auto -rs
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: python -m pytest -q -n auto -rs --durations=20

@@ -7,7 +7,6 @@ no broker: the MT5 prices are typed by the test as the owner types them.
 from __future__ import annotations
 
 import json
-import time
 from typing import Any
 
 import pytest
@@ -19,18 +18,9 @@ from backend.app.core import pricecheck
 from backend.scripts import compare_prices as cp
 from backend.tests.test_journal import STEP, T0, candles, decision
 from backend.tests.test_web import PASSWORD, SATURDAY, site  # noqa: F401 - the fixture
+from backend.tests.waits import wait_for
 
 ORIGIN = {"Origin": "http://testserver"}
-
-
-def wait_for(condition: Any, timeout: float = 10.0) -> Any:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = condition()
-        if value:
-            return value
-        time.sleep(0.02)
-    raise AssertionError("not reached in time")
 
 
 def open_market(s: Any) -> None:

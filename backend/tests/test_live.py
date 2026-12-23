@@ -30,6 +30,7 @@ from backend.app.core import filters as fl
 from backend.app.datasource.base import DataSource, DataSourceError, Quote
 from backend.app.live import LiveFeed
 from backend.tests.test_filters import M15, START, trend
+from backend.tests.waits import PATIENCE
 
 HISTORY = 1300  # candles kept in memory here: enough closed H1 candles for the H1 score
 REPLAY = 12  # candles judged again on a (re)load in most tests: the real 192 cost half a second each time
@@ -139,7 +140,7 @@ class FakeSource(DataSource):
             self.on_candles()
         if self.error is not None and "candles" in self.error_in:
             if not self.fails_at_once:
-                assert self.quote_left.wait(timeout=5.0), "the quote request never left"
+                assert self.quote_left.wait(timeout=PATIENCE), "the quote request never left"
             raise self.error
         if self.no_candles is not None and self.no_candles(limit):
             return self.seen().iloc[:0].reset_index(drop=True)  # the exchange answered [] to the request
@@ -1406,11 +1407,11 @@ def test_every_cycle_pushes_one_tick_to_each_open_page(make_world):
         first, second = world.feed.subscribe(loop), world.feed.subscribe(loop)
         world.pass_seconds(2)
         await asyncio.to_thread(world.poll)  # the feed runs in a thread of its own
-        got = [await asyncio.wait_for(queue.get(), timeout=5) for queue in (first, second)]
+        got = [await asyncio.wait_for(queue.get(), timeout=PATIENCE) for queue in (first, second)]
         world.feed.unsubscribe(second)
         world.pass_seconds(2)
         await asyncio.to_thread(world.poll)
-        later = await asyncio.wait_for(first.get(), timeout=5)
+        later = await asyncio.wait_for(first.get(), timeout=PATIENCE)
         await asyncio.sleep(0)
         return got, later, first.empty(), second.empty()
 
@@ -1446,7 +1447,7 @@ def test_close_tells_every_open_stream_to_end(make_world):
         loop = asyncio.get_running_loop()
         queues = [world.feed.subscribe(loop), world.feed.subscribe(loop)]
         world.feed.close()
-        return [await asyncio.wait_for(queue.get(), timeout=5) for queue in queues]
+        return [await asyncio.wait_for(queue.get(), timeout=PATIENCE) for queue in queues]
 
     assert asyncio.run(scenario()) == [None, None]
 
