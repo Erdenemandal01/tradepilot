@@ -549,6 +549,13 @@ button {
   transform: rotate(45deg);
 }
 
+/* The market is closed: quiet, a hollow mark, as the chart's own chip (.live-chip.is-closed). */
+.status-pill.is-closed .shape,
+.feed-chip.is-closed .shape {
+  border: 1.5px solid var(--dim);
+  background: none;
+}
+
 .status-pill.is-down,
 .status-pill.is-lost {
   color: var(--down);
@@ -1339,6 +1346,11 @@ button {
   color: var(--warn);
 }
 
+/* Gold's market is closed: a state, not an alarm. */
+.flag-closed {
+  color: var(--muted);
+}
+
 .flag-down {
   border-color: var(--down-line);
   background: var(--down-fill);
@@ -1441,6 +1453,16 @@ button {
 .live-chip.is-down .shape {
   border-radius: 1px;
   background: var(--down);
+}
+
+/* The market is closed and the chart stands still: quiet, a hollow mark, no alarm colour. */
+.live-chip.is-closed {
+  color: var(--muted);
+}
+
+.live-chip.is-closed .shape {
+  border: 1.5px solid var(--dim);
+  background: none;
 }
 
 /* ---------- chart timeframe: quick buttons, the menu button, the menu ---------- */
@@ -1692,6 +1714,24 @@ button {
   inset: 0;
 }
 
+/* Full screen hides the header, the O H L C row and the notes: while the market is closed, the chart says so itself. */
+.chart-closed {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  max-width: calc(100% - var(--axis-width, 66px) - 12px);
+  margin: 0;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--glass-dense);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
 .turns-key { display: inline-flex; gap: 2px; }
 #turn-detail {
   position: absolute;
@@ -1708,6 +1748,11 @@ button {
   pointer-events: none;
 }
 #turn-detail[data-side="SELL"] { border-color: var(--down); }
+/* Full screen while the market is closed: the turn's box opens under the line that says so, never over it. */
+.chart-closed:not([hidden]) ~ #turn-detail { top: 38px; }
+@media (max-width: 560px) {
+  .chart-closed:not([hidden]) ~ #turn-detail { top: 54px; }
+}
 
 #zigzag-guide {
   position: absolute;

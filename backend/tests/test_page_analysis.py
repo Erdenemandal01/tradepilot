@@ -14,7 +14,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from backend.tests.test_page_text import APP, CSS, FAKE_DOM, PAGE, TREE, js_part, js_parts, run_node
+from backend.tests.test_page_text import APP, CSS, FAKE_DOM, MARKET_PARTS, PAGE, TREE, js_part, js_parts, run_node
 
 ANALYSIS_PARTS = (
     "ANALYSIS_WINDOWS", "ANALYSIS_WINDOW_WORDS", "ANALYSIS_TFS", "ANALYSIS_HIGHER", "ANALYSIS_LEVEL_TF",
@@ -29,7 +29,8 @@ ANALYSIS_PARTS = (
     "analysisIntervalChanged", "onAnalysisTargetPick", "pickAnalysisTarget", "analysisLineText", "updateAnalysisLevels",
     "syncAnalysisLines",
     "initAnalysisZones",
-    "syncAnalysisZones", "zoneRank", "zoneLogical", "zoneBox", "paintZone", "drawAnalysisZones",
+    "offChart", "offPrice", "zoneClosed", "syncAnalysisZones", "zoneRank", "zoneLogical", "zoneBox", "paintZone", "drawAnalysisZones",
+    "MONTHS", "WEEK_OFFSET", "candleOpen", "nextOpen", *MARKET_PARTS,
 )  # fmt: skip
 STEP = 900
 T0 = 1795161600  # an M15 open (2026-11-20 08:00 UTC)

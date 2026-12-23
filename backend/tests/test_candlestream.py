@@ -25,6 +25,7 @@ from backend.app.core import candles as cd
 from backend.app.datasource import binance_source as bs
 from backend.app.datasource.base import DataSourceError, StreamCandle
 from backend.app.live import LiveFeed
+from backend.app.marketchart import MarketChart
 from backend.tests.test_chart import NOW, Clock, Native, feed_of, pass_seconds
 from backend.tests.test_live import PC_AHEAD, UP, FakeClock, FakeSource, make_settings, opens_at
 from backend.tests.test_web import SECRET, site, walk  # noqa: F401  (site: the fixture)
@@ -424,6 +425,9 @@ def test_a_feed_that_is_stuck_is_never_shown_as_live_however_far_the_stream_runs
     assert event["mode"] == "poll" and event["at"] == first["at"] and event["age"] == 1860.0
     built = chart.live("M45")
     assert built["mode"] == "poll" and built["age"] == 1860.0
+    # The page's route sends these from MarketChart (2026-12-23), which must not call it live either.
+    sent = MarketChart(chart, chart._source, clock).live("M15")
+    assert (sent["mode"], sent["at"], sent["age"]) == ("poll", first["at"], 1860.0)
 
 
 def test_final_values_of_the_exchange_stay_while_the_feed_is_behind_and_no_candle_reopens(monkeypatch):
@@ -880,7 +884,8 @@ def test_an_event_with_a_number_that_is_not_finite_is_never_sent(site, monkeypat
     monkeypatch.setattr(main, "CHART_CHECK", 0.05)
     s = site()
     s.load()
-    chart = s.app.state.chart
+    # Changed on purpose (2026-12-23): the stream's events come from the market-hours chart (backend/app/marketchart.py).
+    chart = s.app.state.market_chart
     real = chart.live
     calls = []
 
@@ -901,6 +906,7 @@ def test_an_event_with_a_number_that_is_not_finite_is_never_sent(site, monkeypat
 
     data = event(asyncio.run(scenario()))[1]  # strict JSON (json.loads would take NaN; checked below)
     assert data["bars"] and data["at"] is not None and "NaN" not in json.dumps(data)
+    assert len(calls) >= 2  # the first one was made and never sent
 
 
 def test_logging_out_ends_the_session_on_the_server_and_its_open_chart_stream(site, monkeypatch):  # noqa: F811

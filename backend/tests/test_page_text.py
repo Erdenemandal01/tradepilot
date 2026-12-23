@@ -946,6 +946,13 @@ def js_parts(*names: str) -> str:
     return "".join(js_part(name) for name in names)
 
 
+# Gold's market hours on the page (2026-12-23, the closed-market chart): the helpers that the markers, the boxes, the
+# layers, the cone and the week panel now ask. A script that runs one of those takes them along; without a `market`
+# block in its tick the market is open and nothing else changes (test_page_market.py tests the closed hours).
+MARKET_PARTS = ("CLOSURE_WORDS", "CLOSED_FORECAST", "closureOf", "knownClosures", "marketState", "reopenWords", "marketSeconds",
+                "candleEnd", "slotsTo", "barsUpTo", "closedAt", "candlePlace")
+
+
 # Just enough of a DOM for the page's builders (el, icon, replaceChildren, textContent, attributes, classes).
 FAKE_DOM = r"""
 class FakeText { constructor(text) { this.textContent = String(text); } }
@@ -1715,8 +1722,8 @@ def test_show_on_chart_draws_the_fill_tp_sl_and_exit_of_a_journal_row_in_node(tm
         + "const COLOR = { history: 'lime', up: 'teal', down: 'rose', muted: 'grey' };\n"
         + "const chart = { loadedTf: 'M15', shift: 0, index: new Map() };\n"
         + "for (let t = 1795176000; t < 1795190000; t += 900) { chart.index.set(t, 0); }\n"
-        + js_parts("candleOpen", "toChartTime", "markerOf", "focusRowOf", "focusMarkers")
-        + "const focus = { row: null };\n"
+        + js_parts("candleOpen", "nextOpen", "toChartTime", "markerOf", "focusRowOf", "focusMarkers", *MARKET_PARTS)
+        + "const focus = { row: null }; const state = {}; chart.bars = Array.from(chart.index.keys(), function (time) { return { time: time }; });\n"
         + f"const row = {json.dumps(row)}; const logRow = {json.dumps(log_row)};\n"
         + "const out = {};\n"
         "focus.row = focusRowOf(row); out.sim = focus.row.sim; out.markers = focusMarkers([]);\n"
@@ -2260,7 +2267,7 @@ def data_status_script() -> str:
         + "const panels = { news: { data: null, error: null, okServer: null } };\n"
         + js_parts("pad2", "shifted", "fmtClock", "fmtDay", "fmtDateTime", "dayIndex", "fmtStamp", "agoText", "sourceName",
                    "sourceFull", "panelErrorText", "staleWords", "newsSourceError", "newsSourcesLine", "snapshotFailing",
-                   "buildDiffers", "feedStatusWords", "uptimeShare", "fmtHours", "uptimeWords", "backupWords", "dataStatusRows")
+                   "buildDiffers", "closureOf", "marketState", "feedStatusWords", "uptimeShare", "fmtHours", "uptimeWords", "backupWords", "dataStatusRows")
     )
 
 

@@ -1,6 +1,6 @@
 """M15 shares the chart's four-hour projected path, independently of the archived one-hour model."""
 
-from backend.tests.test_page_text import FAKE_DOM, js_parts, run_node
+from backend.tests.test_page_text import FAKE_DOM, MARKET_PARTS, js_parts, run_node
 
 
 FIXTURE = FAKE_DOM + """
@@ -29,6 +29,7 @@ const readStore=k=>saved[k]??null, writeStore=(k,v)=>{saved[k]=v;};
     "coneCheckpoints", "outlook", "outlookDuration", "selectOutlook", "renderOutlook", "renderZigzagGuide",
     "plotRangeCone", "toChartTime", "el", "show", "setText", "fmtPrice", "fmtSigned", "fmtDateTime", "fmtStamp",
     "fmtClock", "tzText", "fmtDay", "dayIndex", "shifted", "pad2", "MINUS", "DASH", "fmtPct",
+    *MARKET_PARTS,
 ) + """
 rangeCone.slots={setData:rows=>{slots=rows;}};
 """

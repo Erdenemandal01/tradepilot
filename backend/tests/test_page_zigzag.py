@@ -1,7 +1,7 @@
 """The projected vertices, selected times and chart all agree on one forecast."""
 
 from backend.tests.test_page_range_cone import FIXTURE, TIME_HELPERS
-from backend.tests.test_page_text import FAKE_DOM, js_parts, run_node
+from backend.tests.test_page_text import FAKE_DOM, MARKET_PARTS, js_parts, run_node
 
 
 MODEL = """
@@ -64,7 +64,8 @@ def test_selected_price_lies_on_the_only_drawn_path_in_chart_coordinates(tmp_pat
 
 def test_old_zigzag_preference_migrates_to_one_switch(tmp_path):
     script = FIXTURE + TIME_HELPERS + js_parts(
-        "rangeCone", "forecastPref", "toggleForecast", "refreshProjection", "pollRangeCone", "resetRangeConeRequest"
+        "rangeCone", "forecastPref", "toggleForecast", "refreshProjection", "pollRangeCone", "resetRangeConeRequest",
+        *MARKET_PARTS
     )
     setup = """
     const chart={tf:'M15'}, tfSupported=()=>true, panelDue=()=>true, syncRangeCone=()=>{};
