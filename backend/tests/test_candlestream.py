@@ -43,6 +43,32 @@ def wait_until(condition: Callable[[], Any], timeout: float = 5.0) -> Any:
     raise AssertionError("not reached in time")
 
 
+TICK = 0.016  # seconds: Windows' timer step, the most by which a real wait may end early
+
+
+def waits_asked(chart: ch.ChartCandles) -> list[float]:
+    """The waits between connections as the manager decides them, in order: exact, whatever the clock's step or the
+    machine's load. Call it before ``chart.watch``."""
+    manager, asked = chart._streams, []
+    decide = manager._pause
+
+    def pause(failures: int, error: DataSourceError | None) -> float:
+        asked.append(decide(failures, error))
+        return asked[-1]
+
+    manager._pause = pause
+    return asked
+
+
+def assert_waited(source: Any, asked: list[float], expected: list[float]) -> None:
+    """The waits asked for are ``expected``, and that much real time passed before each next connection."""
+    assert asked[: len(expected)] == expected
+    gaps = [b[1] - a[1] for a, b in zip(source.opened, source.opened[1:])]
+    assert len(gaps) >= len(expected)
+    for gap, wait in zip(gaps, expected):
+        assert gap >= wait - TICK, (gaps, expected)
+
+
 class Script:
     """A stream that hands out its items in order: a candle, an error (the stream breaks), a callable
     (run, then the next item), or None (a read that times out). Then it stays open and silent."""
@@ -85,7 +111,7 @@ class Streaming(Native):
         self.opened: list[tuple[str, float]] = []
 
     def open_candle_stream(self, timeframe: str) -> Script:
-        self.opened.append((timeframe, time.monotonic()))
+        self.opened.append((timeframe, time.perf_counter()))  # not monotonic: on Windows it moves in steps of 15.6 ms
         if not self.scripts:
             raise DataSourceError("no stream to give")
         item = self.scripts.pop(0)
@@ -236,13 +262,14 @@ def test_after_a_reconnect_the_candles_missed_meanwhile_are_there_once_and_in_or
         Script(source.update("M1", start, 0.4), five_minutes_pass, DataSourceError("connection reset")),
         Script(source.update("M1", start + 300, 0.2)),
     ]
+    asked = waits_asked(chart)
     chart.watch("M1")
     wait_until(lambda: int(frame_of(chart, "M1")["time"].iloc[-1]) == start + 300)
     frame = frame_of(chart, "M1")
     assert cd.count_breaks(frame, "M1") == 0 and not frame["time"].duplicated().any()
     assert frame["time"].tolist()[-6:] == [start + 60 * i for i in range(6)]
     assert [tf for tf, _ in source.opened] == ["M1", "M1"]
-    assert source.opened[1][1] - source.opened[0][1] >= FAST["pauses"][0]
+    assert_waited(source, asked, [FAST["pauses"][0]])
     # The tail after the reconnect did not reach the kept candles: the history was loaded again, and
     # the page is told (older candles changed: the old forming one is final now, five more came).
     assert source.calls[-1] == ("M1", 1500) or source.calls[-2] == ("M1", 1500)
@@ -254,11 +281,11 @@ def test_a_refusal_is_waited_out_and_failures_wait_longer_each_time(charts):
     chart, source, _ = charts(pauses=(0.05, 0.15, 0.3))
     chart.candles("M1", 3)
     source.scripts += [DataSourceError("HTTP 429", status=429, retry_after=0.6), DataSourceError("refused")]
+    asked = waits_asked(chart)
     chart.watch("M1")
     wait_until(lambda: len(source.opened) >= 4, timeout=6)
-    gaps = [b[1] - a[1] for a, b in zip(source.opened, source.opened[1:])]
-    assert gaps[0] >= 0.55  # the refusal's own wait, longer than the first pause
-    assert gaps[1] >= 0.14 and gaps[2] >= 0.28 and gaps[2] > gaps[1]  # 0.15, then 0.3: growing
+    # First the refusal's own wait, longer than the first pause; then 0.15 and 0.3: growing.
+    assert_waited(source, asked, [0.6, 0.15, 0.3])
 
 
 def test_a_stream_nobody_watches_stops_and_close_leaves_no_thread(charts):
@@ -529,21 +556,21 @@ def test_a_stream_that_breaks_after_one_update_again_and_again_waits_longer_each
     start = forming("M1")
     chart.candles("M1", 1500)
     source.scripts += [Script(source.update("M1", start, 0.1 * k), DataSourceError("cut")) for k in range(1, 5)]
+    asked = waits_asked(chart)
     chart.watch("M1")
     wait_until(lambda: len(source.opened) >= 4, timeout=6)
-    gaps = [b[1] - a[1] for a, b in zip(source.opened, source.opened[1:])]
-    assert gaps[0] >= 0.04 and gaps[1] >= 0.14 and gaps[2] >= 0.28  # 0.05, 0.15, 0.3: one update is no recovery
+    assert_waited(source, asked, [0.05, 0.15, 0.3])  # one update is no recovery
 
 
 def test_a_reading_error_that_is_not_a_data_source_error_does_not_end_the_thread_or_skip_the_pauses(charts):
     chart, source, _ = charts(pauses=(0.05, 0.15, 0.3))
     chart.candles("M1", 3)
     source.scripts += [Script(OverflowError("int too large")) for _ in range(4)]
+    asked = waits_asked(chart)
     chart.watch("M1")
     thread = chart.stream_threads()[0]
     wait_until(lambda: len(source.opened) >= 4, timeout=6)
-    gaps = [b[1] - a[1] for a, b in zip(source.opened, source.opened[1:])]
-    assert gaps[0] >= 0.04 and gaps[1] >= 0.14 and gaps[2] >= 0.28
+    assert_waited(source, asked, [0.05, 0.15, 0.3])
     assert chart.stream_threads() == [thread]  # the same thread all along
     assert source.scripts == []  # each of the four broke with OverflowError
 
