@@ -19,6 +19,7 @@ from pydantic import SecretStr
 from backend.app.core import grade as gr
 from backend.app.news import digest as dg
 from backend.app.news.headlines import Headline, HeadlineStore
+from backend.tests.waits import PATIENCE
 
 SENTINEL = "SENTINEL-gemini-key-9f8e7d6c5b4a"
 SLOT = 1_799_996_400  # an hour boundary (UTC)
@@ -401,7 +402,7 @@ def test_two_runners_on_one_file_make_one_request_and_the_second_loses_cleanly(t
     class Slow(dg.FakeDigestProvider):
         def generate(self, prompt, schema):
             started.set()
-            assert release.wait(5)
+            assert release.wait(PATIENCE)
             return super().generate(prompt, schema)
 
     slow = Slow(good())
@@ -410,12 +411,12 @@ def test_two_runners_on_one_file_make_one_request_and_the_second_loses_cleanly(t
     second = service(tmp_path, other, runner="B", headlines=HeadlineStore(tmp_path / "headlines.db"))
     worker = threading.Thread(target=first.step)
     worker.start()
-    assert started.wait(5)
+    assert started.wait(PATIENCE)
     second.step()  # the slot is claimed (pending): nothing sent
     assert other.calls == []
     assert second.make(SLOT, NOW) is None  # even asked straight: the claim is lost cleanly
     release.set()
-    worker.join(5)
+    worker.join(PATIENCE)
     assert len(slow.calls) == 1 and second.store.get(SLOT)["gold_bias"] == "bullish"
     assert second.block(NOW)["status"] == dg.READY
 

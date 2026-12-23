@@ -1,7 +1,6 @@
 """The chart's historical minutes are isolated, time-bounded and loaded off-thread."""
 
 import threading
-import time
 from unittest.mock import Mock
 
 import pandas as pd
@@ -9,15 +8,13 @@ import pytest
 
 from backend.app.projection_history import BUFFER, RECENT, WINDOW, ProjectionHistory
 from backend.tests.test_multiframe import T, prices
+from backend.tests.waits import PATIENCE, wait_for
 
 FEED = ("example", "TEST")
 
 
 def wait_for_reader(history):
-    deadline = time.monotonic() + 5
-    while history.loading and time.monotonic() < deadline:
-        time.sleep(.01)
-    assert not history.loading
+    wait_for(lambda: not history.loading)
 
 
 def test_offline_store_clips_to_clock_and_feed_and_keeps_corrections(tmp_path):
@@ -50,7 +47,7 @@ def test_lazy_single_flight_returns_partial_history_then_clipped_download(tmp_pa
     def fetch(tf, start, end):
         calls.append((tf, start, end))
         began.set()
-        assert release.wait(5)
+        assert release.wait(PATIENCE)
         return prices("M1", (WINDOW + BUFFER) // 60 + 20, end=T + 60)
 
     path = tmp_path / "projection.sqlite3"
@@ -59,7 +56,7 @@ def test_lazy_single_flight_returns_partial_history_then_clipped_download(tmp_pa
     assert not calls
     try:
         assert len(cache.minutes(T + 21)) == 4
-        assert began.wait(2) and cache.loading
+        assert began.wait(PATIENCE) and cache.loading
         assert len(cache.minutes(T)) == 4
         assert len(cache.minutes(T - 60)) == 3
         assert calls == [("M1", T - WINDOW - BUFFER, T - 60)]
@@ -105,14 +102,14 @@ def test_shutdown_discards_a_pending_result_and_blocks_new_requests(tmp_path):
 
     def fetch(*args):
         began.set()
-        assert release.wait(5)
+        assert release.wait(PATIENCE)
         return prices("M1", 5)
 
     source = Mock(side_effect=fetch)
     cache = ProjectionHistory(source, FEED, path)
     cache.minutes(T)
     try:
-        assert began.wait(2)
+        assert began.wait(PATIENCE)
         cache.close()
     finally:
         release.set()

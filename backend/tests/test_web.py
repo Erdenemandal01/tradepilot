@@ -43,6 +43,7 @@ from backend.tests.test_live import (
     opens_at,
     strict_json,
 )
+from backend.tests.waits import PATIENCE
 
 PASSWORD = "correct horse battery staple"
 HASH = auth.hash_password(PASSWORD)  # hashed once: scrypt is slow on purpose
@@ -991,13 +992,13 @@ def test_the_stream_sends_the_current_tick_then_one_per_cycle_and_ends_at_shutdo
     async def scenario() -> list[Any]:
         response = await stream_endpoint(s.app)(member_request(s))
         events = response.body_iterator
-        got = [response.media_type, await asyncio.wait_for(anext(events), timeout=5)]
+        got = [response.media_type, await asyncio.wait_for(anext(events), timeout=PATIENCE)]
         s.source.clock.now += 2
         await asyncio.to_thread(s.feed.poll)  # one feed cycle, in a thread as the real loop is
-        got.append(await asyncio.wait_for(anext(events), timeout=5))
+        got.append(await asyncio.wait_for(anext(events), timeout=PATIENCE))
         s.feed.close()  # the server shuts down
         with pytest.raises(StopAsyncIteration):
-            await asyncio.wait_for(anext(events), timeout=5)
+            await asyncio.wait_for(anext(events), timeout=PATIENCE)
         return got
 
     media_type, first, second = asyncio.run(scenario())
@@ -1016,7 +1017,7 @@ def test_a_quiet_stream_sends_keep_alive_comments_until_the_page_leaves(site, mo
     async def scenario() -> list[str]:
         response = await stream_endpoint(s.app)(member_request(s))
         events = response.body_iterator
-        got = [await asyncio.wait_for(anext(events), timeout=5) for _ in range(3)]
+        got = [await asyncio.wait_for(anext(events), timeout=PATIENCE) for _ in range(3)]
         await events.aclose()  # the page went away
         return got
 
@@ -1033,10 +1034,10 @@ def test_an_open_stream_ends_when_its_session_runs_out(site, monkeypatch):
     async def scenario() -> list[str]:
         response = await stream_endpoint(s.app)(member_request(s, hours=1))
         events = response.body_iterator
-        got = [await asyncio.wait_for(anext(events), timeout=5) for _ in range(2)]
+        got = [await asyncio.wait_for(anext(events), timeout=PATIENCE) for _ in range(2)]
         s.clock.now += 3600  # the session's hour is over while the stream is still open
         with pytest.raises(StopAsyncIteration):
-            await asyncio.wait_for(anext(events), timeout=5)
+            await asyncio.wait_for(anext(events), timeout=PATIENCE)
         return got
 
     first, quiet = asyncio.run(scenario())
@@ -1053,7 +1054,7 @@ def test_a_tick_that_arrives_after_logout_is_not_sent(site):
     async def scenario() -> None:
         response = await stream_endpoint(s.app)(request)
         events = response.body_iterator
-        assert event(await asyncio.wait_for(anext(events), timeout=5))[0] == "tick"
+        assert event(await asyncio.wait_for(anext(events), timeout=PATIENCE))[0] == "tick"
         waiting = asyncio.ensure_future(anext(events))  # the stream now waits for the next feed cycle
         await asyncio.sleep(0.05)
         out = await asyncio.to_thread(s.with_token(token).post, "/api/logout")
@@ -1061,7 +1062,7 @@ def test_a_tick_that_arrives_after_logout_is_not_sent(site):
         s.source.clock.now += 2
         await asyncio.to_thread(s.feed.poll)  # the next cycle's tick reaches the queue after the logout
         with pytest.raises(StopAsyncIteration):
-            await asyncio.wait_for(waiting, timeout=5)
+            await asyncio.wait_for(waiting, timeout=PATIENCE)
 
     asyncio.run(scenario())
     assert s.feed._subscribers == {}

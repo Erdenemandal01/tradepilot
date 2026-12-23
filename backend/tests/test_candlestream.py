@@ -28,19 +28,10 @@ from backend.app.live import LiveFeed
 from backend.tests.test_chart import NOW, Clock, Native, feed_of, pass_seconds
 from backend.tests.test_live import PC_AHEAD, UP, FakeClock, FakeSource, make_settings, opens_at
 from backend.tests.test_web import SECRET, site, walk  # noqa: F401  (site: the fixture)
+from backend.tests.waits import PATIENCE, PROMPT, wait_for
 
 FAST = {"pauses": (0.02, 0.05, 0.1), "idle_seconds": 30.0, "read_timeout": 0.02}
 EVENT_KEYS = {"timeframe", "bars", "mode", "at", "age", "rev", "gaps", "error", "retry_after"}
-
-
-def wait_until(condition: Callable[[], Any], timeout: float = 5.0) -> Any:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = condition()
-        if value:
-            return value
-        time.sleep(0.01)
-    raise AssertionError("not reached in time")
 
 
 TICK = 0.016  # seconds: Windows' timer step, the most by which a real wait may end early
@@ -172,7 +163,7 @@ def test_a_stream_moves_the_forming_candle_and_closes_it_without_rest_requests(c
         )
     )
     chart.watch("M1")
-    live_event = wait_until(lambda: (e := chart.live("M1"))["bars"][-1]["time"] == start + 60 and e)
+    live_event = wait_for(lambda: (e := chart.live("M1"))["bars"][-1]["time"] == start + 60 and e)
     assert [(b["time"], b["closed"]) for b in live_event["bars"]] == [(start - 60, True), (start, True), (start + 60, False)]
     assert live_event["bars"][1]["close"] == 4000.0 + start / 86400 % 50 + 0.7
     assert live_event["mode"] == "stream" and live_event["error"] is None and live_event["gaps"] == 0
@@ -193,10 +184,10 @@ def test_a_candle_closed_only_by_the_next_one_is_confirmed_over_rest(charts, mon
 
     source.scripts.append(Script(source.update("M1", start, 0.4), next_minute, source.update("M1", start + 60, 0.1)))
     chart.watch("M1")
-    wait_until(lambda: int(frame_of(chart, "M1")["time"].iloc[-1]) == start + 60)
+    wait_for(lambda: int(frame_of(chart, "M1")["time"].iloc[-1]) == start + 60)
     assert float(frame_of(chart, "M1")["close"].iloc[-2]) == 4000.0 + start / 86400 % 50 + 0.4  # the stream's last word
     final = 4000.0 + start / 86400 % 50 + 1.0  # what REST says the candle closed at
-    wait_until(lambda: chart.live("M1")["bars"][-2]["close"] == final)
+    wait_for(lambda: chart.live("M1")["bars"][-2]["close"] == final)
     assert chart._kept["M1"].confirm is None and source.calls[-1] == ("M1", 3)
 
 
@@ -214,7 +205,7 @@ def test_duplicates_and_updates_out_of_order_change_nothing(charts):
         )
     )
     chart.watch("M1")
-    wait_until(lambda: float(frame_of(chart, "M1")["close"].iloc[-1]) == 4000.0 + start / 86400 % 50 + 0.9)
+    wait_for(lambda: float(frame_of(chart, "M1")["close"].iloc[-1]) == 4000.0 + start / 86400 % 50 + 0.9)
     after = frame_of(chart, "M1")
     assert len(after) == len(before) and after["time"].tolist() == before["time"].tolist()
     assert after.iloc[:-1].equals(before.iloc[:-1])  # nothing but the forming candle moved
@@ -241,7 +232,7 @@ def test_a_jump_over_a_hole_is_refilled_over_rest_not_built_over(charts):
                                  source.update("M1", start + 180, 0.6)))  # fmt: skip
     chart.watch("M1")
     # An open page's stream asks for the candles every half second, as the route does.
-    wait_until(lambda: chart.live("M1")["bars"][-1]["time"] == start + 180, timeout=8)
+    wait_for(lambda: chart.live("M1")["bars"][-1]["time"] == start + 180)
     for frame in seen:  # never a frame with the new candle laid over the missing ones
         assert cd.count_breaks(frame, "M1") == 0
     final = frame_of(chart, "M1")
@@ -264,7 +255,7 @@ def test_after_a_reconnect_the_candles_missed_meanwhile_are_there_once_and_in_or
     ]
     asked = waits_asked(chart)
     chart.watch("M1")
-    wait_until(lambda: int(frame_of(chart, "M1")["time"].iloc[-1]) == start + 300)
+    wait_for(lambda: int(frame_of(chart, "M1")["time"].iloc[-1]) == start + 300)
     frame = frame_of(chart, "M1")
     assert cd.count_breaks(frame, "M1") == 0 and not frame["time"].duplicated().any()
     assert frame["time"].tolist()[-6:] == [start + 60 * i for i in range(6)]
@@ -283,7 +274,7 @@ def test_a_refusal_is_waited_out_and_failures_wait_longer_each_time(charts):
     source.scripts += [DataSourceError("HTTP 429", status=429, retry_after=0.6), DataSourceError("refused")]
     asked = waits_asked(chart)
     chart.watch("M1")
-    wait_until(lambda: len(source.opened) >= 4, timeout=6)
+    wait_for(lambda: len(source.opened) >= 4)
     # First the refusal's own wait, longer than the first pause; then 0.15 and 0.3: growing.
     assert_waited(source, asked, [0.6, 0.15, 0.3])
 
@@ -294,7 +285,7 @@ def test_a_stream_nobody_watches_stops_and_close_leaves_no_thread(charts):
     source.scripts.append(Script())
     chart.watch("M1")
     assert len(chart.stream_threads()) == 1
-    wait_until(lambda: chart.stream_threads() == [], timeout=4)  # nobody asked for 0.3 s
+    wait_for(lambda: chart.stream_threads() == [])  # nobody asked for 0.3 s
     source.scripts += [Script(), Script()]
     chart.watch("M1")
     chart.watch("M5")
@@ -328,7 +319,7 @@ def test_built_timeframes_move_with_the_stream_of_their_origin(charts):
     start = forming("M1")  # 13:07: the second minute of the 13:06 M2 candle
     source.scripts.append(Script(source.update("M1", start, 2.9)))
     chart.watch("M2")
-    event = wait_until(lambda: (e := chart.live("M2"))["mode"] == "stream" and e)
+    event = wait_for(lambda: (e := chart.live("M2"))["mode"] == "stream" and e)
     minutes = {b["time"]: b for b in chart.live("M1")["bars"]}
     newest = event["bars"][-1]
     first, second = minutes[start - 60], minutes[start]
@@ -355,7 +346,7 @@ def test_the_signal_timeframe_shows_the_feeds_candles_and_lays_only_the_forming_
         )
     )
     chart.watch("M15")
-    event = wait_until(lambda: (e := chart.live("M15"))["mode"] == "stream" and e)
+    event = wait_for(lambda: (e := chart.live("M15"))["mode"] == "stream" and e)
     closed_bar = event["bars"][-2]
     assert closed_bar["close"] == float(kept["close"].iloc[-2])  # the feed's value, what the rule ran on
     assert event["bars"][-1]["close"] == 4000.0 + start / 86400 % 50 + 1.3
@@ -367,7 +358,7 @@ def test_a_candle_the_stream_closed_before_the_feed_polled_it_is_shown_closed_wi
     start = forming("M15")
     source.scripts.append(Script(source.update("M15", start, 1.1, closed=True), source.update("M15", start + 900, 0.2)))
     chart.watch("M15")
-    event = wait_until(lambda: (e := chart.live("M15"))["bars"][-1]["time"] == start + 900 and e)
+    event = wait_for(lambda: (e := chart.live("M15"))["bars"][-1]["time"] == start + 900 and e)
     assert [(b["time"], b["closed"]) for b in event["bars"]] == [(start - 900, True), (start, True), (start + 900, False)]
     assert chart.live("M45")["bars"][-1]["time"] == forming("M45", start + 900)  # built from the same candles
 
@@ -558,7 +549,7 @@ def test_a_stream_that_breaks_after_one_update_again_and_again_waits_longer_each
     source.scripts += [Script(source.update("M1", start, 0.1 * k), DataSourceError("cut")) for k in range(1, 5)]
     asked = waits_asked(chart)
     chart.watch("M1")
-    wait_until(lambda: len(source.opened) >= 4, timeout=6)
+    wait_for(lambda: len(source.opened) >= 4)
     assert_waited(source, asked, [0.05, 0.15, 0.3])  # one update is no recovery
 
 
@@ -569,7 +560,7 @@ def test_a_reading_error_that_is_not_a_data_source_error_does_not_end_the_thread
     asked = waits_asked(chart)
     chart.watch("M1")
     thread = chart.stream_threads()[0]
-    wait_until(lambda: len(source.opened) >= 4, timeout=6)
+    wait_for(lambda: len(source.opened) >= 4)
     assert_waited(source, asked, [0.05, 0.15, 0.3])
     assert chart.stream_threads() == [thread]  # the same thread all along
     assert source.scripts == []  # each of the four broke with OverflowError
@@ -580,17 +571,19 @@ def test_close_does_not_wait_long_for_a_thread_stuck_in_a_connect():
 
     class Hanging(Streaming):
         def open_candle_stream(self, timeframe: str) -> Script:
-            release.wait(10)  # a TCP connect or handshake that gets no answer
+            release.wait(PATIENCE)  # a TCP connect or handshake that gets no answer
             raise DataSourceError("no answer")
 
     clock = Clock(NOW)
     chart = ch.ChartCandles(Hanging(clock), feed_of(clock), stream=True, stream_options=FAST)
     chart.watch("M1")
     started = time.monotonic()
-    chart.close(timeout=0.3)
-    assert time.monotonic() - started < 1.0
-    release.set()
-    wait_until(lambda: chart.stream_threads() == [], timeout=3)  # it ends by itself once the connect returns
+    try:
+        chart.close(timeout=0.3)
+        assert time.monotonic() - started < PROMPT
+    finally:
+        release.set()
+    wait_for(lambda: chart.stream_threads() == [])  # it ends by itself once the connect returns
 
 
 def test_a_chart_stream_is_woken_only_by_changes_of_its_own_origin():
@@ -609,18 +602,18 @@ def test_a_chart_stream_is_woken_only_by_changes_of_its_own_origin():
 def test_the_daemon_pool_reuses_a_few_daemon_threads():
     pool = main.DaemonPool(4, "test-pool")
     names: set[str] = set()
+    meeting = threading.Barrier(4)
 
     async def scenario() -> list[int]:
         results = []
         for value in range(20):  # one at a time, as one open stream asks
             results.append(await pool.run(lambda v=value: (names.add(threading.current_thread().name), v * 2)[1]))
-        together = await asyncio.gather(*[pool.run(time.sleep, 0.2) for _ in range(4)])  # four pages at once
-        assert together == [None] * 4
+        # Four pages at once: each call returns only when all four are running side by side.
+        together = await asyncio.gather(*[pool.run(meeting.wait, PATIENCE) for _ in range(4)])
+        assert sorted(together) == [0, 1, 2, 3]
         return results
 
-    started = time.monotonic()
     assert asyncio.run(scenario()) == [v * 2 for v in range(20)]
-    assert time.monotonic() - started < 2.0  # the four waits ran side by side
     assert len(names) == 1  # the calls one after another all ran on the same thread
     assert all(t.daemon for t in threading.enumerate() if t.name.startswith("test-pool"))
 
@@ -762,8 +755,8 @@ def test_the_first_event_comes_at_once_in_the_shape_of_the_candles_route(site, m
     async def scenario() -> list[str]:
         response = await chart_stream_endpoint(s.app)(member_request(s), timeframe="H1")
         events = response.body_iterator
-        got = [response.media_type, await asyncio.wait_for(anext(events), timeout=2)]
-        got.append(await asyncio.wait_for(anext(events), timeout=2))  # nothing changed: the heartbeat
+        got = [response.media_type, await asyncio.wait_for(anext(events), timeout=PATIENCE)]
+        got.append(await asyncio.wait_for(anext(events), timeout=PATIENCE))  # nothing changed: the heartbeat
         await events.aclose()
         return got
 
@@ -778,12 +771,13 @@ def test_the_first_event_comes_at_once_in_the_shape_of_the_candles_route(site, m
     assert s.app.state.chart.open_streams() == 0  # the page left: nothing is kept for it
 
 
-def test_before_the_feed_has_candles_the_event_says_unavailable_and_shows_nothing(site):  # noqa: F811
+def test_before_the_feed_has_candles_the_event_says_unavailable_and_shows_nothing(site, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(main, "CHART_HEARTBEAT", 3600.0)  # so an event comes for its own reason, not by the heartbeat
     s = site()
 
     async def scenario() -> str:
         response = await chart_stream_endpoint(s.app)(member_request(s), timeframe="M15")
-        first = await asyncio.wait_for(anext(response.body_iterator), timeout=2)
+        first = await asyncio.wait_for(anext(response.body_iterator), timeout=PATIENCE)
         await response.body_iterator.aclose()
         return first
 
@@ -792,6 +786,7 @@ def test_before_the_feed_has_candles_the_event_says_unavailable_and_shows_nothin
 
 
 def test_a_new_candle_is_sent_and_the_stream_ends_with_the_session(site, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(main, "CHART_HEARTBEAT", 3600.0)  # so an event comes for its own reason, not by the heartbeat
     monkeypatch.setattr(main, "CHART_CHECK", 0.05)
     s = site()
     s.load()
@@ -799,15 +794,15 @@ def test_a_new_candle_is_sent_and_the_stream_ends_with_the_session(site, monkeyp
     async def scenario() -> list[str]:
         response = await chart_stream_endpoint(s.app)(member_request(s, hours=1), timeframe="M15")
         events = response.body_iterator
-        got = [await asyncio.wait_for(anext(events), timeout=2)]
+        got = [await asyncio.wait_for(anext(events), timeout=PATIENCE)]
         s.source.cursor += 1
         s.source.clock.now += 900
         await asyncio.to_thread(s.feed.poll)
-        got.append(await asyncio.wait_for(anext(events), timeout=2))
+        got.append(await asyncio.wait_for(anext(events), timeout=PATIENCE))
         s.clock.now += 3600  # the session's hour is over
         with pytest.raises(StopAsyncIteration):
             while True:
-                await asyncio.wait_for(anext(events), timeout=6)
+                await asyncio.wait_for(anext(events), timeout=PATIENCE)
         return got
 
     first, second = (event(chunk)[1] for chunk in asyncio.run(scenario()))
@@ -818,25 +813,25 @@ def test_a_new_candle_is_sent_and_the_stream_ends_with_the_session(site, monkeyp
 
 def test_shutdown_ends_an_open_chart_stream_at_once_and_too_many_are_refused(site, monkeypatch):  # noqa: F811
     monkeypatch.setattr(main, "CHART_STREAMS_MAX", 1)
+    monkeypatch.setattr(main, "CHART_HEARTBEAT", 3600.0)  # so an event comes for its own reason, not by the heartbeat
+    monkeypatch.setattr(main, "CHART_CHECK", 3600.0)  # nor by its next look: only what wakes the stream ends it
     s = site()
     s.load()
     endpoint = chart_stream_endpoint(s.app)
 
-    async def scenario() -> float:
+    async def scenario() -> None:
         response = await endpoint(member_request(s), timeframe="M15")
         events = response.body_iterator
-        await asyncio.wait_for(anext(events), timeout=2)
+        await asyncio.wait_for(anext(events), timeout=PATIENCE)
         with pytest.raises(HTTPException) as full:
             await endpoint(member_request(s), timeframe="M15")
         assert full.value.status_code == 503 and full.value.headers == {"Retry-After": "10"}
-        started = time.monotonic()
         s.app.state.chart.end_streams()  # what Ctrl-C does first (main.end_streams_on_exit)
         with pytest.raises(StopAsyncIteration):
             while True:
-                await asyncio.wait_for(anext(events), timeout=3)
-        return time.monotonic() - started
+                await asyncio.wait_for(anext(events), timeout=PATIENCE)
 
-    assert asyncio.run(scenario()) < 1.0
+    asyncio.run(scenario())
 
 
 def test_streams_asked_for_at_the_same_moment_cannot_pass_the_cap(site, monkeypatch):  # noqa: F811
@@ -900,7 +895,7 @@ def test_an_event_with_a_number_that_is_not_finite_is_never_sent(site, monkeypat
 
     async def scenario() -> str:
         response = await chart_stream_endpoint(s.app)(member_request(s), timeframe="M15")
-        first = await asyncio.wait_for(anext(response.body_iterator), timeout=3)
+        first = await asyncio.wait_for(anext(response.body_iterator), timeout=PATIENCE)
         await response.body_iterator.aclose()
         return first
 
@@ -909,6 +904,7 @@ def test_an_event_with_a_number_that_is_not_finite_is_never_sent(site, monkeypat
 
 
 def test_logging_out_ends_the_session_on_the_server_and_its_open_chart_stream(site, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(main, "CHART_HEARTBEAT", 3600.0)  # so an event comes for its own reason, not by the heartbeat
     monkeypatch.setattr(main, "CHART_CHECK", 0.05)
     s = site()
     s.load()
@@ -918,12 +914,12 @@ def test_logging_out_ends_the_session_on_the_server_and_its_open_chart_stream(si
     async def scenario() -> None:
         response = await chart_stream_endpoint(s.app)(request, timeframe="M15")
         events = response.body_iterator
-        await asyncio.wait_for(anext(events), timeout=2)
+        await asyncio.wait_for(anext(events), timeout=PATIENCE)
         out = await asyncio.to_thread(s.with_token(token).post, "/api/logout")
         assert out.status_code == 200
         with pytest.raises(StopAsyncIteration):
             while True:
-                await asyncio.wait_for(anext(events), timeout=6)
+                await asyncio.wait_for(anext(events), timeout=PATIENCE)
 
     asyncio.run(scenario())
     assert s.with_token(token).get("/api/state").status_code == 401  # a copy of the token works no more
@@ -993,7 +989,7 @@ def decide(with_stream: bool, monkeypatch) -> tuple[list[tuple], list[dict], lis
             chart.watch("M15")
             feed.poll()
             if with_stream:
-                streamed = wait_until(lambda: chart.live("M15")["mode"] == "stream", timeout=3) or streamed
+                streamed = wait_for(lambda: chart.live("M15")["mode"] == "stream") or streamed
             chart.live("M45")
         decisions = [
             (d.result.signal_time, d.result.signal, d.result.score, d.blocked, d.sent, d.run) for d in feed._decisions

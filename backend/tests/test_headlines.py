@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from backend.app.news import headlines as hl
+from backend.tests.waits import PATIENCE
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "headlines"
 FED, EMPSIT, CPI = hl.FEEDS["fed"], hl.FEEDS["bls_empsit"], hl.FEEDS["bls_cpi"]
@@ -297,15 +298,17 @@ def test_the_service_never_holds_its_state_lock_during_a_request(tmp_path):
     class Slow(hl.FakeHeadlineSource):
         def fetch(self):
             entered.set()
-            assert release.wait(5)
+            assert release.wait(2 * PATIENCE)  # longer than the page's read below is given
             return super().fetch()
 
     service = hl.HeadlineService([Slow("fed")], hl.HeadlineStore(tmp_path / "h.db"), clock=Clock(1_800_000_000.0))
     worker = threading.Thread(target=service.step)
     worker.start()
-    assert entered.wait(5)
+    assert entered.wait(PATIENCE)
     done = threading.Event()
     threading.Thread(target=lambda: (service.block(), done.set())).start()
-    assert done.wait(2), "the page's read waited for a feed request"
-    release.set()
-    worker.join(5)
+    try:
+        assert done.wait(PATIENCE), "the page's read waited for a feed request"
+    finally:
+        release.set()
+    worker.join(PATIENCE)

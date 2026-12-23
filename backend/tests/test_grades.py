@@ -41,6 +41,7 @@ from backend.tests.test_live import (  # noqa: F401 - no_exported_settings is a 
 )
 from backend.tests.test_shadow import V2_ONLY
 from backend.tests.test_web import site  # noqa: F401 - the fixture
+from backend.tests.waits import wait_for
 
 SENTINEL = "SENTINEL-gemini-key-0a1b2c3d4e5f"
 GRADE_FIELDS = ("grade", "grade_reason", "digest_id", "graded_at", "outcome_at")  # outcome_at: the wall clock
@@ -396,9 +397,7 @@ def test_switched_on_with_a_key_both_threads_start(site, monkeypatch, tmp_path):
     s, calls = threads_started(site, monkeypatch, tmp_path, gemini_api_key=SENTINEL)
     member = s.member()
     with member:
-        deadline = time.monotonic() + 5
-        while not calls["rss"] and time.monotonic() < deadline:
-            time.sleep(0.05)
+        wait_for(lambda: calls["rss"])
         assert digest_threads() == ["digest", "headlines"]
         assert calls["rss"]  # the fake feed was asked (nothing left the process)
         assert member.get("/api/news").json()["digest"]["headlines"]["sources"][0]["name"] == "fed"
