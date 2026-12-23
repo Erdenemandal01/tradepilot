@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.tests.test_page_text import PAGE, js_parts, run_node
+from backend.tests.test_page_text import MARKET_PARTS, PAGE, js_parts, run_node
 
 
 SIGNAL_RESPONSE = """
@@ -44,7 +44,7 @@ def test_long_and_short_draw_opposite_sides_of_entry_without_adding_candles(tmp_
     script = js_parts("pick", "isNum", "DASH", "ENTRY_INTERVALS", "STEP", "MONTHS", "WEEK_OFFSET", "MONO", "candleOpen", "nextOpen",
                       "fmtPrice", "selectiveMode", "positionSideWords", "positionZoneLabel", "toChartTime", "logicalX",
                       "positionEdge", "positionSpan", "paintPosition", "drawnPositionRows", "initPositionOverlay",
-                      "drawPositionOverlay") + f"\nconst tf = '{timeframe}';\n" + """
+                      "drawPositionOverlay", *MARKET_PARTS) + f"\nconst tf = '{timeframe}';\n" + """
 const at = 1800000000, step = STEP[tf];
 const bars = [0, 1, 2].map(i => ({time: at + i * step}));
 let primitive = null, positionsOn = true, row = null;
@@ -207,11 +207,11 @@ process.stdout.write(JSON.stringify([replay('BUY', 'tp'), replay('SELL', 'sl')])
 
 def test_missing_candles_take_no_space_and_an_offscreen_position_is_clipped(tmp_path):
     script = js_parts("pick", "isNum", "STEP", "MONTHS", "WEEK_OFFSET", "candleOpen", "nextOpen",
-                      "toChartTime", "logicalX", "positionEdge", "positionSpan") + """
+                      "toChartTime", "logicalX", "positionEdge", "positionSpan", *MARKET_PARTS) + """
 const at = 1800000000, step = 900;
 const bars = [0, 1, 4, 5].map(i => ({time: at + i * step}));
 const index = new Map(bars.map((bar, i) => [bar.time, i]));
-const chart = {bars, index, shift: 28800, loadedTf: 'M15'};
+const chart = {bars, index, shift: 28800, loadedTf: 'M15'}, state = {};
 const scale = {logicalToCoordinate: i => i * 20, timeToIndex: t => index.get(t - chart.shift) ?? null};
 function span(first, last) {
   return positionSpan(at + first * step, at + last * step, scale, 45);
@@ -230,7 +230,7 @@ def test_chart_and_focus_only_draw_positions_admitted_by_the_serial_simulation(t
                       "positionOverlayRows", "rowFeedProblem", "feedMismatch", "takePositions",
                       "ENTRY_INTERVALS", "SIGNAL_INTERVALS", "STEP", "readChartSignals", "chartSignalFeedStatus", "readSignalOverview",
                       "currentPositionData", "chartPositionData", "chartPositionEntries", "focusSignal", "refreshFocusedPosition",
-                      "updateMarkers", "againMarker", "focusMarkers", "togglePositions") + """
+                      "updateMarkers", "againMarker", "focusMarkers", "togglePositions", *MARKET_PARTS) + """
 const at = 1800000000;
 const plan = {side: 'BUY', timeframe:'M15', time: at, expires_at: at + 1800, entry: 100, score: 5,
               zone_low: 99, zone_high: 101, tp: 112, sl: 94};
@@ -308,7 +308,7 @@ def test_confirmed_markers_follow_their_own_closed_candles_with_or_without_boxes
     script = SIGNAL_RESPONSE + js_parts("pick", "isNum", "STEP", "ENTRY_INTERVALS", "SIGNAL_INTERVALS", "readChartSignals",
                       "chartSignalFeedStatus", "readSignalOverview", "takePositions",
                       "rowFeedProblem", "feedMismatch", "currentPositionData", "chartPositionData",
-                      "updateMarkers", "againMarker", "markerOf", "toChartTime") + """
+                      "updateMarkers", "againMarker", "markerOf", "toChartTime", *MARKET_PARTS) + """
 const base = 1800000000, COLOR = {up:'green', down:'red'};
 const feed = {source:'binance', symbol:'XAUUSDT'};
 const panels = {positions:{data:null}}, state = {source:{name:feed.source,symbol:feed.symbol}, timeframe:'M15',

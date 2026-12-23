@@ -48,6 +48,7 @@ from backend.app.datasource import DataSource, DataSourceError, make_source
 from backend.app.forecast import Forecaster
 from backend.app.ledger import Feed as LedgerFeed, LedgerService
 from backend.app.live import HIGHER, LiveFeed
+from backend.app.marketchart import MarketChart, market_tick, store_reader
 from backend.app.news import make_calendar
 from backend.app.news.audit import NewsAudit
 from backend.app.news.digest import EVENT_LOOKBACK, RISK_AHEAD, SLOT_SECONDS, make_digest
@@ -620,6 +621,15 @@ def create_app(
         record_path=cone_dir / "volcone_record.json",
         live=lambda: feed.running,
     )
+    # What the page's two candle routes send: the chart's candles without gold's closed hours, standing still while
+    # the market is closed (backend/app/marketchart.py). Everything above keeps reading the 24/7 candles of ``chart``.
+    # Older M15 candles to rebuild long candles from come out of the cone's store, read only.
+    market_chart = MarketChart(chart, price_source, feed.now, parts=store_reader(volcone.store))
+
+    def page_tick(tick: dict[str, Any]) -> dict[str, Any]:
+        """A tick as it leaves for a page: with the market block, without bars of closed hours."""
+        return market_tick(tick, feed.frame, feed.timeframe)
+
     # Backups of the data files that cannot be rebuilt, on their own thread (TRADEPILOT_BACKUP_DIR; empty: off).
     # A failed backup is a system alert of the feed: on the page and, with SMTP set up, by e-mail.
     backup = BackupService(
@@ -799,6 +809,7 @@ def create_app(
     app.add_middleware(SecurityHeaders, https=settings.cookie_secure)
     app.state.feed = feed
     app.state.chart = chart
+    app.state.market_chart = market_chart
     app.state.journal = journal
     app.state.tracker = tracker
     app.state.calendar = calendar
@@ -954,7 +965,7 @@ def create_app(
     @api.get("/state")
     def state() -> dict[str, Any]:
         return {
-            **feed.snapshot(),
+            **page_tick(feed.snapshot()),
             # What the chart can show. Its timeframe is a view: signals stay on
             # the signal timeframe with the higher one as their filter.
             "chart": {
@@ -985,10 +996,11 @@ def create_app(
 
     @api.get("/candles")
     def candles(timeframe: str = feed.timeframe, limit: int = 500) -> dict[str, Any]:
+        """The chart's candles of gold's market hours (docs/WEB.md "Candles")."""
         if timeframe not in chart.timeframes() or not 1 <= limit <= 1500:
             raise HTTPException(status_code=422, detail="a timeframe this source can show, limit 1 to 1500")
         try:
-            return chart.candles(timeframe, limit)
+            return market_chart.candles(timeframe, limit)
         except ChartUnavailable as error:
             raise HTTPException(
                 status_code=503,
@@ -1003,7 +1015,8 @@ def create_app(
         One ``candles`` event at once, then one whenever the bars (or the
         history counter, the gaps, the mode) changed, at most one every
         CHART_EVENT_SPACING seconds with the newest state, and at least one
-        every CHART_HEARTBEAT seconds. Signals never depend on any of this.
+        every CHART_HEARTBEAT seconds. While gold's market is closed the bars stand
+        still (mode "closed"): heartbeats only. Signals never depend on any of this.
         """
         if timeframe not in chart.timeframes():
             raise HTTPException(status_code=422, detail="a timeframe this source can show")
@@ -1021,7 +1034,7 @@ def create_app(
 
         async def compute(subscriber: Any) -> dict[str, Any] | None:
             """The event's data, or None when the server began to stop while it was being made."""
-            work = asyncio.ensure_future(chart_pool.run(chart.live, timeframe))
+            work = asyncio.ensure_future(chart_pool.run(market_chart.live, timeframe))
             ending = asyncio.ensure_future(subscriber.end.wait())
             try:
                 await asyncio.wait({work, ending}, return_when=asyncio.FIRST_COMPLETED)
@@ -1038,7 +1051,7 @@ def create_app(
             try:
                 # Checked on every turn: an open stream must not outlive its session or the server.
                 while logged_in(request) and not chart.ending:
-                    chart.watch(timeframe)
+                    market_chart.watch(timeframe)
                     subscriber.wake.clear()
                     data = await compute(subscriber)
                     if data is None:
@@ -1388,7 +1401,7 @@ def create_app(
 
         async def events() -> AsyncIterator[str]:
             try:
-                yield f"event: tick\ndata: {json.dumps(feed.tick())}\n\n"
+                yield f"event: tick\ndata: {json.dumps(page_tick(feed.tick()))}\n\n"
                 # Checked on every turn: an open stream must not outlive its session.
                 while logged_in(request):
                     try:
@@ -1402,7 +1415,7 @@ def create_app(
                         break
                     if not logged_in(request):  # logged out while waiting: not one more tick
                         break
-                    yield f"event: tick\ndata: {json.dumps(item)}\n\n"
+                    yield f"event: tick\ndata: {json.dumps(page_tick(item))}\n\n"
             finally:
                 feed.unsubscribe(queue)
 

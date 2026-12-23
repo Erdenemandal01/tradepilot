@@ -30,6 +30,7 @@ from fastapi.testclient import TestClient
 from backend.app import __version__, auth, live, main, notify
 from backend.app.chart import ChartCandles
 from backend.app.config import Settings
+from backend.app.core import sessions as ss
 from backend.scripts import set_password
 from backend.tests.test_live import (
     HISTORY,
@@ -786,7 +787,10 @@ def test_state_is_the_feeds_snapshot_and_the_smaller_routes_are_parts_of_it(site
     # Changed on purpose (2026-12-04): "build" added (the one-build id; tests in test_build.py).
     # Changed on purpose (2026-12-16): "backup" added (the data backups; tests in test_backup.py), and "uptime"
     # (the run record, null while the live feed does not run here; tests in test_runlog.py).
-    assert set(state) == SNAPSHOT_KEYS | {"chart", "prediction", "build", "backup", "uptime"} and state["feed"] == "ok"
+    # Changed on purpose (2026-12-23): "market" added (when gold's market closes and reopens; the feed's own tick does
+    # not have it; tests in test_marketchart.py).
+    assert set(state) == SNAPSHOT_KEYS | {"market", "chart", "prediction", "build", "backup", "uptime"}
+    assert state["feed"] == "ok" and state.pop("market")["open"] is True
     assert state.pop("build") == s.app.state.build
     assert state.pop("backup") == s.app.state.backup.status()
     assert state.pop("uptime") is None
@@ -829,10 +833,10 @@ def test_the_state_route_tells_the_feeds_own_lateness_by_the_sites_stopwatch(sit
     s = site()
     s.load()
     member = s.member()
-    chart = s.app.state.chart
+    chart = s.app.state.market_chart
     state = member.get("/api/state").json()
     assert (state["feed"], state["age"]) == ("ok", 0.0)
-    assert chart.live("M15")["age"] == 0.0  # what /api/candles/stream sends
+    assert chart.live("M15")["age"] == 0.0  # what /api/candles/stream sends (MarketChart since 2026-12-23)
     s.stopwatch.now += live.LATE_AFTER - 0.5
     assert member.get("/api/state").json()["feed"] == "ok"
     s.stopwatch.now += 0.5  # LATE_AFTER seconds without fresh data (the late limit with the default 2 s poll)
@@ -926,9 +930,18 @@ def test_candles_come_oldest_first_in_the_timeframe_and_number_asked_for(site):
         # Changed on purpose (2026-11-23): compared with their volume, now that the helpers carry it too.
         return response.json()["bars"]
 
-    assert get() == [bar(row) for row in seen.tail(500).itertuples()]  # M15, 500 by default; the last one is forming
+    # Changed on purpose (2026-12-23): the source trades around the clock, the chart shows gold's market hours only
+    # (backend/app/marketchart.py). The candles of closed hours are gone, and the one after them says "joined".
+    market = seen[[ss.calendar_open(t) for t in seen["time"]]]
+    after = market["time"].diff() > 900
+    assert 0 < after.tail(500).sum() < 10 and len(market) < len(seen)
+    assert get() == [  # M15, 500 by default; the last one is forming
+        {**bar(row), "joined": True} if joined else bar(row)
+        for row, joined in zip(market.tail(500).itertuples(), after.tail(500))
+    ]
     assert get("?timeframe=M15&limit=1") == [bar(seen.iloc[-1])] and get()[-1]["closed"] is False
-    assert len(get("?limit=1500")) == HISTORY  # no more than is kept in memory
+    # No more than is kept in memory (HISTORY candles of the source, those of closed hours among them).
+    assert len(get("?limit=1500")) == (market["time"] >= seen["time"].iloc[-HISTORY]).sum() < HISTORY
     hour = int(seen["time"].iloc[-1]) // 3600 * 3600
     assert get("?timeframe=H1&limit=3") == [hour_bar(seen, start) for start in (hour - 7200, hour - 3600, hour)]
     assert s.source.calls == [HISTORY]  # all of it answered from memory
@@ -938,6 +951,7 @@ def test_candles_come_oldest_first_in_the_timeframe_and_number_asked_for(site):
     assert {key: value for key, value in whole.items() if key != "bars"} == {
         "timeframe": "M15", "source": "fake", "symbol": "XAUTEST", "built_from": None,
         "history": "full", "partial_first": False, "gaps": 0, "rev": 1,
+        "mixed": 0,  # added on purpose (2026-12-23): candles that still hold trades from closed hours
     }  # fmt: skip
     assert [item["volume"] for item in whole["bars"]] == [float(value) for value in seen["volume"].tail(2)]
     built = member.get("/api/candles?timeframe=M45&limit=4").json()
@@ -1005,7 +1019,8 @@ def test_the_stream_sends_the_current_tick_then_one_per_cycle_and_ends_at_shutdo
     assert media_type == "text/event-stream"
     (first_name, first_tick), (second_name, second_tick) = event(first), event(second)
     assert first_name == second_name == "tick"
-    assert set(first_tick) == set(second_tick) == TICK_KEYS
+    # Changed on purpose (2026-12-23): every tick that leaves for a page has the market block (marketchart.market_tick).
+    assert set(first_tick) == set(second_tick) == TICK_KEYS | {"market"}
     assert first_tick["feed"] == "ok" and first_tick["price"] == second_tick["price"]
     assert second_tick["now"] > first_tick["now"]
 

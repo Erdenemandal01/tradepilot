@@ -158,6 +158,7 @@
     poll: 'асуулгаар шинэчилж байна',
     late: 'хоцорч байна',
     down: 'тасарсан',
+    closed: 'зах зээл хаалттай',
   };
   const LIVE_HINTS = {
     wait: 'Графикийн лааны урсгалд холбогдож байна.',
@@ -165,7 +166,12 @@
     poll: 'Лаа сервер эх үүсвэрээс давтан асууж шинэчилж байна (шууд урсгалгүй эсвэл түр тасарсан).',
     late: 'Сүүлийн шинэчлэлээс хойш удаж байна. Сүүлийн лаа одоогийн ханш биш байж магадгүй.',
     down: 'Графикийн лаа шинэчлэгдэхгүй байна. Сүүлийн лаа одоогийн ханш биш.',
+    closed: 'Зах зээл хаалттай тул график зогссон. Нээгдэхэд өөрөө үргэлжилнэ.',
   };
+  // Why gold's market is closed (tick.market.kind), as the chart's note says it.
+  const CLOSURE_WORDS = { weekend: 'амралтын өдөр', break: 'өдөр тутмын завсарлага', holiday: 'баяр' };
+  // The forecast, the cone and the week panel while the market is closed: nothing drawn, nothing asked for.
+  const CLOSED_FORECAST = 'Зах зээл хаалттай. Нээгдсэний дараах эхний лаа хаагдахад шинэчилнэ.';
   const FORECAST_COLOR = {
     line: '#ffa0dd',
   };
@@ -218,9 +224,11 @@
     wait: 'Дахин холбогдож байна',
     down: 'Ханш тасарсан',
     lost: 'Сервертэй холбоо тасарсан',
+    closed: 'Зах зээл хаалттай',
   };
   const STATUS_WORDS = {
     ok: 'Төлөв: хэвийн.',
+    closed: 'Зах зээл хаалттай.',
     late: 'Төлөв: анхаарах. Ханш хоцорч байна.',
     down: 'Төлөв: зогссон. Ханш тасарсан.',
     lost: 'Сервертэй холбоо тасарсан.',
@@ -260,6 +268,7 @@
     alertsKey: null,
     flagKey: null,
     chartNoteKey: null,
+    marketOpen: true, // what the page last drew the market as (noteMarketTurn)
     forecastEvalKey: null, // «Таамгийн үнэлгээ» on «Судалгаа»
     dataStatusKey: null, // «Өгөгдлийн төлөв» on «Тохиргоо»
   };
@@ -724,6 +733,138 @@
     return state.tick.now + Math.max(0, Date.now() - state.tickWall) / 1000;
   }
 
+  // -------------------------------------------- gold's market hours (docs/WEB.md, the tick's `market`)
+
+  /*
+   * While gold's market is closed the chart stands still: the server leaves the candles of those hours out and marks
+   * the first candle after them `joined` (it follows the one before it at once). The source trades on, so whatever the
+   * page says, places or asks for by the clock goes through these helpers. A tick without the block (another server),
+   * or with a broken one, is an open market: the page then behaves as it did without it.
+   */
+  function closureOf(block) {
+    return block && typeof block === 'object' && isNum(block.closes_at) && isNum(block.reopens_at) &&
+      block.closes_at < block.reopens_at ? block : null;
+  }
+
+  /* The closures the page knows of, from the tick: the present or the next one, and the one before it. */
+  function knownClosures() {
+    const block = closureOf(state.tick && state.tick.market);
+    return block ? [block.previous, block].filter(closureOf) : [];
+  }
+
+  /*
+   * The market now, by the page's own running clock: it closes at closes_at and opens at reopens_at without waiting for
+   * a tick. {open: true}, or {open: false, closesAt, reopensAt, kind, lastPrice, lastTime} (the last two: the close and
+   * the end of the feed's newest candle in market hours, null when not known).
+   */
+  function marketState() {
+    const block = closureOf(state.tick && state.tick.market);
+    const now = block ? estimatedNow() : null;
+    if (now === null || now < block.closes_at || now >= block.reopens_at) {
+      return { open: true };
+    }
+    return {
+      open: false,
+      closesAt: block.closes_at,
+      reopensAt: block.reopens_at,
+      kind: block.kind,
+      lastPrice: isNum(block.last_price) ? block.last_price : null,
+      lastTime: isNum(block.last_time) ? block.last_time : null,
+    };
+  }
+
+  /* «12.28 07:00-д нээгдэнэ» (the date only when it is another day); '' while the market is open. */
+  function reopenWords() {
+    const market = marketState();
+    return market.open ? '' : fmtStamp(market.reopensAt, estimatedNow()) + '-д нээгдэнэ';
+  }
+
+  /* Seconds from one moment to a later one, without the closures the page knows of. */
+  function marketSeconds(from, to) {
+    let left = to - from;
+    for (const c of knownClosures()) {
+      left -= Math.max(0, Math.min(to, c.reopens_at) - Math.max(from, c.closes_at));
+    }
+    return left;
+  }
+
+  /* When the candle that opens at `open` ends: by the clock, or at the market's close when the closure takes the rest of it. */
+  function candleEnd(open, tf) {
+    const end = nextOpen(open, tf);
+    for (const c of knownClosures()) {
+      if (c.closes_at > open && c.closes_at < end && c.reopens_at >= end) {
+        return c.closes_at;
+      }
+    }
+    return end;
+  }
+
+  /*
+   * How far a moment from the newest candle's open on lies from that candle's left edge, in candles. Closed hours take
+   * no room: a moment in them stays on the candle's right edge (1), however long the closure is.
+   */
+  function slotsTo(time, tf) {
+    const open = chart.bars[chart.bars.length - 1].time;
+    const end = nextOpen(open, tf);
+    if (time < end) {
+      return time < candleEnd(open, tf) ? (time - open) / (end - open) : 1;
+    }
+    return 1 + marketSeconds(end, time) / (end - open);
+  }
+
+  /* How many of the loaded candles open at or before a moment. */
+  function barsUpTo(time) {
+    let lo = 0;
+    let hi = chart.bars.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (chart.bars[mid].time <= time) { lo = mid + 1; } else { hi = mid; }
+    }
+    return lo;
+  }
+
+  /* Whether the market was closed at a moment: a closure the page knows of, or a place where the chart joins two candles. */
+  function closedAt(time) {
+    if (knownClosures().some(function (c) { return c.closes_at <= time && time < c.reopens_at; })) {
+      return true;
+    }
+    const at = barsUpTo(time);
+    const next = chart.bars[at];
+    return at > 0 && Boolean(next) && next.joined === true && time >= nextOpen(chart.bars[at - 1].time, chart.loadedTf);
+  }
+
+  /*
+   * The candle a moment is marked on: its own; when that one is not on the chart because the market was closed then, the
+   * last candle before it. null when the chart does not hold the moment (before its first candle, or missing data).
+   */
+  function candlePlace(time, tf) {
+    const own = candleOpen(time, tf);
+    if (chart.index.has(own)) {
+      return own;
+    }
+    const at = barsUpTo(time);
+    return at > 0 && closedAt(time) ? chart.bars[at - 1].time : null;
+  }
+
+  /*
+   * The market closed or reopened by the page's own clock (the watchdog looks every second): what says so or depends on
+   * it is drawn again without waiting for the next tick.
+   */
+  function noteMarketTurn() {
+    const open = marketState().open;
+    if (open === view.marketOpen) {
+      return;
+    }
+    view.marketOpen = open;
+    renderLive(); // the price, the card and the chart's note; the chip and the price label follow in the watchdog
+    if (chart.loadedTf === chart.tf && !chart.bars.length) {
+      chartMessage(emptyChartWords(chart.tf));
+    }
+    safe(updateMarkers);
+    safe(requestPositionRedraw); // the boxes and the layers: the canvas is painted again
+    safe(syncForecast); // the forecast, the cone and the week panel go, or come back with their next answers
+  }
+
   // ------------------------------------------------------------------ network
 
   class AuthError extends Error {}
@@ -1171,7 +1312,9 @@
       requestCandles(); // a load of the candles failed: keep trying
     }
     safe(checkChartStream);
-    safe(renderLiveState); // live / by polling / late / down, judged by the clock as well
+    safe(noteMarketTurn); // the market closed or reopened by the clock
+    safe(finishLastCandle);
+    safe(renderLiveState); // live / by polling / late / down / closed, judged by the clock as well
     safe(updatePriceLabel); // the time left until the newest candle closes
     safe(renderClock);
     safe(paintTitle); // a flag in the tab title ends by the clock, with or without ticks
@@ -1210,6 +1353,9 @@
     } else if (state.reconnecting) {
       kind = 'wait';
       label = 'Дахин холбогдож байна';
+    } else if (!marketState().open && (tick.feed === 'ok' || tick.feed === 'late')) {
+      kind = 'closed'; // the feed's price is the source's own, which trades on: not the one beside this
+      label = 'Зах зээл хаалттай';
     } else if (tick.feed === 'ok') {
       kind = 'ok';
       label = 'Хэвийн · ханш ' + Math.max(0, Math.round(tick.age || 0)) + ' сек өмнө';
@@ -1263,6 +1409,45 @@
     setText($('clock-zone'), state.offset === 8 ? 'Улаанбаатар' : 'UTC' + fmtSigned(state.offset, 0));
   }
 
+  /*
+   * The price the page shows, and never an old one without saying so: {price, kind, words, held, at}. kind: '' (now), 'down'
+   * (not now), 'warn' (some seconds old), 'closed' (gold's market is closed). held: it is the last price of the market's
+   * open hours, not the source's own, which trades on; at: that price's time, else null. A lost server and a feed that is down keep their words while it
+   * is closed; their «сүүлд» then names the time of the price shown.
+   */
+  function shownPrice(tick) {
+    // The server sends last_price while the tick's own price is from before the last opening: the market is closed, or
+    // the source is away since. It stays when the page's clock passes the opening too (the server is lost, or the next
+    // tick is not here yet).
+    const block = closureOf(tick.market);
+    const held = block !== null && isNum(block.last_price);
+    const at = held && isNum(block.last_time) ? block.last_time : null; // the time that belongs to the held price
+    const now = estimatedNow();
+    const shown = { price: held ? block.last_price : tick.price, kind: '', words: '', held: held, at: at };
+    if (!isNum(shown.price)) {
+      return shown;
+    }
+    if (state.lost) {
+      shown.kind = 'down';
+      shown.words = 'Одоогийн ханш биш · сүүлд ' + fmtStamp(at === null ? tick.now : at, now);
+    } else if (tick.feed === 'down') {
+      const card = tick.card || {};
+      const since = at !== null ? at : isNum(card.last_time) ? card.last_time : tick.now - (tick.age || 0);
+      shown.kind = 'down';
+      shown.words = 'Одоогийн ханш биш · сүүлд ' + fmtStamp(since, tick.now);
+    } else if (!marketState().open) {
+      shown.kind = 'closed';
+      shown.words = 'Зах зээл хаалттай' + (at === null ? '' : ' · сүүлийн ханш ' + fmtStamp(at, now));
+    } else if (held) {
+      shown.kind = 'warn';
+      shown.words = 'сүүлийн ханш' + (at === null ? '' : ' ' + fmtStamp(at, now));
+    } else if (tick.feed === 'late') {
+      shown.kind = 'warn';
+      shown.words = Math.round(tick.age || 0) + ' сек өмнөх ханш';
+    }
+    return shown;
+  }
+
   function renderPrice() {
     const tick = state.tick;
     const tile = $('price-tile');
@@ -1270,10 +1455,11 @@
     if (!tick) {
       return;
     }
-    setText($('price-value'), fmtPrice(tick.price));
+    const { price, kind, words, held } = shownPrice(tick);
+    setText($('price-value'), fmtPrice(price));
 
     const quote = $('price-quote');
-    if (isNum(tick.bid) && isNum(tick.ask)) {
+    if (marketState().open && !held && isNum(tick.bid) && isNum(tick.ask)) {
       setText($('price-bid'), 'Bid ' + fmtPrice(tick.bid));
       setText($('price-ask'), 'Ask ' + fmtPrice(tick.ask));
       show(quote, true);
@@ -1281,27 +1467,10 @@
       show(quote, false);
     }
 
-    // Never an old price without saying so.
-    let kind = '';
-    let words = '';
-    if (isNum(tick.price)) {
-      if (state.lost) {
-        kind = 'down';
-        words = 'Одоогийн ханш биш · сүүлд ' + fmtStamp(tick.now, estimatedNow());
-      } else if (tick.feed === 'down') {
-        const card = tick.card || {};
-        const at = isNum(card.last_time) ? card.last_time : tick.now - (tick.age || 0);
-        kind = 'down';
-        words = 'Одоогийн ханш биш · сүүлд ' + fmtStamp(at, tick.now);
-      } else if (tick.feed === 'late') {
-        kind = 'warn';
-        words = Math.round(tick.age || 0) + ' сек өмнөх ханш';
-      }
-    }
-    tile.classList.toggle('is-stale', kind === 'down');
+    tile.classList.toggle('is-stale', kind === 'down' || kind === 'closed');
     const head = $('chart-price');
     if (head) {
-      setText(head, fmtPrice(tick.price));
+      setText(head, fmtPrice(price));
       head.classList.toggle('is-stale', kind !== '');
       const title = kind ? words : 'Эх үүсвэрийн сүүлийн ханш (брокерын Bid / Ask биш)';
       if (head.title !== title) {
@@ -1316,7 +1485,7 @@
         flag.hidden = true;
       } else {
         flag.className = 'flag flag-' + kind;
-        flag.replaceChildren(icon('warn', 13, 2.2), el('span', null, words));
+        flag.replaceChildren(icon(kind === 'closed' ? 'clock' : 'warn', 13, 2.2), el('span', null, words));
         flag.hidden = false;
       }
     }
@@ -1359,8 +1528,8 @@
   function renderChartNote() {
     const host = $('chart-notes');
     const tick = state.tick;
+    const market = marketState();
     const notes = []; // [kind, icon, words, action]: action 'retry' adds «Дахин оролдох» (retryChart)
-    let broken = true;
     const own = liveState().kind; // the chart's own candles: another timeframe can move while the feed is down
     const kept = chartStaleWords();
     const shown = chart.bars.length > 0 && chart.loadedTf === chart.tf;
@@ -1372,9 +1541,10 @@
         'Сервертэй холбоо тасарсан. График шинэчлэгдэхгүй байна.' + kept + ' Хуудас өөрөө дахин холбогдож байна.',
         chart.loadError ? 'retry' : null,
       ]);
-    } else if (tick && tick.feed === 'down' && (chart.tf === state.timeframe || own === 'late' || own === 'down')) {
+    } else if (tick && tick.feed === 'down' && market.open && (chart.tf === state.timeframe || own === 'late' || own === 'down')) {
       // The server's own feed is down: a new request here cannot bring a newer candle. A history load that
-      // failed as well is said too, with «Дахин оролдох» (that request can be made again).
+      // failed as well is said too, with «Дахин оролдох» (that request can be made again). While the market is
+      // closed the chart misses nothing by it: the status and the price say it.
       notes.push([
         'down',
         'warn',
@@ -1409,9 +1579,8 @@
           : chart.tf + ' лааны түүхийг татаж чадсангүй: ' + panelErrorText(chart.loadError) + ' Дахин оролдож байна.',
         'retry',
       ]);
-    } else {
-      broken = false;
     }
+    const broken = notes.length > 0;
     const info = chart.loadedTf === chart.tf ? chart.info : null;
     if (info && info.gaps > 0) {
       notes.push([
@@ -1428,8 +1597,22 @@
           (info.partialFirst ? ' Эхний лаа бүтэн биш: түүх тэр хугацааны дундаас эхэлсэн.' : ''),
       ]);
     }
-    if (!broken && tick && tick.market_closed === true && state.source.name) {
-      // The source trades on while the broker is closed: say whose candles these are.
+    if (info && info.mixed > 0) {
+      notes.push(['warn', 'warn', info.mixed + ' лаанд хаалттай цагийн арилжаа орсон байж болно: түүх дутуу.']);
+    }
+    if (!market.open && state.source.name) {
+      // The chart stands still: since when, until when, and that the source's own trading of these hours is left out.
+      const now = estimatedNow();
+      const why = pick(CLOSURE_WORDS, market.kind);
+      notes.push([
+        'warn',
+        'clock',
+        'Зах зээл хаалттай' + (why ? ' (' + why + ')' : '') + '. График ' + fmtStamp(market.closesAt, now) +
+          '-д зогссон, ' + fmtStamp(market.reopensAt, now) + '-д нээгдэхэд үргэлжилнэ. Хаалттай үеийн ' + sourceFull() +
+          '-ийн арилжааг графикт зурахгүй. Цагийн хуваарь брокерынхоос өөр байж болно.',
+      ]);
+    } else if (!broken && tick && tick.market_closed === true && !closureOf(tick.market) && state.source.name) {
+      // A closed market without the block: the server left nothing out, so these are the source's trades of now.
       notes.push([
         'warn',
         'clock',
@@ -1683,13 +1866,20 @@
         bar.setAttribute('aria-valuenow', String(Math.round(share)));
         bar.setAttribute('aria-valuetext', words);
         setText(sub, candleLine(card.time, tick.now));
+        const shown = shownPrice(tick);
+        const shut = !marketState().open;
+        const last = shut || shown.held;
         if (outside) {
           setText(untilNode, until + ' хүртэл · ' + words);
-          setText(priceNode, 'Орох бүс ' + zoneText + ' · ханш ' + fmtPrice(tick.price));
+          setText(priceNode, 'Орох бүс ' + zoneText + ' · ' + (last ? 'сүүлийн ханш ' : 'ханш ') + fmtPrice(shown.price) +
+            (shut ? ' (зах зээл хаалттай)' : ''));
         } else {
           setText(chip.label, words);
-          setText(priceNode, isNum(tick.price) ? 'Ханш бүс дотор: ' + fmtPrice(tick.price) : 'Ханш ирээгүй байна');
-          setText(ageNode, tick.feed === 'late' ? '· ' + Math.round(tick.age || 0) + ' сек өмнөх ханш' : '');
+          // «Дотор» is the server's word for the source's own price: not said of the last price before the close.
+          setText(priceNode, !isNum(shown.price) ? 'Ханш ирээгүй байна' :
+            (last ? 'Сүүлийн ханш: ' : 'Ханш бүс дотор: ') + fmtPrice(shown.price));
+          setText(ageNode, shut ? '· зах зээл хаалттай' :
+            tick.feed === 'late' ? '· ' + Math.round(tick.age || 0) + ' сек өмнөх ханш' : '');
         }
       },
     };
@@ -1844,14 +2034,13 @@
         const card = tick.card || {};
         const age = isNum(card.age) ? card.age : tick.age || 0;
         const minutes = Math.floor(age / 60);
-        setText(
-          sub,
-          'Сүүлийн ханш ' + (minutes >= 1 ? minutes + ' минутын өмнө' : Math.round(age) + ' секундын өмнө') + ' ирсэн'
-        );
-        setText(
-          last,
-          isNum(card.last_price) ? fmtPrice(card.last_price) + ' · ' + fmtStamp(card.last_time, tick.now) : DASH
-        );
+        // The source's own last price can be one of closed hours: the row then names the market's, as the tile does.
+        const shown = shownPrice(tick);
+        const price = shown.held ? shown.price : card.last_price;
+        const at = shown.held ? shown.at : card.last_time;
+        setText(sub, shown.held ? 'Эх үүсвэрээс ' + (minutes >= 1 ? minutes + ' минут' : Math.round(age) + ' секунд') + ' ханш ирээгүй' :
+          'Сүүлийн ханш ' + (minutes >= 1 ? minutes + ' минутын өмнө' : Math.round(age) + ' секундын өмнө') + ' ирсэн');
+        setText(last, isNum(price) ? fmtPrice(price) + (isNum(at) ? ' · ' + fmtStamp(at, tick.now) : '') : DASH);
       },
     };
   }
@@ -2497,12 +2686,12 @@
     if (state.reconnecting) {
       return 'Дахин холбогдож байна';
     }
-    const seconds = Math.max(0, Math.round(tick.age || 0));
+    const price = marketState().open ? 'ханш ' + Math.max(0, Math.round(tick.age || 0)) + ' сек өмнө' : 'зах зээл хаалттай';
     if (tick.feed === 'ok') {
-      return 'Хэвийн · ханш ' + seconds + ' сек өмнө';
+      return 'Хэвийн · ' + price;
     }
     if (tick.feed === 'late') {
-      return 'Хоцорч байна · ханш ' + seconds + ' сек өмнө';
+      return 'Хоцорч байна · ' + price;
     }
     if (tick.feed === 'down') {
       return 'Тасарсан · ханш ' + Math.max(1, Math.floor((tick.age || 0) / 60)) + ' мин өмнө';
@@ -2637,10 +2826,11 @@
 
   /*
    * A bar as the page keeps it. Only the server's own `closed: false` makes a candle a forming one.
-   * Volume: a number, or null when the source gave none (the tick's bars carry none).
+   * Volume: a number, or null when the source gave none (the tick's bars carry none). joined (only then a key): the
+   * first candle after closed market hours, right beside the one before it.
    */
   function barOf(row) {
-    return {
+    const bar = {
       time: row.time,
       open: row.open,
       high: row.high,
@@ -2649,6 +2839,10 @@
       volume: isNum(row.volume) && row.volume >= 0 ? row.volume : null,
       closed: row.closed !== false,
     };
+    if (row.joined === true) {
+      bar.joined = true;
+    }
+    return bar;
   }
 
   /* The volume bar of a candle; a candle without volume data gets none (a gap, not a zero). */
@@ -2666,14 +2860,18 @@
 
   /*
    * A row of an update as a bar. A row without a volume field (a tick from a server older than this
-   * page) keeps the volume the page holds for that candle: no field means "not said", not "none".
+   * page) keeps the volume the page holds for that candle: no field means "not said", not "none". The same for
+   * `joined`, which a tick's rows never carry.
    */
   function updateBar(row) {
     const bar = barOf(row);
-    if (!Object.prototype.hasOwnProperty.call(row, 'volume')) {
-      const at = chart.index.get(row.time);
-      if (at !== undefined) {
-        bar.volume = chart.bars[at].volume;
+    const kept = chart.bars[chart.index.get(row.time)];
+    if (kept) {
+      if (!Object.prototype.hasOwnProperty.call(row, 'volume')) {
+        bar.volume = kept.volume;
+      }
+      if (kept.joined === true) {
+        bar.joined = true;
       }
     }
     return bar;
@@ -2711,7 +2909,7 @@
    * closes ("3626.03 · 00:22"), in place of the library's own last-value label. A series
    * primitive's axis view: the library places it, moves it clear of the TP / SL labels and makes
    * the axis wide enough for it. Coloured like the candle while the chart's candles are current,
-   * grey while they are late or down.
+   * grey while they are late or down, and while the market is closed («3626.03 · хаалттай»).
    */
   function initPriceLabel() {
     const label = { series: null, redraw: null, price: null, text: '', back: COLOR.raised, color: COLOR.dim, key: '' };
@@ -2771,12 +2969,14 @@
     const host = $('chart-el');
     const narrow = Boolean(host) && host.clientWidth > 0 && host.clientWidth < NARROW_CHART_PX;
     let leftText = '';
+    const reopens = reopenWords(); // while the market is closed: when it opens, in place of the time left
     if (last) {
       const now = estimatedNow();
-      // A closed newest candle has no time left: zeros, in the same width, until the next one comes.
-      const left = now === null ? null : last.closed === false ? nextOpen(last.time, chart.tf) - now : 0;
+      // A closed newest candle has no time left: zeros, in the same width, until the next one comes. The market's
+      // close ends a candle early (candleEnd).
+      const left = now === null ? null : last.closed === false ? candleEnd(last.time, chart.tf) - now : 0;
       leftText = left === null ? '' : fmtLeft(left, chart.tf);
-      text = fmtPrice(last.close) + (leftText === '' || narrow ? '' : ' · ' + leftText);
+      text = fmtPrice(last.close) + (leftText === '' || narrow ? '' : ' · ' + (reopens ? 'хаалттай' : leftText));
       const kind = liveState().kind;
       if (kind === 'live' || kind === 'poll') {
         back = last.close >= last.open ? COLOR.up : COLOR.down;
@@ -2785,15 +2985,29 @@
     }
     label.price = last ? last.close : null;
     chart.narrow = narrow;
+    const hint = reopens
+      ? 'Зах зээл нээгдэх цаг (брокерынхоос өөр байж болно)'
+      : 'Сүүлийн лаа хаагдах хүртэл үлдсэн хугацаа';
+    // Full screen hides the header, the O H L C row and the notes: a line over the chart says there that the market is
+    // closed, and until when.
+    const closedNode = $('chart-closed');
+    if (closedNode) {
+      const alone = reopens !== '' && chart.cleanView === true;
+      setText(closedNode, alone ? 'Зах зээл хаалттай · ' + reopens : '');
+      show(closedNode, alone);
+    }
     const leftNode = $('ohlc-left');
     if (leftNode) {
-      setText(leftNode, narrow && leftText !== '' ? 'хаагдах хүртэл ' + leftText : '');
-      show(leftNode, narrow && leftText !== '');
+      const inRow = leftText !== '' && narrow;
+      setText(leftNode, !inRow ? '' : reopens || 'хаагдах хүртэл ' + leftText);
+      leftNode.title = hint;
+      show(leftNode, inRow);
     }
     // In the header too, beside the price (on a narrow chart it is in the O H L C row instead).
     const headLeft = $('chart-left');
     if (headLeft) {
-      setText(headLeft, !narrow && leftText !== '' ? chart.tf + ' хаагдах хүртэл ' + leftText : '');
+      setText(headLeft, !narrow && leftText !== '' ? reopens || chart.tf + ' хаагдах хүртэл ' + leftText : '');
+      headLeft.title = hint;
       show(headLeft, !narrow && leftText !== '');
     }
     const key = text + '|' + back + '|' + label.price;
@@ -2851,6 +3065,17 @@
     const node = $('chart-msg');
     setText(node, text);
     show(node, text !== '');
+  }
+
+  /* Why the chart holds no candle after a load. */
+  function emptyChartWords(tf) {
+    const reopens = reopenWords();
+    if (reopens) {
+      return 'Зах зээл хаалттай, харуулах лаа алга. ' + reopens + '.';
+    }
+    return tf === state.timeframe
+      ? 'Лаа хараахан алга. Ханш ирэхэд график гарна.'
+      : tf + ' хугацааны бүтэн лаа хараахан алга: түүх хүрэлцэхгүй байна.';
   }
 
   function initChart() {
@@ -3021,6 +3246,7 @@
         history: body && body.history === 'short' ? 'short' : 'full',
         partialFirst: Boolean(body && body.partial_first === true),
         gaps: body && isNum(body.gaps) ? body.gaps : 0,
+        mixed: body && isNum(body.mixed) ? body.mixed : 0, // candles that may still hold trades of closed hours
       };
       chart.rev = body && isNum(body.rev) ? body.rev : null; // the chart stream's `rev` is compared with it
       chart.tailFails = 0;
@@ -3052,10 +3278,12 @@
           chart.loadError = panelFailure(error); // the note says so, with «Дахин оролдох» (renderChartNote)
         }
         if (!(error instanceof AuthError) && chart.bars.length === 0) {
+          const reopens = reopenWords();
           chartMessage(
-            error && error.status === 503
+            (error && error.status === 503
               ? 'Эх үүсвэр ' + tf + ' лааг одоогоор өгөхгүй байна (түр саатал). Дахин оролдож байна.'
-              : 'Лааны түүхийг татаж чадсангүй. Дахин оролдож байна.'
+              : 'Лааны түүхийг татаж чадсангүй. Дахин оролдож байна.') +
+              (reopens ? ' Зах зээл хаалттай: ' + reopens + '.' : '')
           );
         }
         safe(renderChartNote);
@@ -3114,13 +3342,7 @@
     safe(updatePriceLabel);
     safe(updateFollowButton);
     safe(renderViewRange); // which «Харах хүрээ» options these candles can hold
-    chartMessage(
-      bars.length
-        ? ''
-        : tf === state.timeframe
-          ? 'Лаа хараахан алга. Ханш ирэхэд график гарна.'
-          : tf + ' хугацааны бүтэн лаа хараахан алга: түүх хүрэлцэхгүй байна.'
-    );
+    chartMessage(bars.length ? '' : emptyChartWords(tf));
     updateMarkers();
     renderLegend();
     safe(syncForecast);
@@ -3211,13 +3433,26 @@
   }
 
   /*
+   * The market closed while the chart's own stream was silent: a tick carries no candles then, so the last candle
+   * would stay a forming one until the reopening. Its final values are asked for, every 15 s until they are here.
+   */
+  function finishLastCandle() {
+    const last = chart.bars[chart.bars.length - 1];
+    if (!last || last.closed !== false || state.lost || marketState().open || liveDrawing() ||
+        estimatedNow() < candleEnd(last.time, chart.loadedTf) + 5 || Date.now() - chart.tailAt < 15000) {
+      return;
+    }
+    requestTail();
+  }
+
+  /*
    * Bars of the chart stream, a tick or a tail request (``via``: 'stream', 'tick', 'tail'), oldest
    * first. The candle on screen and the next one are drawn with update(): the forming candle moves
    * in place, a candle that closes keeps its final values and the next one is added once. An
    * older candle of the list may only get its final values (a closed one whose values were
    * confirmed after the close); it never becomes a forming one again. A list that starts after
    * the candle on screen, or jumps over a candle, is a missed close: the whole history is loaded
-   * again.
+   * again. A `joined` row jumps over closed market hours only: it is the next candle.
    */
   function applyList(tf, list, via) {
     if (!chart.series || tf !== chart.tf || !Array.isArray(list) || list.length === 0) {
@@ -3258,7 +3493,7 @@
         }
         continue;
       }
-      if (row.time > nextOpen(last, tf)) {
+      if (row.time > nextOpen(last, tf) && row.joined !== true) {
         reload = true; // a gap: more than one candle ahead
         break;
       }
@@ -3330,7 +3565,7 @@
 
   /*
    * The state of the chart's own candles, apart from the feed's status in the header:
-   * {kind: 'wait' | 'live' | 'poll' | 'late' | 'down', at: the source's time of the newest update or null}.
+   * {kind: 'wait' | 'live' | 'poll' | 'late' | 'down' | 'closed', at: the source's time of the newest update or null}.
    */
   function liveState() {
     const data = live.data;
@@ -3338,6 +3573,10 @@
     const at = data && data.tf === chart.tf ? data.at : null;
     if (state.lost) {
       return { kind: 'down', at: newestAt(at) };
+    }
+    const market = marketState();
+    if (!market.open) {
+      return { kind: 'closed', at: market.closesAt }; // nothing is to come: neither late nor down
     }
     if (data && data.tf === chart.tf && now - live.lastWall < LIVE_SILENT_MS && live.source && live.tf === chart.tf) {
       if (data.error !== null) {
@@ -3385,7 +3624,7 @@
     const now = estimatedNow();
     const seen = liveState();
     let words = LIVE_WORDS[seen.kind];
-    if (seen.kind !== 'live' && seen.kind !== 'wait' && isNum(seen.at)) {
+    if (seen.kind !== 'live' && seen.kind !== 'wait' && seen.kind !== 'closed' && isNum(seen.at)) {
       words += ' · сүүлд ' + fmtStampSec(seen.at, now);
     }
     const text = sourceFull() + ' · ' + words;
@@ -3737,14 +3976,15 @@
     return months === undefined ? STEP[tf] : months * 30 * 86400;
   }
 
-  /* What the loaded candles of the interval on screen cover, in UTC seconds: {first, end, span}; null while none. */
+  /*
+   * What the loaded candles of the interval on screen cover, in seconds: {span}; null while none. Candles times the
+   * interval's length, not clock time: «1 өдөр» on a Monday morning is a day of trading, the closed hours not counted.
+   */
   function rangeReach() {
     if (!chart.bars.length || chart.loadedTf !== chart.tf || !tfSeconds(chart.tf)) {
       return null;
     }
-    const first = chart.bars[0].time;
-    const end = chart.bars[chart.bars.length - 1].time + tfSeconds(chart.tf);
-    return { first: first, end: end, span: end - first };
+    return { span: chart.bars.length * tfSeconds(chart.tf) };
   }
 
   /* '25 цаг', '5.2 өдөр': a span in words, rounded down (never more than the candles hold). */
@@ -3782,18 +4022,14 @@
     return limit === 'long' ? 'all' : limit === 'short' ? null : id;
   }
 
-  /* The logical range of option `id`: from the first loaded candle inside it to the newest, plus the right gap. */
+  /* The logical range of option `id`: as many of the newest candles as fill it, plus the right gap. */
   function rangeLogical(id, scale) {
     const bars = chart.bars;
     const last = bars.length - 1;
     const row = rangeRow(id);
     let at = 0;
     if (row && row[2] !== null) {
-      const start = bars[last].time + tfSeconds(chart.tf) - row[2];
-      at = last;
-      while (at > 0 && bars[at - 1].time >= start) {
-        at -= 1;
-      }
+      at = Math.max(0, bars.length - Math.max(1, Math.floor(row[2] / tfSeconds(chart.tf))));
     }
     const from = scale.timeToIndex(toChartTime(bars[at].time), false);
     const to = scale.timeToIndex(toChartTime(bars[last].time), false);
@@ -3942,7 +4178,7 @@
       setText(node, '');
       return;
     }
-    const end = Math.min(nextOpen(to, chart.tf), nowSeconds());
+    const end = Math.min(candleEnd(to, chart.tf), nowSeconds());
     const sameDay = dayIndex(from) === dayIndex(end);
     const format = sameDay ? fmtClock : tfSeconds(chart.tf) >= 86400 ? fmtDate : fmtDateTime;
     setText(node, format(from) + '–' + format(end) + ' ' + tzText());
@@ -4020,7 +4256,8 @@
       const bar = bars[i];
       const valid = validBar(bar) && bar.closed === true && bar.low <= Math.min(bar.open, bar.close) &&
         bar.high >= Math.max(bar.open, bar.close);
-      if (!valid || (run && nextOpen(bars[i - 1].time, tf) !== bar.time)) {
+      // A candle joined over closed market hours goes on with the run; any other jump is missing data.
+      if (!valid || (run && bar.joined !== true && nextOpen(bars[i - 1].time, tf) !== bar.time)) {
         run = 0;
         marked = null;
         pending = null;
@@ -4157,12 +4394,12 @@
     const ownFeed = !chart.info || (chart.info.source === state.source.name && chart.info.symbol === state.source.symbol);
     const journal = !strict && ownFeed && tf === state.timeframe && chart.bars.length > 0;
     let log = journal && state.snap && Array.isArray(state.snap.log) ? state.snap.log : [];
-    // The log's signals by decision time and by the candle their arrow sits on (candleOpen of the decision time).
+    // The log's signals by decision time and by the candle their arrow sits on (candlePlace of the decision time).
     const announcedTimes = new Set(), announcedCandles = new Set();
     for (const row of log) {
       if (row && isNum(row.time) && (row.side === 'BUY' || row.side === 'SELL')) {
         announcedTimes.add(row.side + '|' + row.time);
-        announcedCandles.add(candleOpen(row.time, tf)); // either side: no study arrow shares a log signal's candle
+        announcedCandles.add(candlePlace(row.time, tf)); // either side: no study arrow shares a log signal's candle
       }
     }
     const confirmed = [];
@@ -4184,8 +4421,6 @@
       confirmed.push({side: signal.side, time: signal.signal_time});
     }
     if (journal) {
-      const first = chart.bars[0].time;
-      const last = chart.bars[chart.bars.length - 1].time;
       const groups = new Map();
       let newest = true; // the log is newest first
       for (const row of log) {
@@ -4197,10 +4432,11 @@
         // labels on top of each other.
         const worded = newest || row.run === 1;
         newest = false;
-        // The marker sits on the candle the signal falls in, whatever the chart's timeframe.
-        const at = candleOpen(row.time, tf);
-        if (at < first || at > last || !chart.index.has(at)) {
-          continue;
+        // The marker sits on the candle the signal falls in, whatever the chart's timeframe; decided while the
+        // market was closed, on the last candle before: an announced signal is never left out.
+        const at = candlePlace(row.time, tf);
+        if (at === null) {
+          continue; // not among the loaded candles
         }
         // email null: not announced by this run of the server (decided again from history at start-up, or late after
         // a pause). Drawn apart, «BUY (дахин)», smaller: it may never have been e-mailed (2026-12-16).
@@ -4394,31 +4630,21 @@
     });
   }
 
-  // A UTC instant as a chart slot edge. A missing historical candle takes no space.
-  // Only an end beyond the newest candle (e.g. a live entry's expiry) needs projection.
+  // A UTC instant as a chart slot edge. A missing historical candle takes no space, nor do closed market hours.
+  // Only an end beyond the newest candle (e.g. a live entry's expiry) needs projection (slotsTo).
   function positionEdge(time, scale) {
     const bars = chart.bars;
     const tf = chart.loadedTf;
-    const open = candleOpen(time, tf);
-    const fraction = (time - open) / (nextOpen(open, tf) - open);
     const indexOf = function (t) { return scale.timeToIndex(toChartTime(t), false); };
+    const last = bars[bars.length - 1].time;
+    if (time >= last) {
+      const at = indexOf(last);
+      return isNum(at) ? at - 0.5 + slotsTo(time, tf) : null;
+    }
+    const open = candleOpen(time, tf);
     if (chart.index.has(open)) {
       const at = indexOf(open);
-      return isNum(at) ? at - 0.5 + fraction : null;
-    }
-    const last = bars[bars.length - 1].time;
-    if (open > last) {
-      const months = MONTHS[tf];
-      let steps;
-      if (months) {
-        const a = new Date(last * 1000);
-        const b = new Date(open * 1000);
-        steps = ((b.getUTCFullYear() - a.getUTCFullYear()) * 12 + b.getUTCMonth() - a.getUTCMonth()) / months;
-      } else {
-        steps = (open - last) / STEP[tf];
-      }
-      const at = indexOf(last);
-      return isNum(at) ? at + steps - 0.5 + fraction : null;
+      return isNum(at) ? at - 0.5 + (time - open) / (nextOpen(open, tf) - open) : null;
     }
     let lo = 0;
     let hi = bars.length - 1;
@@ -4433,7 +4659,7 @@
   function positionSpan(start, end, scale, width) {
     const bars = chart.bars;
     if (!isNum(start) || !isNum(end) || end < start || !bars.length || end < bars[0].time ||
-        start > nextOpen(bars[bars.length - 1].time, chart.loadedTf)) {
+        (start > bars[bars.length - 1].time && slotsTo(start, chart.loadedTf) > 1)) {
       return null;
     }
     const left = logicalX(scale, positionEdge(Math.max(start, bars[0].time), scale));
@@ -5063,7 +5289,9 @@
     const {data, error} = week.job;
     const source = state.source;
     let status = '', ready = false;
-    if (state.lost || (state.tick && ['late', 'down'].includes(state.tick.feed))) {
+    if (!state.lost && !marketState().open) {
+      status = CLOSED_FORECAST;
+    } else if (state.lost || (state.tick && ['late', 'down'].includes(state.tick.feed))) {
       status = 'Ханшийн мэдээлэл хоцорсон.';
     } else if (!tfSupported('D1')) {
       status = 'Энэ эх үүсвэрт өдрийн лаа алга.';
@@ -5075,6 +5303,7 @@
       status = CONE_REASONS[data.reason] || '7 өдрийн хүрээ бэлэн болоогүй байна.';
       if (data.reason === 'insufficient_history') status += ' (' + data.samples + '/30).';
     } else if (data.as_of !== candleOpen(nowSeconds(), 'D1') || chart.stale ||
+        closedAt(data.as_of) || // just reopened: that day's close is a price of closed hours
         !chart.info || chart.info.source !== source.name || chart.info.symbol !== source.symbol) {
       status = 'Хамгийн сүүлийн өдрийн хаалтыг хүлээж байна.';
     } else {
@@ -5109,7 +5338,7 @@
     if (!week.open) return;
     syncWeek();
     const job = week.job;
-    if (!state.source.name || !tfSupported('D1') || state.lost) return;
+    if (!state.source.name || !tfSupported('D1') || state.lost || !marketState().open) return;
     const current = job.data && job.data.available && job.data.as_of === candleOpen(nowSeconds(), 'D1') &&
       job.data.feed.source === state.source.name && job.data.feed.symbol === state.source.symbol;
     if (!panelDue(job, current ? 300000 : 15000)) return;
@@ -5590,7 +5819,8 @@
       const bars = chart.bars;
       const last = bars[bars.length - 1];
       const closed = last && last.closed === false ? bars[bars.length - 2] : last;
-      if (job.error) status = panelErrorText(job.error);
+      if (!state.lost && !marketState().open) status = CLOSED_FORECAST;
+      else if (job.error) status = panelErrorText(job.error);
       else if (state.lost || (state.tick && ['late', 'down'].includes(state.tick.feed))) status = 'Ханшийн мэдээлэл хоцорсон.';
       else if (!data) status = 'Хүрээг тооцоолж байна…';
       else if (!data.available) {
@@ -5612,7 +5842,7 @@
     const guide = $('zigzag-guide');
     const reason = drawn && !drawn.projection ?
       'Таамагт сүүлийн бүтэн үе болон 20-оос доошгүй дараалсан хос үе хэрэгтэй.' : status;
-    show(guide, forecast);
+    show(guide, forecast && marketState().open); // closed: no forecast to explain, and #chart-closed needs the corner
     if (forecast) renderZigzagGuide(drawn, reason);
     else guide.open = false;
     const ready = Boolean(forecast && drawn?.projection);
@@ -5656,6 +5886,7 @@
   function pollRangeCone() {
     if (weekOnly() || (!rangeCone.on && !rangeCone.forecastOn)) return;
     syncRangeCone();
+    if (!marketState().open) return; // nothing is drawn, so nothing is asked for
     const job = rangeCone.job;
     const tf = chart.tf;
     const waiting = job.data && (job.data.reason === 'warming_up' ||
@@ -11582,7 +11813,8 @@
 
   /*
    * The old signal's points on the chart (focusSignal), on the candles of the interval on screen: its arrow when the
-   * log draws none for it, the fill (a circle at the fill price) and the exit (a square at the exit price).
+   * log draws none for it, the fill (a circle at the fill price) and the exit (a square at the exit price). One from
+   * closed market hours sits on the last candle before them (candlePlace).
    */
   function focusMarkers(log) {
     const row = focus.row;
@@ -11592,22 +11824,22 @@
       return list;
     }
     const inLog = log.some(function (item) { return item && item.side === row.side && item.time === row.time; });
-    const at = candleOpen(row.time, tf);
-    if (!inLog && chart.index.has(at)) {
+    const at = candlePlace(row.time, tf);
+    if (!inLog && at !== null) {
       list.push(markerOf(at, row.side, row.side, 'focus:signal', 1));
     }
     const sim = row.sim;
     if (sim) {
-      const fillAt = candleOpen(sim.fillTime, tf);
-      if (chart.index.has(fillAt)) {
+      const fillAt = candlePlace(sim.fillTime, tf);
+      if (fillAt !== null) {
         list.push({
           time: toChartTime(fillAt), position: 'atPriceMiddle', price: sim.fill, shape: 'circle', color: COLOR.history,
           text: 'Орсон', id: 'focus:fill', size: 1,
         });
       }
       if (sim.exit !== null) {
-        const exitAt = candleOpen(sim.exitTime, tf);
-        if (chart.index.has(exitAt)) {
+        const exitAt = candlePlace(sim.exitTime, tf);
+        if (exitAt !== null) {
           list.push({
             time: toChartTime(exitAt), position: 'atPriceMiddle', price: sim.exit, shape: 'square',
             color: sim.reason === 'tp' ? COLOR.up : sim.reason === 'sl' ? COLOR.down : COLOR.muted,
@@ -11641,17 +11873,18 @@
   }
 
   /*
-   * Whether the chart on screen holds the old signal's candle; when it does not, a longer
-   * timeframe whose 1500 candles reach back to it (the chosen one is kept: the reader decides).
+   * Whether the chart on screen holds the old signal's candle, or the last one before the closed hours it fell in
+   * (`closed`); when it does not, a longer timeframe whose 1500 candles reach back to it (the chosen one is kept: the
+   * reader decides).
    */
   function focusReach() {
     const row = focus.row;
     if (!row || chart.loadedTf !== chart.tf || !chart.bars.length) {
       return { ok: false, loading: true };
     }
-    const at = candleOpen(row.time, chart.tf);
-    if (at >= chart.bars[0].time && chart.index.has(at)) {
-      return { ok: true, at: at };
+    const at = candlePlace(row.time, chart.tf);
+    if (at !== null) {
+      return { ok: true, at: at, closed: closedAt(row.time) };
     }
     const now = estimatedNow() || row.time;
     let suggest = null;
@@ -11665,7 +11898,7 @@
         break;
       }
     }
-    return { ok: false, suggest: suggest, before: at < chart.bars[0].time };
+    return { ok: false, suggest: suggest, before: candleOpen(row.time, chart.tf) < chart.bars[0].time };
   }
 
   /* After a load (or a click): move to the old signal when the chart can show it, and say what is shown. */
@@ -11742,6 +11975,11 @@
       text += '. Дохионы цаг ' + focus.switchedFrom + ' дээр багтаагүй тул график ' + chart.tf + ' руу шилжсэн';
     }
     const r = reach || focusReach();
+    if (r.closed) {
+      text += '. Энэ үед зах зээл хаалттай байсан';
+    } else if (r.ok && sim && [sim.fillTime, sim.exitTime].some(function (t) { return isNum(t) && closedAt(t); })) {
+      text += '. Орсон эсвэл гарсан үед зах зээл хаалттай байсан';
+    }
     if (!r.ok && !r.loading) {
       text +=
         '. ' + chart.tf + ' дээр энэ цаг ачаалсан түүхэнд (' + fmtCount(chart.bars.length) + ' лаа) багтахгүй тул энд харагдахгүй' +
@@ -12839,6 +13077,9 @@
     if (next.sides.length === 1) {
       return next.sides[0] === 'bullish' ? 'ойрын дэмжлэгийг тодруулав.' : 'ойрын эсэргүүцлийг тодруулав.';
     }
+    if (row && row.supported && [row.support, row.resistance].some(zoneOk)) {
+      return 'ойрын бүс зах зээл хаалттай цагт үүссэн тул графикт зурагдаагүй.'; // zoneClosed
+    }
     if (row && row.supported) {
       return data && isNum(data.price) ? 'энэ интервалд ойрын бүс алга.' : 'одоогийн ' + ANALYSIS_NO_PRICE + ' тул ойрын бүсийг тооцоогүй.';
     }
@@ -12869,7 +13110,9 @@
      min, max}); worked out again with every answer, so it follows the row. */
   function analysisHighlight(tf) {
     const row = analysisRowOf(analysisJob.data, tf);
-    const zones = row && row.supported ? [row.support, row.resistance].filter(zoneOk) : [];
+    const zones = row && row.supported
+      ? [row.support, row.resistance].filter(function (z) { return zoneOk(z) && !zoneClosed(z, tf); })
+      : [];
     return {
       tf: tf,
       keys: zones.map(zoneKey),
@@ -13042,6 +13285,40 @@
     chart.series.attachPrimitive(analysisChart.primitive);
   }
 
+  /* Whether the candle of one of these moments was left off the chart because gold's market was closed. */
+  function offChart(moments, tf) {
+    return chart.loadedTf === tf && moments.some(function (t) {
+      const at = isNum(t) ? candlePlace(t, tf) : null;
+      return at !== null && at !== candleOpen(t, tf);
+    });
+  }
+
+  /*
+   * Whether none of the chart's candles from the one at `from` to the one at `to` (null: the newest) reached a price that
+   * the answer took from them: only closed hours did. A candle over a closure (an M30 or longer: H4 at the daily break,
+   * every D1) is on the chart with its market hours alone, and the analysis reads the 24/7 one. false when the chart does
+   * not hold the first of them. A cent of room.
+   */
+  function offPrice(price, from, to, tf) {
+    if (chart.loadedTf !== tf || !(STEP[tf] > STEP.M15) || !isNum(price) || !isNum(from) ||
+      !chart.index.has(candleOpen(from, tf))) {
+      return false;
+    }
+    return !chart.bars.slice(chart.index.get(candleOpen(from, tf)), to === null ? undefined : barsUpTo(to)).some(function (bar) {
+      return !(price > bar.high + 0.011 || price < bar.low - 0.011);
+    });
+  }
+
+  /*
+   * Whether a zone comes from the source's trading while gold's market was closed: its pivot's candle, or the one whose
+   * close confirmed it, or the pivot's price. The panel is worked out from 24/7 candles and lists such a zone; on the
+   * chart it would lie where no candle ever traded.
+   */
+  function zoneClosed(z, tf) {
+    return offChart([z.swing_time, z.known_at - 1], tf) ||
+      offPrice(z.side === 'bullish' ? z.low : z.high, z.swing_time, z.swing_time, tf);
+  }
+
   /* The zones of the interval on screen from the answer (none while another interval loads), in drawing order. */
   function syncAnalysisZones() {
     try {
@@ -13057,7 +13334,7 @@
       const row = chart.series && chart.loadedTf === chart.tf ? analysisRowOf(analysisJob.data, chart.tf) : null;
       if (row && row.supported && Array.isArray(row.zones) && analysisChart.zonesOn) {
         for (const z of row.zones) {
-          if (!zoneOk(z) || (typeof z.tf === 'string' && z.tf !== chart.tf)) {
+          if (!zoneOk(z) || (typeof z.tf === 'string' && z.tf !== chart.tf) || zoneClosed(z, chart.tf)) {
             continue;
           }
           const broken = z.state === 'broken';
@@ -13109,7 +13386,8 @@
 
   /*
    * Where a moment lies on the time axis, as a logical index (a candle of the loaded interval is its position in
-   * chart.bars); between candles (a hole), before the first or after the newest one by the interval's step.
+   * chart.bars); between candles (a hole), before the first or after the newest one by the interval's step. Closed
+   * market hours take no room: a moment in them lies between the candle before and the one after (slotsTo).
    */
   function zoneLogical(t) {
     const bars = chart.bars;
@@ -13126,7 +13404,8 @@
       return (t - bars[0].time) / step;
     }
     if (t > bars[last].time) {
-      return last + (t - bars[last].time) / step;
+      const slots = slotsTo(t, chart.tf);
+      return last + slots - (slots >= 1 && closedAt(t) ? 0.5 : 0);
     }
     let lo = 0;
     let hi = last;
@@ -13287,6 +13566,7 @@
   ];
   const SMC_MAX = 20;
   const SMC_NOT_SENT = 'серверээс ирээгүй'; // the answer has no such list (a server without the SMC layers)
+  const CLOSED_LAYER = 'зах зээл хаалттай цагт үүссэн тул зурахгүй'; // everything the layer has comes from closed hours
   const KILL_ZONE_MAX_STEP = 3600; // kill zones on intervals up to H1 only
   // The answer sends the timetable from 63 days back (the H1 chart's 1,500 candles) to 2 days ahead, about 141 zones;
   // this cap only guards against a runaway list.
@@ -13299,6 +13579,7 @@
   const SMC_POOL_WORDS = {
     equal_highs: 'BSL', equal_lows: 'SSL', pdh: 'PDH', pdl: 'PDL', asian_high: 'Азийн оргил', asian_low: 'Азийн ёроол',
   };
+  const SMC_SWING_POOLS = ['equal_highs', 'equal_lows']; // known by a candle's close; the others by the end of their hours
   const KILL_ZONE_WORDS = { asian: 'Ази', london: 'Лондон', new_york: 'Нью-Йорк' };
   // The layers on the canvas. Sky blue and magenta for bullish / bearish (order blocks, BOS / CHoCH): at least 15 apart
   // in CIEDE2000 from the candles' teal / rose and the analysis zones in them, the history TP / SL lines, EMA red /
@@ -13395,7 +13676,35 @@
   /* Knowable by the row's as_of and of the interval on screen (no tf, or an empty one: the row's own). */
   function smcKnown(x, row) {
     const tf = typeof x.tf === 'string' && x.tf ? x.tf : chart.tf;
-    return isNum(x.known_at) && tf === chart.tf && (!isNum(row.as_of) || x.known_at <= row.as_of);
+    return isNum(x.known_at) && tf === chart.tf && (!isNum(row.as_of) || x.known_at <= row.as_of) && !smcClosed(x);
+  }
+
+  /*
+   * Whether an object was made by the source's trading while gold's market was closed: a candle it was made from, or the
+   * one whose close confirmed it, is not on the chart, or its price is one that only closed hours traded. The server
+   * leaves out what a weekend's candle made or confirmed, but not a holiday's, nor the break of a swing made in closed
+   * hours. A day's or a session's high and low go by the candle that made them: those hours can end in closed time.
+   */
+  function smcClosed(x) {
+    const tf = chart.tf;
+    const pool = pick(SMC_POOL_WORDS, x.kind) !== undefined;
+    const swings = SMC_SWING_POOLS.indexOf(x.kind) !== -1; // several swings: any candle since the first may have the price
+    const range = pool && !swings && isNum(x.start_time);
+    const last = x.known_at - 1;
+    const gap = isNum(x.time) && isNum(x.low); // a gap lies between its first candle and its third
+    const first = gap ? x.time - STEP[tf] : null;
+    const up = x.direction === 'bullish';
+    return offChart([x.candle_time, x.swing_time, first, x.time, x.start_time, range ? null : last], tf) ||
+      offPrice(x.low, x.candle_time, x.candle_time, tf) || offPrice(x.high, x.candle_time, x.candle_time, tf) ||
+      offPrice(x.level, x.swing_time, x.swing_time, tf) || offPrice(x.extreme, x.time, last, tf) ||
+      offPrice(x.price, x.start_time, swings ? null : x.start_time, tf) ||
+      (gap && (offPrice(up ? x.low : x.high, first, first, tf) || offPrice(up ? x.high : x.low, last, last, tf)));
+  }
+
+  /* A layer's part of the note: what it draws, or why it draws nothing although the answer has something for it. */
+  function smcCount(drawn, n, lists, closed) {
+    const left = drawn ? [] : [].concat.apply([], lists).filter(smcObject).filter(closed);
+    return left.length ? { why: CLOSED_LAYER } : { n: n };
   }
 
   function smcObject(x) {
@@ -13496,12 +13805,19 @@
     return smcNewest(out);
   }
 
-  /* Sweeps (a stop hunt / false breakout): a small mark at the wick's extreme, beyond the pool's level. */
-  function smcSweeps(list, row) {
+  /*
+   * Sweeps (a stop hunt / false breakout): a small mark at the wick's extreme, beyond the pool's level. Not the sweep of
+   * a level that is left out because closed hours made it: the chart never had that price before.
+   */
+  function smcSweeps(list, row, pools) {
     const out = [];
     for (const s of list) {
       if (!smcObject(s) || pick(SMC_POOL_SIDES, s.side) === undefined || !isNum(s.level) || !isNum(s.extreme) ||
         !isNum(s.time) || s.extreme === s.level || !smcKnown(s, row)) {
+        continue;
+      }
+      const swept = pools.filter(function (p) { return smcObject(p) && p.side === s.side && p.price === s.level; });
+      if (swept.length && swept.every(smcClosed)) {
         continue;
       }
       out.push({ above: s.extreme > s.level, level: s.level, extreme: s.extreme, time: s.time, known: s.known_at });
@@ -13540,7 +13856,9 @@
       return { why: rowWhy };
     }
     if (id === 'zones') {
-      return { n: String(analysisChart.zones.length) };
+      return smcCount(analysisChart.zones.length, String(analysisChart.zones.length), [Array.isArray(row.zones) ? row.zones : []], function (z) {
+        return zoneClosed(z, chart.tf);
+      });
     }
     if (id === 'liquidity') {
       const pools = smcList(row, 'liquidity');
@@ -13549,9 +13867,10 @@
         return { why: SMC_NOT_SENT };
       }
       items.pools = pools ? smcPools(pools, row) : [];
-      items.sweeps = sweeps ? smcSweeps(sweeps, row) : [];
+      items.sweeps = sweeps ? smcSweeps(sweeps, row, pools || []) : [];
       // The sweeps (▼ ▲) in the legend's own words, «давж буцсан лаа».
-      return { n: items.pools.length + ', давж буцсан лаа ' + items.sweeps.length };
+      return smcCount(items.pools.length + items.sweeps.length, items.pools.length + ', давж буцсан лаа ' + items.sweeps.length,
+        [pools || [], sweeps || []], smcClosed);
     }
     const kinds = {
       ob: ['order_blocks', 'ob', smcOrderBlocks],
@@ -13564,7 +13883,7 @@
       return { why: SMC_NOT_SENT };
     }
     items[kind[1]] = kind[2](list, row);
-    return { n: String(items[kind[1]].length) };
+    return smcCount(items[kind[1]].length, String(items[kind[1]].length), [list], smcClosed);
   }
 
   /* «Бүс 3 · Захиалгын блок (OB) 2 · Үнийн цоорхой (FVG), Хөрвөх чадвар (Liquidity): серверээс ирээгүй»: the same reason
@@ -13700,10 +14019,12 @@
       return null;
     }
     const bars = chart.bars;
-    // A candle's own time, or a moment before the first / after the newest candle: half a slot back to its left
-    // edge.
-    if (chart.index.has(t) || t < bars[0].time || t > bars[bars.length - 1].time) {
+    // A candle's own time, or a moment before the first candle: half a slot back to its left edge.
+    if (chart.index.has(t) || t < bars[0].time) {
       return at - 0.5;
+    }
+    if (t > bars[bars.length - 1].time) {
+      return bars.length - 1.5 + slotsTo(t, chart.tf); // from the newest candle's left edge
     }
     // Between two candles' opens (zoneLogical gives the left edge of the later one, at): inside the earlier candle's
     // slot (on M45 a whole hour can fall inside a candle) by its share of the slot; in a hole (closed market), that

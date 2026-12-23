@@ -1,6 +1,6 @@
 """The chart's reversal study can use only completed candles through confirmation."""
 
-from backend.tests.test_page_text import js_parts, run_node
+from backend.tests.test_page_text import MARKET_PARTS, js_parts, run_node
 
 
 STUDY = js_parts("pick", "isNum", "STEP", "MONTHS", "nextOpen", "validBar", "chartTurns") + """
@@ -117,6 +117,7 @@ def test_independent_deeper_extreme_can_replace_an_invalidated_one(tmp_path):
 CHART = STUDY + js_parts(
     "ENTRY_INTERVALS", "SIGNAL_INTERVALS", "toChartTime", "markerOf", "againMarker", "updateMarkers",
     "addTurnMarkers", "renderTurnDetail", "show", "setText", "syncTurnSpacing", "toggleTurns",
+    *MARKET_PARTS,
 ) + """
 const state = {source:{name:'binance', symbol:'XAUUSDT'}, tick:{selective_only:true}};
 const data = {signals:[], entries:[], selectiveOnly:true};

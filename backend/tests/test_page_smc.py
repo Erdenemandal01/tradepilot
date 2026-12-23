@@ -24,7 +24,7 @@ from backend.tests.test_page_text import APP, CSS, PAGE, TREE, js_part, js_parts
 SMC_PARTS = (
     "LAYERS", "SMC_MAX", "SMC_NOT_SENT", "KILL_ZONE_MAX_STEP", "KILL_ZONE_MAX", "SMC_BREAK_WORDS", "SMC_FVG_STATES", "SMC_POOL_SIDES",
     "SMC_POOL_WORDS", "KILL_ZONE_WORDS", "SMC_COLOR", "layerPref", "smcChart", "storedLayers", "toggleLayer",
-    "syncLayers", "smcList", "smcKnown", "smcObject", "smcNewest", "smcOrderBlocks", "smcGaps", "smcBreaks", "smcPools",
+    "syncLayers", "smcList", "smcKnown", "SMC_SWING_POOLS", "CLOSED_LAYER", "smcClosed", "smcCount", "smcObject", "smcNewest", "smcOrderBlocks", "smcGaps", "smcBreaks", "smcPools",
     "smcSweeps", "smcKillZones", "smcLayerPart", "smcPartsText", "smcView", "syncSmcLayers", "initSmcLayers", "smcEdge",
     "logicalX", "smcX", "paintKillZone", "paintHatch", "paintSmcBox", "paintBreak", "paintPool", "paintSweep",
     "drawSmcLayers",

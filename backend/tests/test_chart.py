@@ -330,7 +330,8 @@ def test_the_route_answers_503_with_a_wait_when_the_source_gives_no_candles(site
     def unavailable(timeframe: str, limit: int) -> dict[str, Any]:
         raise ch.ChartUnavailable(7.2)
 
-    s.app.state.chart.candles = unavailable
+    # Changed on purpose (2026-12-23): the route answers from the market-hours chart (backend/app/marketchart.py).
+    s.app.state.market_chart.candles = unavailable
     response = member.get("/api/candles?timeframe=H1&limit=3")
     assert response.status_code == 503 and response.headers["retry-after"] == "8"
     assert response.json() == {"detail": "the price source gave no candles"}

@@ -288,7 +288,7 @@ no server than a half-read build); a missing page answers 404.
 | `GET /` | the dashboard page, from the start-up snapshot (see "One build") |
 | `GET /api/state` | the snapshot below |
 | `GET /api/stream` | server-sent events, event name `tick`, data = the tick below |
-| `GET /api/candles?timeframe=<chart timeframe>&limit=1..1500` | the candles answer below; 422 for a timeframe the source cannot show, 503 with `Retry-After` when the source gives nothing right now (an empty answer included, and the signal timeframe before the feed's first answer) |
+| `GET /api/candles?timeframe=<chart timeframe>&limit=1..1500` | the candles answer below, of gold's market hours only ("Market hours only"); 422 for a timeframe the source cannot show, 503 with `Retry-After` when there is nothing to show right now (no or an empty answer from the source, the signal timeframe before the feed's first answer, or not one candle in market hours) |
 | `GET /api/candles/stream?timeframe=<chart timeframe>` | server-sent events, event name `candles`, see "The chart's live stream"; 422 as above, 503 with `Retry-After: 10` beyond 8 open chart streams |
 | `GET /api/quote`, `/api/signal/latest`, `/api/signals?limit=` | parts of the snapshot |
 | `GET /api/news` | the economic calendar's snapshot, the news filter's recent decisions and the AI digest (Phase 8), see "News" |
@@ -317,7 +317,8 @@ v              int    grows whenever the snapshot changed: fetch /api/state agai
 now            float  current time by the source's clock
 feed           "starting" | "ok" | "late" | "down"
 age            float  seconds since fresh data (see "Feed status" above)
-price, bid, ask       float or null (the last real values while the feed is down)
+price, bid, ask       float or null (the last real values while the feed is down). The source's own:
+               it trades on while gold's market is closed
 market_closed  bool   gold's market is closed now (core.sessions.calendar_closed: the hours
                with US summer time and CME's holiday schedule; MOT Capital's own
                calendar is not confirmed)
@@ -326,14 +327,26 @@ market_holiday {code, kind, date, reopens_at} | null  the holiday the market is 
                presidents_day | memorial_day | juneteenth | independence_day | labor_day |
                thanksgiving | thanksgiving_friday; kind "closed" | "early_close"; date its
                New York date "YYYY-MM-DD"; reopens_at UTC seconds or null
+market         {open, closes_at, reopens_at, kind, previous, last_price, last_time} (2026-12-23),
+               added as the tick leaves for a page (marketchart.market_tick; the feed's own tick
+               has no such key). open: gold's market is open now. closes_at, reopens_at: UTC
+               seconds of the next closure, or of the present one while it is closed. kind
+               "break" (the daily hour) | "weekend" | "holiday" (a holiday adds closed time to
+               it); closures that touch are one. previous {closes_at, reopens_at}: the closure
+               before that one, for a page loaded just after an opening. last_price, last_time:
+               the close and the end of the feed's newest candle in market hours, sent while the
+               tick's own price is from before the last opening (while closed, and after it until
+               the source has a newer price), else null
 bars           {"M15": [bar, bar], "H1": [bar, bar]}  the two newest candles of the signal
-               timeframe and of H1; {} while the feed is down
+               timeframe and of H1, those that open in market hours only (a list can be
+               shorter or empty); {} while the feed is down or the market is closed
                bar: {time, open, high, low, close, volume, closed}; closed false = still forming;
                volume null: the source gave none (H1: summed over its quarters)
                The H1 entry is the rule's filter view: built by the feed from its own M15
                candles. The chart's H1 comes from the source's 1h candles (its own origin),
                so the page does not draw this entry. The page may draw the M15 entry on
-               the M15 chart: those are the feed's own candles, as is M15's history.
+               the M15 chart: those are the feed's own candles, as is M15's history. They
+               never carry `joined` (see "Candles").
 poll_seconds   2.0   how often ticks come; the page calls the server lost after
                max(10 s, 3 x this) without one. It is in every tick, so a page whose
                /api/state fails still has it.
@@ -470,15 +483,21 @@ build     "3f9c0a1b2d4e"   the build id of the pages and files this server serve
 
 ### Candles (`GET /api/candles`)
 
+Candles of gold's market hours only: see "Market hours only" below.
+
 ```
 timeframe      the chart timeframe asked for
 source, symbol the price source and its instrument, e.g. "binance", "XAUUSDT"
 built_from     null, or the shorter candles the server combined (M45 from "M15")
 history        "full" | "short"; short: the first bar is the oldest candle the source has
 partial_first  true when the first bar was built from a bucket whose beginning does not exist
-gaps           places where a candle is missing between two bars (nothing is drawn there)
+gaps           places where market time is missing between two bars (nothing is drawn there);
+               closed hours are not missing
 rev            the history counter of this timeframe's origin (see "The chart's live stream")
-bars           oldest first: {time, open, high, low, close, volume, closed}
+mixed          how many of the bars may still hold trades of closed hours: an M15 candle to
+               rebuild them from is missing
+bars           oldest first: {time, open, high, low, close, volume, closed}, and joined: true
+               on a bar with only closed hours between it and the one before (else no such key)
                closed false marks the forming candle (the last one), and for a few
                seconds the one before it when the live stream closed it without the
                exchange's own flag (by starting the next one): its final values are not
@@ -497,14 +516,16 @@ one).
 
 The chart's timeframe is a way of looking at prices and nothing else. The
 rule runs on M15 with H1 as its filter whatever the chart shows; signal
-markers are placed on the candle of the chosen timeframe they fall in.
+markers are placed on the candle of the chosen timeframe they fall in (one from
+closed hours: on the last candle before them).
 
 Menu: M1, M2, M3, M5, M10, M15, M30, M45, H1, H2, H3, H4, D1, W1, MN1, MN3,
 MN6, MN12. Boundaries are UTC: fixed lengths count from midnight, weeks from
 Monday, MN3 / MN6 / MN12 are calendar quarters, half-years and years
 (`core/candles.opens`).
 
-Where a timeframe's candles come from (`backend/app/chart.py`):
+Where a timeframe's 24/7 candles come from (`backend/app/chart.py`; what the
+page gets of them: "Market hours only" below):
 
 - M15 (the signal timeframe): the live feed's memory, the very candles the
   rule ran on. The M15 stream may add three things to them: its newer state
@@ -546,7 +567,58 @@ the candles, and the route answers 503.
 
 When the source fails, the chart request answers 503, the source is left
 alone for 5 seconds (or as long as it asked after a refusal), and no kept
-candle is passed off as current. None of this touches the signal path.
+candle is passed off as current (while the chart stands still in closed hours
+nothing newer is due, so it answers all the same). None of this touches the
+signal path.
+
+### Market hours only (2026-12-23)
+
+The source trades around the clock, gold does not. At the owner's request the chart shows no trading from hours in
+which gold's market is closed, and it stands still during them; there is no switch for the old view. "Closed" is
+`core.sessions.calendar_closed` ("Market hours" below). `backend/app/core/markethours.py` (pure) turns that calendar
+into merged closures and cuts candles down to them; `backend/app/marketchart.py` (`MarketChart`) stands between
+`ChartCandles` and the page's two candle routes, and every tick for a page passes its `market_tick`.
+
+- A candle without a second of market time is left out; one wholly in market hours is sent as the source gave it.
+- One that spans the start or the end of a closure (every D1 and longer, an H2 or H4 over the daily break, an M30
+  or longer at an early close) is rebuilt from the M15 candles inside it that open in market hours: the chart's own,
+  and for older ones the volatility cone's local store (`data/volcone_candles.db`, read only, nothing is downloaded
+  for it).
+  While it forms, its own newest price is its close, as long as that is a price of market hours. With an M15 candle
+  missing (the newest quarter hour may be a moment late) it stays as the source gave it and is counted in `mixed`:
+  0 is expected once the store is filled, not measured on the server yet (2026-12-23). M1 to M15 are never mixed.
+- Built lengths (M2, M10, M45, H3, MN3, ...) are built from these candles by the rules above, applied to market time:
+  closed hours inside a bucket are not a hole.
+- The first candle after a closure says `joined: true`: it is the next candle, not a gap.
+- Depth: after a weekend most of the newest 1,500 M1 candles lie in closed hours. For M1, M3 and M5 (and M2, M10
+  from them) older market candles are kept, up to 1,500 in all, and with fewer than 1,000 one request asks the
+  source for the stretch before them (at most 1,499 candles, and at most one request a minute whatever the answer was;
+  after a refusal the source's own wait, at most an hour). A second empty answer in a row is taken to mean that there
+  are none. The kept candles go only when nobody looked for so long that market time is missing between them and the
+  newest ones; a hole of the source's own stays an ordinary gap. M15 and longer show what is left of their candles:
+  about 1,000 M15 candles in an ordinary week.
+- Standing still: while the market is closed and the newest candle has its final values, both routes answer from
+  memory (`mode` "closed" on the stream). The source is asked for no candle, its being down changes nothing, and no
+  live candle stream is kept; all of it goes on by itself at the opening. One exception: while too few M1, M3 or M5
+  candles are there, the request for older ones is repeated as above. A `mixed` candle is still rebuilt when its
+  missing M15 candles come in, also one that the source lists late: after a PC that slept over the close, or a server
+  started in the closure, the page can ask before the feed's first poll, and the last candle is right as soon as the
+  feed has polled. The feed polls on as always.
+- No candle in market hours at all: 503 (on the stream `error` "unavailable") with a wait of at most 60 s, or as long
+  as the pause after a failed request lasts.
+
+What keeps the 24/7 candles and is unchanged: the signal rule C0 and its filters, the feed, the journal, the
+outcomes, E1, S1, the prediction ledger, both cones (`/api/range-cone`, `/api/vol-cone`), the market-analysis panel,
+the 5/5 study and the paper account, e-mails and notifications. So a value of theirs can rest on a price that the
+chart does not show: a signal decided on the last candle of a closure is sent at the opening (the filter goes by the
+moment it is sent), and its arrow stands on the first candle after it. The panel's table also lists support and
+resistance zones from closed hours; the chart («Бүс» and the SMC layers) leaves those out. The answer holds the newest
+zones only, so after a long closure those from before it can be missing on short intervals.
+
+Known limits: the calendar is CME's, not confirmed for MOT Capital. The UTC day starts at 00:00, so Sunday's D1 is
+the one hour from 23:00 UTC (the two from 22:00 in US summer time), and W1 stays forming over the weekend because
+that hour belongs to it. A forecast made shortly before a closure still reaches into it. Tests:
+backend/tests/test_markethours.py, test_marketchart.py, test_page_market.py.
 
 ## The chart's live stream (`GET /api/candles/stream?timeframe=TF`)
 
@@ -555,15 +627,19 @@ over REST, does not read any stream, and decides the same with or without one.
 
 One timeframe, one origin, history and live alike: the live bars of a
 timeframe come from the same candles as its `/api/candles` history (M2 from
-M1, H1 from the source's 1h candles, M15 from the feed). The page draws
-nothing from the tick for any timeframe but M15.
+M1, H1 from the source's 1h candles, M15 from the feed); only a candle that
+spans a closure of the market is rebuilt from M15 candles, in both alike
+("Market hours only" above). The page draws nothing from the tick for any
+timeframe but M15.
 
 How it works (`backend/app/chart.py`, `backend/app/candlestream.py`,
 `backend/app/datasource/ws.py`):
 
 - One thread per origin timeframe somebody is watching, started by the first
   open chart stream that needs it and stopped when nobody has watched it for
-  30 s. Binance: `wss://fstream.binance.com/market/ws/xauusdt@kline_<interval>`
+  30 s (while the chart stands still in closed hours an open page does not
+  count as watching). Binance:
+  `wss://fstream.binance.com/market/ws/xauusdt@kline_<interval>`
   (public market data, no key; the client sends nothing but pongs). The
   exchange pushes the forming candle about every 250 ms while trades happen,
   and once more with its own `closed` flag at the end.
@@ -600,24 +676,28 @@ Events: name `candles`, data:
 
 ```
 timeframe    the chart timeframe asked for
-bars         the newest 3 bars, oldest first, in the shape of /api/candles bars
-             ([] when error is set: nothing is passed off as current)
+bars         the newest 3 bars, oldest first, in the shape of /api/candles bars, joined
+             included ([] when error is set: nothing is passed off as current)
 mode         "stream": the origin's live stream is connected and delivered within 10 s
              "poll":   the bars come from the REST-refreshed candles (no stream for this
                        source or timeframe, the setting is off, or the stream is down or quiet)
+             "closed": gold's market is closed and the bars have their final values: they stand
+                       still until the opening
 at           the source's time of the newest confirmation of these candles, UTC seconds:
              the exchange's event time of the last stream update (a message whose event
              time lies more than a day before its candle's open or after its close is
              refused as broken), or, from polling, the
              server's clock when the last REST answer (or the feed's last good cycle, for
-             M15 and what is built from it) arrived; null before any
+             M15 and what is built from it) arrived; null before any. With mode "closed":
+             when the market closed
 age          seconds since the server received that confirmation (its own stopwatch;
-             no clock difference in it). Rises while nothing new arrives.
-rev          history counter of the origin: moves whenever candles older than the newest
-             three changed (a refill after a reconnect, a reload, a hole that healed).
-             /api/candles carries the same number.
-gaps         breaks in the whole kept history of this timeframe (count_breaks over up to
-             1500 candles; /api/candles counts only within its limit)
+             no clock difference in it). Rises while nothing new arrives; 0 with mode "closed".
+rev          history counter of the origin's market candles: moves whenever ones older than the
+             newest three changed (a refill after a reconnect, a reload, a hole that healed),
+             older ones came in front, or the kept ones were replaced. What the source trades in
+             closed hours does not move it. /api/candles carries the same number.
+gaps         breaks in the whole kept history of this timeframe (market time missing between
+             two candles; /api/candles counts only within its limit)
 error        null, or "unavailable": the source gives nothing right now
 retry_after  with error: seconds before the source is asked again; else null
 ```
@@ -638,7 +718,8 @@ Timing: the first event is sent at once. Then an event whenever the bars,
 `mode`, `rev`, `gaps` or `error` changed, at most one every 0.2 s per page
 (what changed meanwhile is coalesced: the newest state wins, there is never
 a backlog), and at least one every 5 s as a heartbeat (same bars, newer
-`age`). A page can call the chart late when `age` grows past a few seconds
+`age`; the only events while the chart stands still in closed hours). A page
+can call the chart late when `age` grows past a few seconds
 and the stream silent when no event came for well over 5 s. An update of
 one origin wakes only the chart streams whose timeframe comes from it (each
 stream also looks at its candles every 0.5 s, which is how M15 and M45 see a
@@ -696,7 +777,8 @@ request, 2026-12-16: the levels are prices), as long as the chart shows the feed
 included) is a plain green / red «BUY» / «SELL»; a row it did not announce (`email` null: decided again from history at
 start-up, or late after a pause) is grey and smaller, the worded ones say «BUY (дахин)», with a legend line. The card
 of such a row (the newest one after a restart) draws grey lines «TP (дахин)» / «SL (дахин)». Every other interval says
-«Дохионы интервал M15». No 5/5 study arrow, of either side, is drawn on a log signal's candle (nor for the same
+«Дохионы интервал M15». A log signal from closed market hours sits on the last candle before them (2026-12-23).
+No 5/5 study arrow, of either side, is drawn on a log signal's candle (nor for the same
 decision). Full screen stays the clean view: the arrows, no lines or boxes. Signals older than the log are not drawn
 (focusing them from «Дохионы түүх» does, with «5/5 ба симуляц» off).
 
@@ -725,7 +807,7 @@ M15 and M30. Tests: backend/tests/test_page_announced_first.py.
 
 The browser computes **◇ BUY** and **◇ SELL** from the selected interval's own closed candles. This display layer is off by default since 2026-12-16 (no measured record of its direction exists), including in full screen. The toggle persists in this browser. Hover a marked candle to see the extreme price, the pivot's opening time and the time the confirmation candle closed. On a compressed chart some arrows keep only their shape. Trade markers take priority on the same candle. These observations never enter the strategy, journal, simulator or alert pipeline.
 
-The pivot must set a strict low or high relative to the previous 12 bars and hold through confirmation. Equal prices to the right are allowed. Ambiguous outside bars are skipped. The distance from the opposite extreme of those 12 earlier bars must reach three times the mean true range of the 14 bars immediately before the pivot. On bars two through four after the pivot, a close at least one such range away must also clear all intervening highs with a rising body for BUY or all intervening lows with a falling body for SELL. The arrow belongs to the first bar satisfying both conditions. Missing or malformed candles reset the window. A partial first candle is excluded.
+The pivot must set a strict low or high relative to the previous 12 bars and hold through confirmation. Equal prices to the right are allowed. Ambiguous outside bars are skipped. The distance from the opposite extreme of those 12 earlier bars must reach three times the mean true range of the 14 bars immediately before the pivot. On bars two through four after the pivot, a close at least one such range away must also clear all intervening highs with a rising body for BUY or all intervening lows with a falling body for SELL. The arrow belongs to the first bar satisfying both conditions. Missing or malformed candles reset the window; a candle joined over closed market hours (`joined`) continues it. A partial first candle is excluded.
 
 An intervening opposite pivot allows a new arrow of the same side. Without one, the new extreme must form after 12 intervening candles since the last confirmation and exceed the old extreme by at least three average ranges. This lets the study recognize a new low after a prolonged decline or a new high after a prolonged rise.
 
@@ -757,7 +839,7 @@ while a background reader loads up to ten days plus alignment history.
 
 This authenticated endpoint uses the chart interval supplied in `tf` (default `H1`). Each response identifies the source, symbol and interval. On success, `as_of` and `anchor` give the UTC time and price of the latest confirmed close. `samples` counts complete historical paths, `horizon_steps` counts projected candles, and `horizon_seconds` measures the actual time to the endpoint. The points start at step zero and carry their UTC times and closing-price quantiles `p025, p10, p25, p50, p75, p90, p975`. The H1 response retains its original 24-hour fields. Weeks use Monday UTC and calendar projections follow actual month boundaries.
 
-The enabled overlay follows chart interval changes. Its terminal 80% interval supplies the upper and lower targets. Each target reports the number and fraction of paths whose highs or lows reached the corresponding relative level before the horizon elapsed. An unavailable response supplies a reason, including insufficient history or stale data. The forecast draws from historical candles on the active feed and is independent of paper entries. [Horizons and empirical evaluation](reports/2026-12-14-chart-ranges.md)
+The enabled overlay follows chart interval changes. While gold's market is closed the page neither draws it nor asks for it (2026-12-23); the endpoint itself still answers, from 24/7 candles. Its terminal 80% interval supplies the upper and lower targets. Each target reports the number and fraction of paths whose highs or lows reached the corresponding relative level before the horizon elapsed. An unavailable response supplies a reason, including insufficient history or stale data. The forecast draws from historical candles on the active feed and is independent of paper entries. [Horizons and empirical evaluation](reports/2026-12-14-chart-ranges.md)
 
 ## The volatility cone (`GET /api/vol-cone`, 2026-12-20)
 
@@ -3399,7 +3481,8 @@ of its `--source`, and its `u` (undo) removes only the last reading of that sour
 (`frontend/static/app.js`, "the chart's own candle stream".) Signals never
 depend on any of this: the chart is a view.
 
-Where the candles come from. The history is `/api/candles` (1500 candles).
+Where the candles come from. The history is `/api/candles` (at most 1500
+candles, of gold's market hours only).
 The newest candles come from one writer at a time:
 
 - the chart stream (`/api/candles/stream`), one EventSource for the timeframe
@@ -3414,7 +3497,9 @@ The newest candles come from one writer at a time:
   timeframe a request for its newest 3 candles about every 1.5 s, as before
   the chart stream existed. The tick's H1 bars are never drawn: they are the
   filter's view, built from the feed's M15 candles, while the H1 history comes
-  from the source's 1h candles. One timeframe, one origin.
+  from the source's 1h candles. One timeframe, one origin. While the market is
+  closed a tick has no bars, and no tail request is made but for the last
+  candle's final values (below).
 
 A chart stream that the browser gave up (an error answer: 401, 422, 503) is
 opened again after 2, 5, 10, then 30 s, each time after asking `/api/state`
@@ -3430,7 +3515,9 @@ may only get final values (a closed candle confirmed after its close, drawn
 with the library's historical update); it never becomes a forming one again.
 An event or a tick whose candles start after the candle on screen, or jump
 over a candle, means a missed close: the history is loaded again, and asked
-for on every update until a load succeeds. When an event's `rev` differs from
+for on every update until a load succeeds. A `joined` candle jumps over closed
+hours only: it is the next candle, and nothing is loaded again. When an
+event's `rev` differs from
 the `rev` of the history on screen, or its `gaps` from the previous event's,
 the history is loaded again too. A reload keeps the view: following the
 newest candle it keeps following it, scrolled into the history it keeps the
@@ -3455,11 +3542,14 @@ On the chart:
   time left until it closes, for example `3626.03 · 00:22`: mm:ss up to H1,
   h:mm:ss up to D1, days for W1 and the month timeframes (h:mm:ss in their
   last day), zeros once the time is up. The close time is the open time plus
-  the candle's length, calendar months included; the clock is the server's,
+  the candle's length, calendar months included, or the market's close when
+  the closure takes the rest of the candle (a Friday D1); the clock is the
+  server's,
   as the page estimates it from the ticks. One width per timeframe, so the
   axis does not change width while it counts. The label is coloured like the
   candle while the chart's candles are current and grey while they are late
-  or down. It is the candle's close (the source's last trade), not Bid or Ask;
+  or down, or the market is closed (then «3626.03 · хаалттай», without a time).
+  It is the candle's close (the source's last trade), not Bid or Ask;
   the legend under the chart says so. On a chart narrower than 480 px (a
   phone) the label shows the close only, so the axis stays narrow, and the
   time left is written in the O H L C row ("хаагдах хүртэл 00:22").
@@ -3467,8 +3557,10 @@ On the chart:
   XAUUSDT") and the state of the chart's own candles, apart from the feed's
   status in the header: "шууд урсгал" (the stream delivers), "асуулгаар
   шинэчилж байна" (the server or the page polls), "хоцорч байна" (the newest
-  confirmation is over 10 s old) and "тасарсан" (an error, over 60 s, or the
-  server lost), with the time of the last update when it is not live.
+  confirmation is over 10 s old), "тасарсан" (an error, over 60 s, or the
+  server lost), with the time of the last update when it is not live, and
+  "зах зээл хаалттай" (muted, a hollow mark). «Өгөгдлийн төлөв» on «Тохиргоо»
+  uses the same words.
 - Dragging moves the chart, the plain mouse wheel zooms it (as on
   TradingView; the owner asked for it), a sideways wheel moves it, a pinch
   zooms it on a phone, and a vertical swipe on a phone scrolls the page.
@@ -3482,7 +3574,8 @@ On the chart:
   to the newest candle at the same zoom, and from there the chart follows new
   candles again.
 - Signal markers sit on the candle that holds the signal's time, on every
-  timeframe. The pink projection and the historical bands can be enabled
+  timeframe (from closed hours: on the last candle before them). The pink
+  projection and the historical bands can be enabled
   independently. On M15 the projection covers four hours, as on M1.
 - «7 хоног» uses the daily range-cone response and a separate seven-day axis
   on all 18 intervals. It starts at the last confirmed D1 close and expires
@@ -3509,7 +3602,7 @@ On the chart:
     = 2 / (period + 1), seeded with the first close (not an SMA of the
     first N), no value for the first period - 1 candles, so EMA 50 starts at
     the 50th loaded candle and EMA 100 at the 100th. The seed is the oldest
-    loaded candle (the history is 1500 candles), so the oldest part of a line
+    loaded candle (the history is at most 1500 candles), so the oldest part of a line
     depends on where the loaded history starts; the difference fades (after
     300 candles EMA 100 keeps under 0.3% of it). The node tests compare the
     page's sum with a plain reference loop and with `indicators.ema`.
@@ -3570,8 +3663,8 @@ On the chart:
     first kind.
   - The note `#layer-note` says what is drawn per layer that is on («Давхарга (M15): Бүс 3 · Захиалгын блок (OB)
     2 …»), or why not: «серверээс ирээгүй» (the answer has no such list or it is null), «шинжилгээг авч чадсангүй»
-    (no answer yet and the request failed), «хуучирсан хариу» (an older answer, drawn dimmer); 0 only after a
-    successful answer. The legend `#layer-legend` has one plain line per layer that is on and, while any SMC
+    (no answer yet and the request failed), «зах зээл хаалттай цагт үүссэн тул зурахгүй» (all it has comes from closed
+    hours), «хуучирсан хариу» (an older answer, drawn dimmer); 0 only after a successful answer with none. The legend `#layer-legend` has one plain line per layer that is on and, while any SMC
     layer is on, the line that SMC is unproven and makes no signal. Full screen expands the controls, keeps the
     selected layers drawn and hides long explanations. Exiting restores the previous fold state.
 
@@ -3585,10 +3678,51 @@ short history; they are not the same message.
 The signal log's footnote says that "TP-д хүрсэн" / "SL-д хүрсэн" means the
 source's price touched that reference level, not the owner's trade.
 
-The source's instrument can trade while the broker is closed (Binance
-XAUUSDT trades through the weekend). Those candles are real trades of the
-source and are drawn; the chart says so in a note while `market_closed` is
-true, and no signal is sent in those hours.
+While gold's market is closed (2026-12-23). The source's instrument trades on
+(Binance XAUUSDT trades through the weekend); those trades are not drawn, and
+no signal is sent in those hours.
+
+- The page goes by the tick's `market` and its own running clock
+  (`marketState()` in app.js): closed from `closes_at`, open from `reopens_at`,
+  without waiting for a tick. No block, or a broken one, is an open market.
+- It says so: the chip, the axis label, the note «Зах зээл хаалттай (амралтын
+  өдөр). График …-д зогссон, …-д нээгдэхэд үргэлжилнэ. …» (or «өдөр тутмын
+  завсарлага», «баяр»), and, where the header or the O H L C row has the time
+  left, «07:00-д нээгдэнэ» (with the date on another day). Full screen hides the
+  header, that row and the note: a line over the chart says it there
+  (`#chart-closed`). `mixed` above 0 adds «N лаанд хаалттай цагийн арилжаа орсон
+  байж болно: түүх дутуу.».
+- The price tile, the header (both greyed) and the card show `market.last_price`,
+  the tile with «Зах зээл хаалттай · сүүлийн ханш …»; Bid / Ask are hidden
+  (`shownPrice()`). A lost server or a feed that is down keeps its own words first. That price stays until a tick with
+  a price from after the opening is here, also when the server or its source is away over the opening. The card
+  «Ханш тасарсан» names the same price then, not the source's own of closed hours.
+- The status pill and the header's feed chip say «Зах зээл хаалттай» (muted) instead of «Хэвийн · ханш N сек өмнө»:
+  those seconds are the source's own price, which the page does not show then. «Өгөгдлийн төлөв» keeps the feed's
+  state («Хэвийн · зах зээл хаалттай»). A feed that is down and a lost server are said as always.
+- «Туршилтын таамаг», «Дараагийн үнийн хүрээ» and «7 хоног» are neither drawn nor
+  asked for («Зах зээл хаалттай. Нээгдсэний дараах эхний лаа хаагдахад
+  шинэчилнэ.») and come back by themselves; «7 хоног» after a weekend only with
+  the next daily close. The box over the chart that explains the forecast
+  (`#zigzag-guide`) is hidden meanwhile.
+- Closed time takes no room on the time axis: a moment in it lies between the two
+  candles around it, and at the last candle's right edge while it lasts. New page
+  code that places or ends something by the clock uses `slotsTo`, `candlePlace`
+  and `candleEnd`, not `nextOpen` arithmetic.
+- A zone of the analysis panel whose pivot candle, or the candle that confirmed
+  it, was left off the chart because the market was closed is not drawn with
+  «Бүс» (`zoneClosed()`), and a row click on it says «ойрын бүс зах зээл хаалттай
+  цагт үүссэн тул графикт зурагдаагүй.». The SMC layers go by the same rule (`smcClosed()`: the server leaves out what a
+  weekend's candle made or confirmed, but not a holiday's, nor the break of a swing made in closed hours); a day's or
+  session's high and low go by the candle that made them, and the mark of a sweep goes with its level. On M30 and
+  longer, where a candle can span a closure, a zone or layer whose price that candle has only in the 24/7 data (none
+  of its market hours reached it) is left out too (`offPrice()`).
+- A signal, fill or exit from closed hours is marked on the last candle before
+  them, and an old signal's focus bar says «Энэ үед зах зээл хаалттай байсан».
+  A 5/5 arrow whose own candle is not on the chart is not drawn.
+- With a dead chart stream the last candle's final values are asked for every
+  15 s until they are here. M15 then loads the history once more at the opening
+  (a tick's bars carry no `joined`).
 
 ## The page's layout and panels (2026-12-04: five screens; gold glass «Алтан шил» since 2026-12-17)
 
@@ -3689,7 +3823,9 @@ chart has its size again (an autoSize chart is 0 px wide while hidden).
 
 «Шууд самбар». The chart's control row: «Интервал (лааны хэмжээ)» (the quick
 buttons and the 18-timeframe menu, with the rapid-switch guards) and, apart from
-it, «Өмнөх лаанууд» (30 мин / 1 цаг / 6 цаг / 1 өдөр / 2 өдөр / 5 өдөр / Бүгд).
+it, «Өмнөх лаанууд» (30 мин / 1 цаг / 6 цаг / 1 өдөр / 2 өдөр / 5 өдөр / Бүгд;
+since 2026-12-23 candles times the interval's length, not clock time: «1 өдөр» on
+a Monday morning is 24 hours of trading, 96 candles on M15).
 The page shows supported spans over the existing bars, the visible time window,
 and the projection end time. A narrow full-screen chart uses a compact history
 selector. The note «График H1 · дохио M15 дүрмээр» appears while the
@@ -3749,7 +3885,8 @@ loaded candles hold the time. The in-memory reference log («Жишиг түвш
 outside the fold. A click on a reference-log row (or its time button), like one
 on «Сүүлийн дохио», goes to «Шууд самбар» and focuses that signal WITHOUT
 switching the interval: when the interval on screen does not reach its time, the
-focus bar says so and offers the shortest of M15 / H1 / H4 / D1 that does. Only
+focus bar says so and offers the shortest of M15 / H1 / H4 / D1 that does (a time
+in closed market hours is reached when the last candle before them is). Only
 the dialog's «График дээр харах» switches the interval by itself. A row whose
 `source` or `source_symbol` differs from the answer's feed is never drawn; a
 refresh that comes from another feed (the server restarted with another source
@@ -3970,6 +4107,9 @@ automated reading) and XAUUSD notices of retail brokers. MOT Capital publishes n
 journaled or announced), and the card says so; on a holiday the tick's `market_holiday` names it and the card says
 «Баяр: …, … -д нээгдэх төлөвтэй» («байж магадгүй»: the broker's calendar is not confirmed), and the market-analysis
 panel's line adds «Баярын хуваарь: брокер хаалттай байж магадгүй (магадлал баярыг тооцоогүй)».
+
+Since 2026-12-23 the chart goes by the same calendar: no candle of closed hours is sent to the page, and the chart
+stands still while the market is closed ("Market hours only" above).
 
 The 5/5 study's H1 / H4 history is worked out again from the stored candles at every refresh, under the current
 rule: episodes in the daily break, the US summer hour or a holiday halt may differ from what the page showed before

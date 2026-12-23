@@ -39,7 +39,7 @@ Signals only. Full plan: docs/PLAN.md.
   with, Python 3.11 on Windows; refresh it only in its own PR, from pip freeze of a venv where the full suite passes; a
   package added to requirements.txt goes into it with everything it pulls in, or CI fails; its name must end in .txt,
   or Dependabot does not read it)
-- Test: pytest -q -n auto (pytest-xdist on every CPU: the full suite, about 3,840 tests, took 3-8 min on 6 workers on
+- Test: pytest -q -n auto (pytest-xdist on every CPU: the full suite, about 4,330 tests, took 3-8 min on 6 workers on
   2026-12-23; plain pytest -q still works; use it for a single file or when debugging). The page tests need node
   (Node.js; CI uses 24); without it they skip, or fail with TRADEPILOT_REQUIRE_NODE=1.
 - CI: .github/workflows/tests.yml (windows-latest, Python 3.11, Node 24, 30 min limit) installs with the lock, checks
@@ -126,7 +126,8 @@ Signals only. Full plan: docs/PLAN.md.
 - Chart selection (M1 to MN12, backend/app/chart.py) changes the view. Announced signals use M15
   with the H1 filter. The chart paper account evaluates M1/M5/M15/M30 for entries with one slot per feed.
   M30/H1/H4 confirm the faster entries, and H1/H4 confirm M30. Longer candles require real shorter
-  candles across the full bucket. A forecast is drawn only for a real prediction output.
+  candles across the full bucket (on the page's chart: across its market time). A forecast is drawn only for a
+  real prediction output.
 - Announced signals come first on the chart (2026-12-16, the owner's choice): the log's signals and the card's zone,
   TP and SL are drawn on M15 whatever the layers say (full screen: arrows only); what this run did not announce
   (email null) is grey and says «(дахин)». Anything drawn that was not announced (5/5 study arrows, paper boxes, turns, the cone, a new layer)
@@ -143,6 +144,16 @@ Signals only. Full plan: docs/PLAN.md.
   (commit 3fe75da: the H1 candle closing at floor(at / 3600) x 3600 or INSUFFICIENT_BARS, and the market-hours test
   also at dispatch; on the server from 2026-12-13 13:39:01 UTC) is recorded in addendum 3 (frozen 2026-12-21): rows
   before and after it are pooled, evaluate_s1 reports the split (FILTERS_SINCE) descriptively, never tested apart.
+- The chart in closed hours (2026-12-23, the owner's request; core/markethours.py, backend/app/marketchart.py,
+  docs/WEB.md "Market hours only"): GET /api/candles and /api/candles/stream send candles of gold's market hours
+  only (core.sessions.calendar_closed; no switch) and stand still while it is closed (stream mode "closed", the
+  source is not asked). A candle over a closure is rebuilt from M15 candles (older ones from the cone's store, read
+  only; `mixed` counts those that could not be); the first one after it says `joined: true` and is no gap. Ticks
+  leave for a page through market_tick (`market` block, no bars while closed). Only these page routes changed: C0
+  and its filters, the journal, outcomes, E1, S1, the ledger, both cones, the analysis panel and the paper account
+  keep the 24/7 candles (ChartCandles, feed.frame); never point them at MarketChart. In app.js ask marketState() and
+  place things by the clock with slotsTo / candlePlace / candleEnd, not nextOpen arithmetic. The calendar is CME's,
+  not confirmed for MOT Capital.
 - When the server ran (2026-12-16, backend/app/runlog.py): data/server_runs.db beside the journal, written only while
   the live feed runs (a heartbeat a minute); gaps (down / asleep) are system alerts and GET /api/state "uptime". The
   server's log lines carry their UTC time (main.configure_logging).

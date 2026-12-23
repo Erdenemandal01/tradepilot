@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 from backend.tests.test_page_positions import SIGNAL_RESPONSE
-from backend.tests.test_page_text import APP, PAGE, js_part, js_parts, run_node
+from backend.tests.test_page_text import APP, MARKET_PARTS, PAGE, js_part, js_parts, run_node
 
 
 def opening_tag(ident: str) -> str:
@@ -99,7 +99,7 @@ def test_the_announced_signal_keeps_its_zone_tp_and_sl_with_the_study_layer_on(t
 MARKERS_SCRIPT = SIGNAL_RESPONSE + js_parts(
     "pick", "isNum", "STEP", "ENTRY_INTERVALS", "SIGNAL_INTERVALS", "readChartSignals", "chartSignalFeedStatus",
     "readSignalOverview", "takePositions", "rowFeedProblem", "feedMismatch", "currentPositionData", "chartPositionData",
-    "updateMarkers", "againMarker", "markerOf", "toChartTime") + """
+    "updateMarkers", "againMarker", "markerOf", "toChartTime", *MARKET_PARTS) + """
 const base = 1800000000, step = 900, COLOR = {up: 'green', down: 'red', muted: 'grey'};
 const feed = {source: 'binance', symbol: 'XAUUSDT'};
 const panels = {positions: {data: null}};

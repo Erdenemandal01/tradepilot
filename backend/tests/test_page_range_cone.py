@@ -1,6 +1,6 @@
 """The chart must keep projected prices, candles and historical touch counts distinct."""
 
-from backend.tests.test_page_text import FAKE_DOM, js_parts, run_node
+from backend.tests.test_page_text import FAKE_DOM, MARKET_PARTS, js_parts, run_node
 
 
 TIME_HELPERS = js_parts("STEP", "MONTHS", "WEEK_OFFSET", "pick", "candleOpen", "nextOpen", "CONE_STEPS", "coneDuration", "weekOnly")
@@ -178,7 +178,7 @@ def test_bands_only_use_median_until_unified_projection_is_shown_and_restore_vie
 
 def test_only_presents_fresh_forecasts_for_the_displayed_close(tmp_path):
     result = run_node(tmp_path, "cone-status.cjs", FIXTURE + PROJECTION + TIME_HELPERS + js_parts(
-        "rangeCone", "CONE_REASONS", "coneCheckpoints", "syncRangeCone"
+        "rangeCone", "CONE_REASONS", "coneCheckpoints", "syncRangeCone", *MARKET_PARTS
     ) + r"""
       let plotted, now = anchorTime, preview, guide;
       const renderOutlook=rows=>{preview=rows;}, renderZigzagGuide=d=>{guide=d;};
@@ -327,7 +327,7 @@ def test_four_hours_fit_beside_history_and_remove_all_future_slots_on_close(tmp_
 def test_switch_during_fetch_discards_old_interval_and_keeps_cone_on(tmp_path):
     result = run_node(tmp_path, "cone-switch.cjs", FIXTURE + TIME_HELPERS +
                       js_parts("rangeCone", "pollRangeCone", "resetRangeConeRequest", "pickTimeframe",
-                               "runPanelJob", "panelDue", "readRangeCone") + """
+                               "runPanelJob", "panelDue", "readRangeCone", *MARKET_PARTS) + """
       const chart={tf:'M1',loadedTf:'M1'};
       const forecastPref={on:false};
       const requests=[];

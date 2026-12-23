@@ -158,6 +158,9 @@ def _bars(frame: pd.DataFrame, timeframe: str | None = None, confirm: int | None
     return bars
 
 
+page_bars = _bars  # for marketchart.MarketChart: its bars have the same shape
+
+
 def _drop_forming(sig: _Signal) -> None:
     """Forget the stream's forming states (a connection ended or began); the exchange's final values stay."""
     sig.bars = {start: bar for start, bar in sig.bars.items() if bar["closed"]}
@@ -265,7 +268,34 @@ class ChartCandles:
             "timeframes": [tf for tf in self.timeframes() if self._streams.can_stream(self._origins[tf] or "")],
         }
 
-    # --- history (GET /api/candles) ------------------------------------------------------------------------
+    # --- for the market-hours chart (backend/app/marketchart.py) ------------------------------------------------------
+
+    @property
+    def timer(self) -> Callable[[], float]:
+        """The stopwatch ``seen_at`` is read from."""
+        return self._timer
+
+    def origin(self, timeframe: str) -> str | None:
+        """The candles ``timeframe`` is read or built from; None when this source cannot show it."""
+        return self._origins.get(timeframe)
+
+    def view(self, origin: str) -> _View:
+        """An origin's 24/7 candles as they are now, refreshed when that is due. May raise ChartUnavailable."""
+        return self._view(origin)
+
+    def depth(self, origin: str) -> int:
+        """At most how many candles of an origin are kept."""
+        return self._history if origin == self._feed.timeframe else self._ask(origin)
+
+    def mode(self, origin: str, streaming: bool) -> str:
+        return self._mode(origin, streaming)
+
+    def freshness(self, origin: str) -> tuple[int, float | None, float | None]:
+        """(rev, at, seen_at) of an origin's candles, without asking for them."""
+        with self._state:
+            return self._freshness(origin)
+
+    # --- history ------------------------------------------------------------------------------------------------
 
     def candles(self, timeframe: str, limit: int) -> dict[str, Any]:
         """The newest ``limit`` candles of ``timeframe`` and what is known about their history.
@@ -298,7 +328,7 @@ class ChartCandles:
             "bars": _bars(frame, timeframe, view.confirm),
         }
 
-    # --- live (GET /api/candles/stream) ---------------------------------------------------------------------
+    # --- live ---------------------------------------------------------------------------------------------------
 
     def watch(self, timeframe: str) -> None:
         """A page shows ``timeframe`` live now: keep its origin's stream running."""

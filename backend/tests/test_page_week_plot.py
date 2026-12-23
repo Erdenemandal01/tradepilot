@@ -1,6 +1,6 @@
 """The weekly preview uses its own D1 axis, regardless of the active chart interval."""
 
-from backend.tests.test_page_text import FAKE_DOM, PAGE, js_parts, run_node
+from backend.tests.test_page_text import FAKE_DOM, MARKET_PARTS, PAGE, js_parts, run_node
 
 
 def test_week_plot_has_one_forward_path_and_independent_bands(tmp_path):
@@ -78,7 +78,7 @@ def test_week_uses_daily_closes_on_every_chart_and_expires_at_the_day_boundary(t
     const setText=(node,value)=>node.text=value, show=(node,on)=>node.hidden=!on;
     const fmtPrice=String, fmtDateTime=String, fmtDay=String, tzText=()=>'UTC';
     const source={name:'binance',symbol:'XAUUSDT'}, state={source,offset:0};
-    const chart={tf:'M1',info:{source:source.name,symbol:source.symbol}};
+    const chart={tf:'M1',bars:[],info:{source:source.name,symbol:source.symbol}};
     const at=86400*100, isNum=Number.isFinite;
     let now=at+60;
     const nowSeconds=()=>now, requests=[];
@@ -94,7 +94,7 @@ def test_week_uses_daily_closes_on_every_chart_and_expires_at_the_day_boundary(t
     };
     """ + js_parts("week", "weekOnly", "pollWeek", "syncWeek", "toggleWeek", "toggleWeekLayer",
                    "readRangeCone", "STEP", "MONTHS", "WEEK_OFFSET", "CONE_STEPS", "CONE_REASONS",
-                   "candleOpen", "nextOpen", "pick", "panelDue", "runPanelJob") + """
+                   "candleOpen", "nextOpen", "pick", "panelDue", "runPanelJob", *MARKET_PARTS) + """
     (async()=>{
       const plot=$('week-plot');
       toggleWeek();
