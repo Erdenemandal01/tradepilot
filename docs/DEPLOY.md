@@ -334,9 +334,10 @@ from your own file of daily spot prices. It only measures and touches no signal.
 until you freeze the pre-registration nobody sees one: the card says why, the server writes no row, the back-test script
 computes nothing. The code can run before the freeze.
 
-**Where this stands:** you approved the text on 2026-12-24, and steps 1 to 3 are done (`frozen 2026-12-24 07:58:06 UTC`).
-Go on with step 4 or, once that file is merged, with step 5. Never edit the text, its `.json`, the `.sha256`,
-`core\volcone_daily.py` or `core\volcone.py` any more. Steps 1 to 3 stay here for the next pre-registration.
+**Where this stands:** steps 1 to 7 were done on 2026-12-24 (`frozen 2026-12-24 07:58:06 UTC`; the report of step 7 is
+`docs\reports\2026-12-24-volcone-daily-backtest.md`). What is left for you is the monthly export at the end of this
+section. Never edit the text, its `.json`, the `.sha256`, `core\volcone_daily.py` or `core\volcone.py` any more. The
+steps stay here for the next pre-registration.
 
 The file is Investing.com's data and this repository is public. Never commit it, attach it to a pull request or paste
 rows of it anywhere. Keep the registered export (the one the pre-registration names by its SHA-256) in a private folder

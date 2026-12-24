@@ -385,10 +385,13 @@ Signals only. Full plan: docs/PLAN.md.
   хүрээ · Урт хугацаа», last on «Шууд самбар», GET /api/vol-cone-daily, its own thread. Model version 2: percentiles of
   the log returns of daily spot closes since 1974-12-31 (or of the last 10 years), no band on weekends and holidays;
   one frozen evaluation per series at 300 (1d) or 150 (5d) scored rows from 52 weeks. Frozen by the owner's .sha256 at
-  2026-12-24 07:58:06 UTC: core/volcone_daily.py and core/volcone.py must not be edited, nor the text or its .json. Still
-  to do (docs/DEPLOY.md, steps 5 to 8, each on the owner's word): deploy, import the registered export, run
-  evaluate_volcone_daily once; until the import the card shows no band. Then a new export about once a month (the page
-  asks after 45 days, no band and no forward row after 100).
+  2026-12-24 07:58:06 UTC: core/volcone_daily.py and core/volcone.py must not be edited, nor the text or its .json. On
+  the owner's server since 2026-12-24 08:56 UTC: registered export imported, the one back-test run
+  (docs/reports/2026-12-24-volcone-daily-backtest.md): of eight verdicts five "ok", three "wide" (all three with the
+  whole history), none "narrow"; but in 2026 alone the 1-day 68% band held 40% / 38% of closes (all / 10y) and the 95%
+  band 84% / 76%: too narrow for the present volatility, and by the text no constant changes for it. First forward
+  origins 2026-12-28 04:00 UTC (1d) and 2027-01-04 04:00 UTC (5d). The owner exports the file again about once a month
+  (the page asks after 45 days, no band and no forward row after 100).
   Its tests use invented prices only; the Mongolian wording needs his reading.
 - Brought into the web app on 2026-11-24 at the owner's request: the signal journal
   (data/signals.db, backend/app/journal.py) with simulated outcomes («Симуляц», estimated cost
