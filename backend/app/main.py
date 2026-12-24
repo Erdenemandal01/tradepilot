@@ -59,6 +59,7 @@ from backend.app.panels import BacktestView, SwingView, backtest_status, stats_b
 from backend.app.position_cutover import legacy_position
 from backend.app.runlog import BEAT_SECONDS, RunLog, gap_words
 from backend.app.timeframe_positions import TimeframePositions
+from backend.app.volcone_daily_service import VolConeDailyService
 from backend.app.volcone_service import HORIZONS as VOLCONE_HORIZONS, VolConeService
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
@@ -621,6 +622,21 @@ def create_app(
         record_path=cone_dir / "volcone_record.json",
         live=lambda: feed.running,
     )
+    # «Урт хугацаа (spot өдрийн)» (GET /api/vol-cone-daily): the cone's model version 2 on the owner's daily file, its
+    # own thread, log and record beside the journal. A view only, like version 1's; it asks the source for nothing (its
+    # forward rows are settled from version 1's candle store, read only) and shows no band before its pre-registration
+    # is frozen.
+    volcone_daily = VolConeDailyService(
+        feed.frame,
+        feed.now,
+        feed_status=lambda: feed.health()["feed"],
+        feed=(price_source.name, price_source.symbol),
+        candles=volcone.store,
+        file_path=cone_dir / "xauusd_daily_spot.csv",
+        log_path=cone_dir / "volcone_daily.db",
+        record_path=cone_dir / "volcone_daily_record.json",
+        live=lambda: feed.running,
+    )
     # What the page's two candle routes send: the chart's candles without gold's closed hours, standing still while
     # the market is closed (backend/app/marketchart.py). Everything above keeps reading the 24/7 candles of ``chart``.
     # Older M15 candles to rebuild long candles from come out of the cone's store, read only.
@@ -682,6 +698,7 @@ def create_app(
         analysis_thread = None
         ledger_thread = None
         volcone_thread = None
+        volcone_daily_thread = None
         if feed_on:
             def run_feed_with_positions() -> None:
                 # Fix the cutover time before starting ingestion. On a temporary old-journal lock
@@ -733,6 +750,9 @@ def create_app(
             ledger_thread.start()
             volcone_thread = threading.Thread(target=volcone.run, args=(stop,), name="volcone", daemon=True)
             volcone_thread.start()
+            volcone_daily_thread = threading.Thread(
+                target=volcone_daily.run, args=(stop,), name="volcone-daily", daemon=True)
+            volcone_daily_thread.start()
         runlog_thread = None
         if feed_on:
             try:
@@ -782,9 +802,18 @@ def create_app(
             if ledger_thread is not None:
                 ledger_thread.join(timeout=2)  # a history load in flight ends by its own timeout (daemon thread)
             ledger.close()
+            # Both cones' threads read version 1's candle store. One that is still at work after its 2 s (a history call,
+            # or a store that another program holds: 10 s a try) keeps the lock its close() would queue for, so it is
+            # left alone: it is a daemon thread, and its connections end with the process.
+            if volcone_daily_thread is not None:
+                volcone_daily_thread.join(timeout=2)
+            daily_ended = volcone_daily_thread is None or not volcone_daily_thread.is_alive()
+            if daily_ended:
+                volcone_daily.close()  # before version 1's, whose store it reads
             if volcone_thread is not None:
-                volcone_thread.join(timeout=2)  # a history call in flight ends by its own timeout (daemon thread)
-            volcone.close()
+                volcone_thread.join(timeout=2)
+            if daily_ended and (volcone_thread is None or not volcone_thread.is_alive()):
+                volcone.close()
             if calendar_thread is not None:
                 calendar_thread.join(timeout=2)  # a request in flight ends by its own timeout (daemon thread)
             for worker in digest_threads:
@@ -819,6 +848,7 @@ def create_app(
     app.state.analysis = analysis
     app.state.ledger = ledger
     app.state.volcone = volcone
+    app.state.volcone_daily = volcone_daily
     app.state.timeframe_positions = timeframe_positions
     app.state.backup = backup
     app.state.runlog = runlog
@@ -1174,6 +1204,13 @@ def create_app(
         if horizon not in VOLCONE_HORIZONS:
             raise HTTPException(status_code=422, detail="horizon 4h, 24h or 7d")
         return volcone.block(horizon)
+
+    @api.get("/vol-cone-daily")
+    def vol_cone_daily() -> dict[str, Any]:
+        """«Урт хугацаа (spot өдрийн)»: the bands of 1 and 5 trading days from the owner's daily file with their
+        measured records, both horizons in one answer (docs/WEB.md "The long-lookback cone"). It never changes a
+        signal."""
+        return volcone_daily.block()
 
     @api.get("/outcomes")
     def outcomes(

@@ -99,6 +99,15 @@ Signals only. Full plan: docs/PLAN.md.
   .sha256. Run it from the folder whose data/ the server uses. The server's three cone files sit beside the journal:
   data/volcone_candles.db (candle store, filled through the source's history call, at most 120 calls a day),
   data/cone_forecasts.db (forward log), data/volcone_record.json (the script's record).
+- Long-lookback cone («Урт хугацаа (spot өдрийн)», 2026-12-23; the owner's steps: docs/DEPLOY.md "The long-lookback
+  cone"): python -m backend.scripts.import_xauusd_daily "<export.csv>" [--to data/xauusd_daily_spot.csv] [--check]
+  [--accept-changes] (checks the hand-made export, compares it with the file in place, installs it whole), then
+  python -m backend.scripts.evaluate_volcone_daily [--file PATH] [--store PATH | --csv FILE ... | --no-transfer]
+  [--out data/volcone_daily_record.json] [--report PATH] (the one registered walk: only after the freeze, only on the
+  registered bytes, worked out twice; writes the record and docs/reports/<date>-volcone-daily-backtest.md); --hashes
+  prints the LF-form lines for its .sha256, --structure a file's dates and counts. Exit 2: refused, nothing changed.
+  Both default to the data/ of their own checkout: name the server's. The CSV is a vendor's data: never commit it,
+  print a row or price of it or use it in a test (tests invent their prices), and never run these on it unasked.
 - Extra outcome measures offline («Илүү бодит нөхцөлөөр тооцвол», 2026-12-21): python -m backend.scripts.measure_realistic
   --db data/signals.db [--cost 0.30] [--feed SRC:SYM:TF] [--out FILE.md] (works on a copy made through a read-only
   connection, stored M1 candles only, no network, nothing written into data/; --out whole or not at all; exit 2 on a
@@ -158,7 +167,7 @@ Signals only. Full plan: docs/PLAN.md.
   source is not asked). A candle over a closure is rebuilt from M15 candles (older ones from the cone's store, read
   only; `mixed` counts those that could not be); the first one after it says `joined: true` and is no gap. Ticks
   leave for a page through market_tick (`market` block, no bars while closed). Only these page routes changed: C0
-  and its filters, the journal, outcomes, E1, S1, the ledger, both cones, the analysis panel and the paper account
+  and its filters, the journal, outcomes, E1, S1, the ledger, the cones, the analysis panel and the paper account
   keep the 24/7 candles (ChartCandles, feed.frame); never point them at MarketChart. In app.js ask marketState() and
   place things by the clock with slotsTo / candlePlace / candleEnd, not nextOpen arithmetic. The calendar is CME's,
   not confirmed for MOT Capital.
@@ -174,8 +183,17 @@ Signals only. Full plan: docs/PLAN.md.
   exploratory back-test; the forward log, written within 60 s of a fixed origin and settled once), never pooled
   across states, lookbacks, horizons or feeds; counts are never typed into the page (CONE_COVERED is gone) and a rate
   shows only from 20 rows. Forward rows need the frozen pre-registration docs/prereg/2026-12-20-volcone-v1.* (its
-  .sha256 is the owner's freeze). Any change of a constant, the maths or the calendar needs MODEL_VERSION 2 and a new
-  pre-registration. The chart's old cone (/api/range-cone) stays until it is moved over.
+  .sha256 is the owner's freeze). Any change of a constant, the maths or the calendar needs the next free model
+  version, 3, and a new pre-registration. The chart's old cone (/api/range-cone) stays until it is moved over.
+- The long-lookback cone «Урт хугацаа (spot өдрийн)» (2026-12-23; model version 2 beside version 1, which it never
+  changes; core/volcone_daily.py, backend/app/volcone_daily_*.py, GET /api/vol-cone-daily, docs/WEB.md "The
+  long-lookback cone"): bands for 1 and 5 trading days from the owner's daily file data/xauusd_daily_spot.csv, laid
+  around the feed's last M15 close. A view only, under version 1's rules; own log data/volcone_daily.db and record
+  data/volcone_daily_record.json, never pooled with version 1's. No band, record or row exists anywhere without the key
+  of the frozen docs/prereg/2026-12-23-volcone-v2-daily.* (volcone_daily_prereg.state): its .json pins the files
+  core/volcone_daily.py and core/volcone.py (an edited comment is enough) and what the calendar of core/sessions.py
+  says; a change of either switches it off (code_changed). No row or price of the CSV leaves the server. It asks the
+  source for nothing: its rows are settled from version 1's candle store.
 - The prediction ledger «Таамаг» / «Таамгийн бүртгэл» (2026-12-20; core/retdist.py, core/ledger.py,
   backend/app/ledger.py, GET /api/ledger/latest and /api/ledger, data/prediction_ledger.db, docs/WEB.md "The
   prediction ledger") measures; it is not a model. At each closed M15 candle, within 60 s, it writes once what each
@@ -355,14 +373,22 @@ Signals only. Full plan: docs/PLAN.md.
   fills now start at decided_at for the C0 outcome only (> 60 s late). On reused history S1 did worse than C0
   (research/2026-12-10-s1-history, descriptive only).
 - Volatility cone «Хэлбэлзлийн хүрээ» (built 2026-12-20 from the reviewed spec; every owner question took its default):
-  the panel last under the chart on «Шууд самбар», GET /api/vol-cone, its own thread and three files beside the
+  the panel under «Сүүлийн дохио» on «Шууд самбар», GET /api/vol-cone, its own thread and three files beside the
   journal. Model version 1: percentiles of same-market-state overlapping M15 log returns, lookbacks 3m / 1y / long
   (long unavailable on Binance before 2027-12-09), 4 h / 24 h / 7 d; one frozen evaluation per series at 300 scored
   rows from 12 weeks. On the explored window (exploratory) the open-market 4 h bands held 67.6% / 96.0%, the 68% band
-  50% to 86% by origin hour. CONE_COVERED was removed from the chart cone. Waiting for the owner: approve
-  docs/prereg/2026-12-20-volcone-v1.md and write its .sha256 (no forward row before that), then run
-  evaluate_volcone once on the server's store. Tested on Binance candles and on synthetic candles with closed-market
+  50% to 86% by origin hour. CONE_COVERED was removed from the chart cone. Frozen by the
+  owner's .sha256 at 2026-12-20 15:20:44 UTC, so forward rows are written; core/volcone.py must not be edited (the
+  long-lookback cone's .json pins it). Waiting for the owner: run evaluate_volcone once on the server's store. Tested on Binance candles and on synthetic candles with closed-market
   gaps only; the Mongolian wording needs his reading.
+- Long-lookback cone «Урт хугацаа (spot өдрийн)» (built 2026-12-23 from the reviewed spec): the card «Хэлбэлзлийн
+  хүрээ · Урт хугацаа», last on «Шууд самбар», GET /api/vol-cone-daily, its own thread. Model version 2: percentiles of
+  the log returns of daily spot closes since 1974-12-31 (or of the last 10 years), no band on weekends and holidays;
+  one frozen evaluation per series at 300 (1d) or 150 (5d) scored rows from 52 weeks. As of 2026-12-23 nothing is
+  frozen, imported or run, so the card shows no band. Waiting for the owner (docs/DEPLOY.md, in this order): approve
+  docs/prereg/2026-12-23-volcone-v2-daily.md and write its .sha256, deploy, import the registered export, run
+  evaluate_volcone_daily once; then a new export about once a month (the page asks after 45 days, no band after 100).
+  Its tests use invented prices only; the Mongolian wording needs his reading.
 - Brought into the web app on 2026-11-24 at the owner's request: the signal journal
   (data/signals.db, backend/app/journal.py) with simulated outcomes («Симуляц», estimated cost
   TRADEPILOT_OUTCOME_COST_USD) and the old reference touch kept apart; /api/outcomes, /api/swing,
@@ -376,10 +402,10 @@ Signals only. Full plan: docs/PLAN.md.
   /api/ledger, setting TRADEPILOT_PREDICTION_LEDGER_PATH (data/prediction_ledger.db, in the backups). Rule ledger-1:
   climatology baseline (90 days, neutral = the smallest third of moves) and the ridge forecast (15 min, 1 h),
   three-class Brier skill against the baseline and against thirds, one frozen evaluation per model, version and
-  horizon at the gate. Waiting for the owner: approve docs/prereg/2026-12-20-prediction-ledger.md and write its
-  .sha256; until then writer.reason is no_prereg and no row exists (the 90-day history is still loaded whenever the
-  feed runs: about 6 Binance requests per start). At the server's mid-December uptime the first evaluation is 27 to 33
-  weeks away.
+  horizon at the gate. Frozen by the owner's .sha256 at 2026-12-20 15:20:44 UTC, so rows are written (without it
+  writer.reason is no_prereg and no row exists); core/retdist.py and core/ledger.py are the frozen rule, a change needs
+  a new rule id. The 90-day history is loaded whenever the feed runs: about 6 Binance requests per start. At the server's
+  mid-December uptime the first evaluation is 27 to 33 weeks away.
 - Honest live record «Нэмэлт хэмжүүр» (built 2026-12-21 from the reviewed spec; every owner question took its default):
   GET /api/outcomes/record and its block right under the «Дохионы түүх» cards, plus the analysis card's calibration
   line «Нийцэл» (live_record mean_prob / reached_share / calibration_gap; the gap's interval only from 8 weeks;

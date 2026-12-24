@@ -638,13 +638,16 @@ panels").
   climatology baseline labelled as a comparison and not a forecast, every percentage beside its
   measured record, «давуу тал батлагдаагүй» until the ledger's pre-set bar is passed (docs/WEB.md
   "The prediction ledger").
-- «Хэлбэлзлийн хүрээ» (2026-12-20), last under the chart, full width: a volatility cone of the
+- «Хэлбэлзлийн хүрээ» (2026-12-20), under the chart, full width: a volatility cone of the
   feed's own closed M15 closes for 4 h, 24 h and 7 days under three lookbacks (3 сар, 1 жил, Урт
   хугацаа), built from windows that started in the same market state, always beside how often
   the price really closed inside it (the exploratory back-test and the pre-registered forward
   log, each per market state, never pooled); «Хүрээ нь зорилт биш», a view only, no coverage
   figure typed into the page (docs/WEB.md "The volatility cone"). The chart's older range cone
   («Дараагийн үнийн хүрээ», `/api/range-cone`) stays as it is until it is moved to this model.
+- «Хэлбэлзлийн хүрээ · Урт хугацаа» (2026-12-23), last under the chart: bands for 1 and 5 trading days from the
+  owner's daily spot file, a separate model and record, empty until its pre-registration is frozen (docs/WEB.md
+  "The long-lookback cone").
 - «Дохионы түүх»: named filters; counts from the server over every filtered row, «Зарласан»
   and «Дахин тооцсон» apart, never one blended win rate; 50 rows a page with «Цааш»; a row
   dialog with «График дээр харах», which refuses another feed in words.

@@ -15,6 +15,11 @@ venv/
 data/*
 !data/.gitkeep
 
+# The owner's hand-exported daily gold prices are a vendor's data and this repository is public: no copy of them,
+# wherever it lies (the name the site gives an export, and every name the import script uses)
+XAU_USD*.csv
+*xauusd_daily*.csv
+
 # Editors and OS
 .vscode/
 .idea/

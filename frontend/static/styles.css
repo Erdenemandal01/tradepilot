@@ -5695,6 +5695,15 @@ html.chart-max body {
   gap: 6px 12px;
 }
 
+/* A switch's name and its buttons go to the next line together. */
+.volcone-control {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
 .volcone-plot svg {
   display: block;
   width: 100%;
@@ -5710,6 +5719,7 @@ html.chart-max body {
   border: 1px solid var(--warn-line);
   border-radius: 10px;
   background: var(--warn-fill);
+  color: var(--text); /* the most important words of the card: never the notes' quieter colour */
 }
 
 .volcone-body {
@@ -5724,9 +5734,78 @@ html.chart-max body {
   margin: 0;
 }
 
-.volcone-body.is-stale .volcone-plot,
-.volcone-body.is-stale .table-wrap {
+/* An old band is dimmed, its words and prices are not: they must stay easy to read. */
+.volcone-body.is-stale .volcone-plot svg > :not(text) {
   opacity: 0.7;
+}
+
+/* «Хэлбэлзлийн хүрээ · Урт хугацаа» (GET /api/vol-cone-daily): the look of the card above it. The plot stands beside its
+   table where there is room; the tables have three columns whose words wrap, so a phone needs no sideways scroll. */
+#volcone-daily .segmented button {
+  height: auto; /* the longer names take two lines on the narrowest phone */
+  min-height: 36px;
+}
+
+.daycone-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.daycone-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  align-items: center;
+  gap: 8px 20px;
+}
+
+.daycone-plot svg {
+  max-width: 460px;
+  margin: 0 auto;
+}
+
+.daycone-table thead th,
+.daycone-table td {
+  white-space: normal;
+}
+
+.daycone-table thead th.num {
+  text-align: right;
+}
+
+.daycone-table tbody th,
+.daycone-table td {
+  vertical-align: top;
+}
+
+/* The two bands' columns are equally wide, and a range never breaks at its dash. */
+.daycone-records {
+  table-layout: fixed;
+}
+
+.daycone-records th:first-child {
+  width: 32%;
+}
+
+.daycone-records td,
+.daycone-records tbody th,
+.daycone-records thead th {
+  padding-right: 6px;
+  padding-left: 6px;
+}
+
+.daycone-range {
+  white-space: nowrap;
+}
+
+.daycone-verdict {
+  color: var(--text);
+}
+
+/* The fold is lighter than the card: the notes' quieter colour is too weak on it. */
+#volcone-daily-years .panel-note {
+  color: var(--muted);
 }
 
 /* ---------- «Таамаг» (GET /api/ledger/latest) and «Таамгийн бүртгэл» (GET /api/ledger), 2026-12-20 ---------- */
