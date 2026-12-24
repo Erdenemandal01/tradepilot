@@ -958,7 +958,7 @@ class LiveFeed:
         self._note_email(decision, "pending", None)
         message = notify.signal_message(
             decision, self.symbol, self.timeframe, self._source.name, self._offset_hours, self.backtest(),
-            self._news_state(), grade=grade, digest=self._digest_summary(self.now()),
+            self._news_state(), grade=grade, digest=self._digest_summary(self.now()), now=self.now(),
         )
 
         def done(reason: str | None) -> None:

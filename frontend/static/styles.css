@@ -1105,6 +1105,16 @@ button {
   color: var(--muted);
 }
 
+/* The signal repeats one that is still open in the simulation: a warning's amber, not the red of a loss (2026-12-23). */
+.repeat-box {
+  border-color: var(--warn-line);
+  background: var(--warn-fill);
+}
+
+.repeat-box .box-text {
+  color: var(--text); /* the grey of other boxes is 3.6:1 on this amber when a bright coin passes behind the card */
+}
+
 .big-value {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -2535,6 +2545,13 @@ button {
   font-weight: 600;
   line-height: 1.45;
   color: var(--text);
+}
+
+/* Not announced by this run of the server, or announced late (announcedLines). */
+.card-told {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
 }
 
 .card-next {
@@ -4351,6 +4368,36 @@ html.chart-max body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* «Нэг удаад нэг позиц авбал»: the first figure of «Дохионы үр дүн», over the cards that count every signal (2026-12-23). */
+.out-one-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.out-one-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.out-one .panel-note {
+  color: var(--muted);
+}
+
+/* The amber «Хуучирсан» line lies on this box's own fill: its amber words fall to 4.2:1 over a bright coin. */
+.out-one .stale-word {
+  color: var(--text);
+}
+
+.out-one.is-stale .out-one-lead,
+.out-one.is-stale .out-one-line {
+  opacity: 0.7;
 }
 
 .out-counts {
