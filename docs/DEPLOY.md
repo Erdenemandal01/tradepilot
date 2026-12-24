@@ -334,6 +334,10 @@ from your own file of daily spot prices. It only measures and touches no signal.
 until you freeze the pre-registration nobody sees one: the card says why, the server writes no row, the back-test script
 computes nothing. The code can run before the freeze.
 
+**Where this stands:** you approved the text on 2026-12-24, and steps 1 to 3 are done (`frozen 2026-12-24 07:58:06 UTC`).
+Go on with step 4 or, once that file is merged, with step 5. Never edit the text, its `.json`, the `.sha256`,
+`core\volcone_daily.py` or `core\volcone.py` any more. Steps 1 to 3 stay here for the next pre-registration.
+
 The file is Investing.com's data and this repository is public. Never commit it, attach it to a pull request or paste
 rows of it anywhere. Keep the registered export (the one the pre-registration names by its SHA-256) in a private folder
 outside both checkouts as well: the backups do not copy it, and the back-test runs on exactly those bytes.
@@ -424,7 +428,7 @@ After the merge, in this order:
   price; it says whether it is the registered file, or refuses with one of the loader's codes above. Both work before
   the freeze and write nothing.
 - `--no-transfer`: leaves out the exploratory part on the feed's stored candles; the walk is the same. A later run with
-  the store adds that part.
+  the store adds that part. Over a record that already has the part it takes it out, until the next run with the store.
 - Exit code 0: done. 1: the record is in place, but the report could not be written (run it again, the walk will be the
   same). 2: refused, `REFUSED (<code>)`, nothing was written.
 - `no_prereg`, `prereg_changed`, `code_changed`: not frozen, or not what was frozen, in the checkout the script runs from.

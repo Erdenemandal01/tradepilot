@@ -646,8 +646,8 @@ panels").
   figure typed into the page (docs/WEB.md "The volatility cone"). The chart's older range cone
   («Дараагийн үнийн хүрээ», `/api/range-cone`) stays as it is until it is moved to this model.
 - «Хэлбэлзлийн хүрээ · Урт хугацаа» (2026-12-23), last under the chart: bands for 1 and 5 trading days from the
-  owner's daily spot file, a separate model and record, empty until its pre-registration is frozen (docs/WEB.md
-  "The long-lookback cone").
+  owner's daily spot file, a separate model and record (its pre-registration was frozen on 2026-12-24), empty until
+  the file is imported (docs/WEB.md "The long-lookback cone").
 - «Дохионы түүх»: named filters; counts from the server over every filtered row, «Зарласан»
   and «Дахин тооцсон» apart, never one blended win rate; 50 rows a page with «Цааш»; a row
   dialog with «График дээр харах», which refuses another feed in words.

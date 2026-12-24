@@ -256,7 +256,7 @@ def test_a_freeze_in_the_future_is_refused(tmp_path, place, ground, monkeypatch,
     freeze(folder, "frozen 2026-04-20 09:00:01 UTC")
     monkeypatch.setattr(pr, "FOLDER", folder)
     code, out = place.run()
-    assert refused((code, out)) == "frozen_later" and "2026-04-20 09:00 UTC" in out and place.files() == {}
+    assert refused((code, out)) == "frozen_later" and "2026-04-20 09:00:01 UTC" in out and place.files() == {}
 
 
 def test_the_script_calls_itself_and_that_process_checks_the_freeze_too(tmp_path):
@@ -566,7 +566,7 @@ def test_a_freeze_time_edited_after_the_run_is_refused(tmp_path, place, ground, 
     place.answers(monkeypatch)  # no calculation is started
     code, out = place.run()
     assert refused((code, out)) == "other_freeze" and place.files() == kept
-    assert "2026-03-31 10:00 UTC" in out and "2026-03-30 10:00 UTC" in out
+    assert "2026-03-31 10:00:00 UTC" in out and "2026-03-30 10:00:00 UTC" in out  # to the second: a small edit must show
 
 
 def test_the_exploratory_part_may_change_and_never_spoils_the_walk(place, answer, monkeypatch):
