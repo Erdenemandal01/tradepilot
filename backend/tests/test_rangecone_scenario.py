@@ -4,46 +4,42 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from backend.app.core import candles, rangecone
+from backend.app.core import rangecone
 
 
+DAY = 86400
 END = int(pd.Timestamp("2026-10-05", tz="UTC").timestamp())
 
 
-def history(tf, windows):
+def history(windows):
     close = np.r_[100., np.asarray(windows).ravel()]
-    times = END - np.arange(len(close), 0, -1) * candles.timeframe_seconds(tf)
+    times = END - np.arange(len(close), 0, -1) * DAY
     return pd.DataFrame({"time": times, "open": close, "high": close, "low": close, "close": close})
 
 
-@pytest.mark.parametrize("tf", candles.TIMEFRAME_SECONDS)
-def test_projection_uses_real_chart_times_and_reports_the_latest_closed_context(tf):
-    extended = tf in rangecone.FOUR_HOUR_STEPS
-    steps = (rangecone.FOUR_HOUR_STEPS if extended else rangecone.HORIZON_STEPS)[tf]
-    pivots = np.linspace(0, steps, 5, dtype=int)
-    path = np.interp(np.arange(1, steps + 1), pivots, [100, 105, 98, 106, 100])
+def test_projection_uses_real_chart_times_and_reports_the_latest_closed_context():
+    path = np.interp(np.arange(1, 8), [0, 1, 3, 5, 7], [100, 105, 98, 106, 100])
     windows = np.tile(path, (60, 1))
     windows[-1, -1] = 125.
-    bars = history(tf, windows)
+    bars = history(windows)
     # An incomplete penultimate window invalidates both adjacent training pairs.
-    bars = bars.drop(index=len(bars) - steps - 2)
-    result = rangecone.forecast(bars, now=END, tf=tf, four_hour=extended)
+    bars = bars.drop(index=len(bars) - 9)
+    result = rangecone.forecast(bars, now=END)
     assert result["samples"] == 59
-    assert "zigzag" not in result
     model = result["projection"]
     assert model["samples"] == 57
     assert model["recent_change"] == 25
     assert model["recent_range"] == 27
-    assert model["fast_steps"] == max(1, steps // 4)
-    assert model["fast_change"] == 125 - path[-model["fast_steps"] - 1]
+    assert model["fast_steps"] == 1
+    assert model["fast_change"] == 125 - path[-2]
     points = model["points"]
     assert points[0] == {"step": 0, "time": END, "price": 125}
-    assert points[-1]["step"] == steps
+    assert points[-1]["step"] == 7
     assert points[-1]["time"] == END + result["horizon_seconds"]
     assert 2 < len(points) <= 7
     assert [p["step"] for p in points] == sorted(set(p["step"] for p in points))
     for p in points:
-        assert p["time"] == END + p["step"] * candles.timeframe_seconds(tf)
+        assert p["time"] == END + p["step"] * DAY
         assert p["time"] == result["points"][p["step"]]["time"]
         assert np.isfinite(p["price"]) and p["price"] > 0
     legs = np.diff([p["price"] for p in points])
@@ -51,16 +47,16 @@ def test_projection_uses_real_chart_times_and_reports_the_latest_closed_context(
 
 
 def test_forecast_blends_many_outcomes_instead_of_copying_an_individual_path():
-    small = [100, 104, 100, 96, 100, 100]
-    large = [100, 108, 100, 92, 100, 100]
+    small = [100, 104, 100, 96, 100, 100, 100]
+    large = [100, 108, 100, 92, 100, 100, 100]
 
     def fit(count):
         # Same last window, net move, fast move and range everywhere. Only
         # the proportion of the two possible training outcomes changes.
-        bars = history("H4", [large] * count + [small] * (60 - count))
-        bars.loc[1::6, "high"] = 110
-        bars.loc[1::6, "low"] = 90
-        projection = rangecone.forecast(bars, now=END, tf="H4")["projection"]
+        bars = history([large] * count + [small] * (60 - count))
+        bars.loc[1::7, "high"] = 110
+        bars.loc[1::7, "low"] = 90
+        projection = rangecone.forecast(bars, now=END)["projection"]
         return {p["step"]: p["price"] for p in projection["points"]}
 
     mostly_small, mostly_large = fit(12), fit(48)
@@ -69,14 +65,14 @@ def test_forecast_blends_many_outcomes_instead_of_copying_an_individual_path():
 
 
 def test_fast_momentum_changes_the_projection_even_at_the_same_anchor_and_range():
-    rising = [101, 102, 102, 99, 99, 100]
-    falling = [101, 102, 102, 99, 101, 100]
-    down = [95, 99, 105, 104, 101, 100]
-    up = [104, 102, 96, 96, 98, 100]
+    rising = [101, 102, 102, 102, 99, 99, 100]
+    falling = [101, 102, 102, 102, 99, 101, 100]
+    down = [95, 97, 99, 105, 104, 101, 100]
+    up = [104, 103, 102, 96, 96, 98, 100]
 
     def fit(last):
-        bars = history("H4", [rising, down, falling, up] * 14 + [last])
-        return rangecone.forecast(bars, now=END, tf="H4")["projection"]
+        bars = history([rising, down, falling, up] * 14 + [last])
+        return rangecone.forecast(bars, now=END)["projection"]
 
     after_rise, after_fall = fit(rising), fit(falling)
     assert after_rise["fast_change"] == 1 and after_fall["fast_change"] == -1
@@ -85,64 +81,56 @@ def test_fast_momentum_changes_the_projection_even_at_the_same_anchor_and_range(
 
 
 def test_only_changing_latest_wicks_changes_the_projection_in_a_range_sensitive_market():
-    flat = [100] * 6
-    down = [95, 99, 105, 104, 101, 100]
-    up = [104, 102, 96, 96, 98, 100]
-    bars = history("H4", [flat, down, flat, up] * 14 + [flat])
-    bars.loc[1::24, ["high", "low"]] = [101, 99]
-    bars.loc[13::24, ["high", "low"]] = [104, 96]
-    narrow = rangecone.forecast(bars, now=END, tf="H4")["projection"]
-    bars.loc[len(bars) - 6, ["high", "low"]] = [104, 96]
-    wide = rangecone.forecast(bars, now=END, tf="H4")["projection"]
+    flat = [100] * 7
+    down = [95, 97, 99, 105, 104, 101, 100]
+    up = [104, 103, 102, 96, 96, 98, 100]
+    bars = history([flat, down, flat, up] * 14 + [flat])
+    bars.loc[1::28, ["high", "low"]] = [101, 99]
+    bars.loc[15::28, ["high", "low"]] = [104, 96]
+    narrow = rangecone.forecast(bars, now=END)["projection"]
+    bars.loc[len(bars) - 7, ["high", "low"]] = [104, 96]
+    wide = rangecone.forecast(bars, now=END)["projection"]
     assert narrow["recent_range"] == 2 and wide["recent_range"] == 8
     assert narrow["points"][1]["price"] < 100 < wide["points"][1]["price"]
 
 
 def test_range_remains_available_but_no_projection_if_latest_context_is_incomplete():
-    bars = history("H4", [[100] * 6] * 60).drop(index=359)
-    result = rangecone.forecast(bars, now=END, tf="H4")
+    bars = history([[100] * 7] * 60).drop(index=419)
+    result = rangecone.forecast(bars, now=END)
     assert result["available"] and result["samples"] == 59
     assert result["points"] and "projection" not in result
 
 
 def test_enough_marginal_windows_do_not_compensate_for_too_few_consecutive_pairs():
-    bars = history("H4", [[100] * 6] * 60)
+    bars = history([[100] * 7] * 60)
     # Break 20 isolated windows, leaving 40 complete windows and 19 adjacent pairs.
-    bars = bars.drop(index=1 + 6 * np.arange(1, 41, 2))
-    result = rangecone.forecast(bars, now=END, tf="H4")
+    bars = bars.drop(index=1 + 7 * np.arange(1, 41, 2))
+    result = rangecone.forecast(bars, now=END)
     assert result["available"] and result["samples"] == 40
     assert "projection" not in result
 
 
 def test_future_and_forming_candles_cannot_change_fitted_path_or_rescue_stale_inputs():
-    a, b, c = [105, 97, 108, 94, 103, 100], [99, 100, 99, 98, 99, 100], [112, 105, 120, 119, 117, 100]
-    bars = history("H4", [a, b, c] * 20)
-    result = rangecone.forecast(bars, now=END, tf="H4")
+    a, b = [105, 97, 108, 94, 103, 101, 100], [99, 100, 99, 98, 99, 99, 100]
+    c = [112, 105, 120, 119, 117, 108, 100]
+    bars = history([a, b, c] * 20)
+    result = rangecone.forecast(bars, now=END)
     assert result["projection"]["samples"] == 59
     future = bars.tail(2).copy()
-    future["time"] += 2 * 14400
+    future["time"] += 2 * DAY
     future[["open", "high", "low", "close"]] = 999.
     replay = pd.concat([bars, future], ignore_index=True)
-    assert rangecone.forecast(replay, now=END + 7200, tf="H4") == result
-    stale = rangecone.forecast(replay.drop(index=len(bars) - 1), now=END + 7200, tf="H4")
+    assert rangecone.forecast(replay, now=END + 7200) == result
+    stale = rangecone.forecast(replay.drop(index=len(bars) - 1), now=END + 7200)
     assert stale["reason"] == "stale" and "projection" not in stale
-
-
-@pytest.mark.parametrize("tf", rangecone.FOUR_HOUR_STEPS)
-def test_smoothing_flat_prices_does_not_invent_a_last_minute_reversal(tf):
-    steps = rangecone.FOUR_HOUR_STEPS[tf]
-    bars = history(tf, [[100] * steps] * 30)
-    bars[["open", "high", "low", "close"]] = 3694.41
-    points = rangecone.forecast(bars, now=END, tf=tf, four_hour=True)["projection"]["points"]
-    assert [(p["step"], p["price"]) for p in points] == [(0, 3694.41), (steps, 3694.41)]
 
 
 @pytest.mark.parametrize("move", [-.001, 0., .001])
 def test_one_way_or_flat_closes_have_no_invented_turns(move):
-    bars = history("H4", 100 * (1 + move) ** np.arange(1, 181))
+    bars = history(100 * (1 + move) ** np.arange(1, 211))
     bars["high"] += 100  # large wicks do not count as close-price reversals
-    points = rangecone.forecast(bars, now=END, tf="H4")["projection"]["points"]
-    assert [p["step"] for p in points] == [0, 6]
+    points = rangecone.forecast(bars, now=END)["projection"]["points"]
+    assert [p["step"] for p in points] == [0, 7]
     assert np.sign(points[1]["price"] - points[0]["price"]) == np.sign(move)
 
 

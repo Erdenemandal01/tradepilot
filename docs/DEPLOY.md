@@ -218,10 +218,8 @@ right; the older program cannot read the migrated file.
 ## Backups of the data (2026-12-16)
 
 The records in `data\` cannot be downloaded again: the signal journal (with the E1 and S1 experiments),
-the chart paper account, the level predictions, the news audit and digests, the hand-typed MT5 readings,
-since 2026-12-20 the prediction ledger (`prediction_ledger.db`) and the cone's forward log
-(`cone_forecasts.db`), since 2026-12-23 the long-lookback cone's (`volcone_daily.db`), and once it exists that of
-the cone that follows the present (`volcone_now.db`): a row that is lost can never be written again.
+the chart paper account, the level predictions, the news audit and digests, the hand-typed MT5 readings
+and, since 2026-12-20, the prediction ledger (`prediction_ledger.db`): a row that is lost can never be written again.
 `.gitignore` keeps them out of git, so `git clean -fdx`, a deleted folder or a disk fault would end them.
 
 **The server makes the backups itself** when `TRADEPILOT_BACKUP_DIR` names a folder (empty: off). One
@@ -234,13 +232,16 @@ it writes `<folder>\<YYYYMMDDTHHMMSSZ>\` (UTC) with:
 - `manifest.json`: each file with its source, size, SHA-256, check and schema version, and `"ok"`.
 
 Not copied: `.env` (keep your password somewhere else; `set_password` writes a new one), the price
-histories (downloaded again), your hand-made export of daily prices (`xauusd_daily_spot.csv`: keep a copy
-yourself, "The long-lookback cone" below), the logs, the journal's migration copies, anything in a subfolder.
+histories (downloaded again), the logs, the journal's migration copies, anything in a subfolder.
 Kept: the newest backup of each of the last 14 days and 8 weeks (`TRADEPILOT_BACKUP_KEEP_DAILY`,
 `TRADEPILOT_BACKUP_KEEP_WEEKLY`); nothing else in the folder is touched. A day's backup is about 4 MB.
-The cone's files sit at the top of `data\` and are copied too: the forward log, the back-test record
-(`volcone_record.json`) and the candle store `volcone_candles.db`. The store could be rebuilt from Binance,
-but it is copied all the same and adds about 4 MB a year of history to each backup (an estimate).
+The chart's candle store `volcone_candles.db` (docs/WEB.md "The local candle store") sits at the top of `data\` and is
+copied too. It fills itself and could be rebuilt from Binance, but it adds only about 4 MB a year of history to each
+backup (an estimate).
+Old files that nothing reads or writes any more since 2026-12-25 (docs/WEB.md "Removed on 2026-12-25"):
+`cone_forecasts.db`, `volcone_record.json`, `volcone_daily.db`, `volcone_daily_record.json`, `volcone_now.db`,
+`volcone_now_record.json`, `signals.projection.sqlite3` and `xauusd_daily_spot.csv` with its `.previous.csv`. All but the
+CSV files go on into the backups as long as they lie in `data\`; whether to move them away is your choice.
 A failed backup is a system alert on the page (and an e-mail with SMTP set up), tried again an hour later.
 «Тохиргоо» → «Өгөгдлийн төлөв» → «Нөөц хуулбар» shows the last whole backup and the folder.
 
@@ -261,305 +262,26 @@ By hand, with the server running or not (`--list` shows the backups):
    folder: they were copied within seconds of each other.
 4. Start the server and check the dashboard's history.
 
-## The volatility cone and the prediction ledger (2026-12-20)
+## The prediction ledger (2026-12-20)
 
-This version brings «Хэлбэлзлийн хүрээ» (docs/WEB.md "The volatility cone") and «Таамаг» / «Таамгийн бүртгэл»
-(docs/WEB.md "The prediction ledger"). Both only measure; neither touches a signal. Neither writes a forward row
-before its pre-registration is frozen, so the code can run before the freeze: the panels then say «Шууд бүртгэл
-эхлээгүй.» and «Бүртгэлийн дүрэм (урьдчилсан бүртгэл) хараахан батлагдаагүй тул таамаг бичихгүй.»
+«Таамаг» and «Таамгийн бүртгэл» (docs/WEB.md "The prediction ledger") only measure; they touch no signal. The
+pre-registration `docs\prereg\2026-12-20-prediction-ledger.md` (with its `.json`) was frozen by your `.sha256` on
+2026-12-20 at 15:20:44 UTC, so the server writes rows. What to know:
 
-After the merge, in this order:
+- **Never edit the three files.** A change needs a new rule id and a new text. The `.sha256` has the S1 file's format:
+  `<sha256>  2026-12-20-prediction-ledger.md`, `<sha256>  2026-12-20-prediction-ledger.json`, `frozen <UTC time>`;
+  anything else only as a `#` comment, since a hash line naming a file that is not in `docs\prereg` stops the ledger
+  (`prereg_mismatch`). Never rewrite the `.md`'s line, not even to another line-ending form of the same text: the server
+  compares it with the hash stored with its first row (`prereg_changed`, and nothing more is written).
+- The server reads the files from the checkout it runs from (on this PC `..\tradepilot-release\docs\prereg`).
+- Nothing is to be done by hand at a start: the ledger loads the last 90 days of M15 candles (about 6 Binance requests),
+  and rows begin at the next M15 close with the feed ok and the market open. Rows exist only for moments at which the
+  server runs: the record is a sample of its hours.
+- **Check**: `/api/ledger/latest` shows `prereg.ok` true and `writer.state` "writing" (on a weekend its `status` stays
+  "unavailable" with `market_closed`).
 
-1. **Read and approve both pre-registrations**: `docs\prereg\2026-12-20-volcone-v1.md` and
-   `docs\prereg\2026-12-20-prediction-ledger.md` (each with its `.json`). They fix what is claimed, the model, the
-   reading rule and what was looked at before. A change to a text is made now, before its `.sha256` exists; after
-   the freeze a change needs a new model version (the cone) or a new rule id (the ledger).
-2. **The freeze: write the two `.sha256` files** in `docs\prereg\`, as plain text (ASCII or UTF-8, with or without a
-   BOM; UTF-16 with a BOM, which PowerShell 5.1's `>` writes, is read too, as by the S1 reader).
-   - `2026-12-20-volcone-v1.sha256`: the three lines that
-
-         .venv\Scripts\python.exe -m backend.scripts.evaluate_volcone --hashes
-
-     prints in the `tradepilot` folder (a `#` line with the informational hash of `core/volcone.py`, then the
-     LF-form hashes of the `.md` and the `.json`; the cone accepts the LF form only), then a line
-     `frozen <YYYY-MM-DD hh:mm:ss> UTC`.
-   - `2026-12-20-prediction-ledger.sha256`, in the S1 file's format: `<sha256>  2026-12-20-prediction-ledger.md`,
-     `<sha256>  2026-12-20-prediction-ledger.json`, `frozen <UTC time>`. Any line-ending form of a hash is accepted,
-     so `(Get-FileHash docs\prereg\2026-12-20-prediction-ledger.md -Algorithm SHA256).Hash.ToLower()` will do.
-     Anything else only as a `#` comment: a hash line naming a file that is not in `docs\prereg` stops the ledger
-     (`prereg_mismatch`). Once the first ledger row exists, never rewrite the `.md`'s line, not even to another
-     line-ending form of the same text: the server compares it with the hash stored with its first row
-     (`prereg_changed`, and nothing more is written).
-
-   Commit both files. The server reads them from the checkout it runs from (on this PC
-   `..\tradepilot-release\docs\prereg`), so they reach it with the release checkout of the next step.
-3. **Restart** in the order stop, check out, start ("Page changes need a restart" above): the new page, the two
-   new threads and the frozen files come only with a restart.
-4. On the first start with the live feed nothing is to be done by hand:
-   - the cone's candle store `data\volcone_candles.db` fills itself through the source's history call: on Binance
-     about 27 or 28 calls in a few minutes (at most 120 a day; a 418 or 429 pauses it for at least 15 minutes, also
-     across a restart). Its state is in `/api/vol-cone` → `history.fill` and on the panel's fill line;
-   - the ledger loads the last 90 days of M15 candles at every start (about 6 Binance requests, also before the
-     freeze);
-   - the cone's forward rows begin at the next origin: 4 h at 00, 04, 08, 12, 16 and 20 UTC (08:00, 12:00, 16:00,
-     20:00, 00:00, 04:00 in Ulaanbaatar), 24 h at 04:00 UTC (12:00 in Ulaanbaatar), 7 d on Monday 04:00 UTC. Ledger
-     rows begin at the next M15 close with the feed ok and the market open. Rows exist only for moments at which
-     the server runs: both records are a sample of its hours.
-5. **Run the cone's back-test once**, when the fill is done (`history.fill.state` "idle" and `exhausted` true), in
-   the `tradepilot` folder (the one whose `data\` the server uses; `..\start_release.ps1` sets it), with the server
-   running or not:
-
-       .venv\Scripts\python.exe -m backend.scripts.evaluate_volcone --source binance --symbol XAUUSDT
-
-   It opens `data\volcone_candles.db` read-only and writes `data\volcone_record.json` (whole or not at all) and
-   `docs\reports\<date>-volcone-backtest.md` (about 20 s for a year of candles). The server picks the record up
-   without a restart. From another folder pass `--store` and `--out` pointing at the server's `data\`: by default the
-   script uses the `data\` of its own checkout. Run it again whenever a newer back-test is wanted; the back-test is
-   exploratory, the forward log is the evidence.
-6. **Check**: `/api/vol-cone?horizon=4h` answers `status` "ready", «3 сар» and «1 жил» available and «Урт хугацаа»
-   unavailable (`history_too_short`: Binance's history is too short before 2027-12-09), `prereg.sha256` set, the
-   records' `forward.available` true and, after step 5, `record_file.available` true. `/api/ledger/latest` shows
-   `prereg.ok` true and `writer.state` "writing" (on a weekend its `status` stays "unavailable" with
-   `market_closed`). Before the freeze both say `no_prereg`.
-
-New files in `data\`, all in the daily backups: `volcone_candles.db`, `cone_forecasts.db` (with the first forward
-row), `volcone_record.json` (from the script) and `prediction_ledger.db` (with the first ledger row;
-`TRADEPILOT_PREDICTION_LEDGER_PATH`). Do not edit or delete them by hand: the tables refuse changes, and a lost
-forward row or ledger row can never be written again.
-
-## The long-lookback cone (2026-12-23)
-
-This version brings «Урт хугацаа (spot өдрийн)» (docs/WEB.md "The long-lookback cone"): bands for 1 and 5 trading days
-from your own file of daily spot prices. It only measures and touches no signal. A band is a percentile of that file, so
-until you freeze the pre-registration nobody sees one: the card says why, the server writes no row, the back-test script
-computes nothing. The code can run before the freeze.
-
-**Where this stands:** steps 1 to 7 were done on 2026-12-24 (`frozen 2026-12-24 07:58:06 UTC`; the report of step 7 is
-`docs\reports\2026-12-24-volcone-daily-backtest.md`). What is left for you is the monthly export at the end of this
-section. Never edit the text, its `.json`, the `.sha256`, `core\volcone_daily.py` or `core\volcone.py` any more. The
-steps stay here for the next pre-registration.
-
-The file is Investing.com's data and this repository is public. Never commit it, attach it to a pull request or paste
-rows of it anywhere. Keep the registered export (the one the pre-registration names by its SHA-256) in a private folder
-outside both checkouts as well: the backups do not copy it, and the back-test runs on exactly those bytes.
-
-After the merge, in this order:
-
-1. **Read and approve the text**: `docs\prereg\2026-12-23-volcone-v2-daily.md` (its numbers are repeated in the `.json`).
-   It fixes what is claimed, the data, the model, the reading rules and what was looked at before. A change to the text
-   is made now; after the freeze a change needs a new model version (the next free number, now 4) and a new text.
-2. **Print the hash lines**, in the `tradepilot` folder with the merged `main` checked out:
-
-       .venv\Scripts\python.exe -m backend.scripts.evaluate_volcone_daily --hashes
-
-   It reads no price file and works before the freeze. It prints a `#` line, one line `<sha256>  <file>` each for the
-   `.md` and the `.json`, and the freeze line as a comment with the present UTC time. It refuses (exit code 2) with
-   `code_changed` when the `.json` does not describe the code beside it (a freeze would then open nothing), or with
-   `prereg_unreadable`.
-3. **The freeze: write `docs\prereg\2026-12-23-volcone-v2-daily.sha256`** as plain text (UTF-8, or UTF-16 with a BOM):
-   the two hash lines, and one line without a `#`
-
-       frozen <YYYY-MM-DD hh:mm:ss> UTC
-
-   with the moment of your approval **in UTC, not local time** (Ulaanbaatar is 8 hours ahead: 20:00 there is 12:00 UTC).
-   Take it from the comment that `--hashes` printed. Local time written as UTC lies in the future: everything then stays
-   closed with `frozen_later` until that moment. Give the seconds too: a time without them, and a date alone (it counts as
-   00:00 UTC of that day), are accepted as well, but they name another moment than your approval. Any other line that is
-   not a `#` comment, a missing `frozen` line or a time in any other form closes it with `prereg_changed`. The time also
-   ends the transfer test (step 7), so never edit
-   the line after the back-test has run.
-4. **Commit that file and merge it** through a pull request like any other change ("Which commit the live server runs"
-   above). The price file is not part of it. If the check "tests / pytest" fails in `test_evaluate_volcone_daily.py` with
-   `frozen_later`, the time in the `frozen` line is local time: correct it to UTC in the same pull request, before the
-   merge.
-5. **Deploy** that `main` commit to `..\tradepilot-release` in the order stop, check out, start ("Page changes need a
-   restart" above). The server and the scripts read the pre-registration of the checkout they run from. A checkout under
-   a running server closes this cone with `code_changed` whenever it changes the pinned code, until the restart.
-6. **Import the registered file.** The server runs the release checkout on the data folder of `tradepilot`, so name the
-   target with `--to`: without it the script writes into the `data\` of its own checkout, which the server does not
-   read. In `..\tradepilot-release`, first with `--check` (everything but the writing), then without it:
-
-       ..\tradepilot\.venv\Scripts\python.exe -m backend.scripts.import_xauusd_daily "<the export.csv>" --to ..\tradepilot\data\xauusd_daily_spot.csv --check
-       ..\tradepilot\.venv\Scripts\python.exe -m backend.scripts.import_xauusd_daily "<the export.csv>" --to ..\tradepilot\data\xauusd_daily_spot.csv
-
-   It prints dates, counts and codes, never a price. "(the registered file)" must stand behind the `sha256`. Exit code 0:
-   installed, already in place, or (`--check`) would be installed; 2: refused, nothing changed (the table below). The
-   server takes the file within seconds, no restart. Do not open and save the export in Excel first: one changed byte
-   and it is no longer the registered file.
-7. **Run the back-test once**, when version 1's candle store is filled (`/api/vol-cone` → `history.fill.state` "idle" and
-   `exhausted` true) and before the first monthly re-export, in `..\tradepilot-release`, with the server running or not:
-
-       ..\tradepilot\.venv\Scripts\python.exe -m backend.scripts.evaluate_volcone_daily --file ..\tradepilot\data\xauusd_daily_spot.csv --store ..\tradepilot\data\volcone_candles.db --out ..\tradepilot\data\volcone_daily_record.json --report ..\tradepilot\docs\reports\<date>-volcone-daily-backtest.md
-
-   (one line; `--source binance --symbol XAUUSDT` are the defaults.) It works everything out twice, in two processes,
-   and writes only when both agree: `data\volcone_daily_record.json`, which the server picks up without a restart, and a
-   report in Mongolian (without `--report` it lands in the release checkout). Both hold counts, shares, dates and
-   hashes, no price. Commit the report from a branch of the `tradepilot` folder. A repeat must give the same walk, else
-   it is refused and the stored record stays; there is no second walk on a later export.
-8. **Check** `/api/vol-cone-daily` (after logging in): `prereg.sha256` set and `prereg.reason` null; `data.reason` null,
-   `data.sha256` the registered file's; `status` "ready" ("market_closed" on a weekend or holiday);
-   `record_file.available` true; in each model's `record`, `walk.available` and `forward.available` true. The forward
-   rows begin at the next origin, `horizons.1d.next_origin` and `horizons.5d.next_origin`: 04:00 UTC (12:00 in
-   Ulaanbaatar) of every trading day, and of every fifth one. Rows exist only for origins at which the server runs with
-   the feed ok; one that was missed is never written later.
-
-**When the import refuses** (exit code 2, `REFUSED (<code>)`, nothing was changed). The marked ones (\*) go through with
-`--accept-changes`, after you have looked at the dates it prints; the others never do.
-
-| Code | What it means | What to do |
-| --- | --- | --- |
-| `not_registered` \* | nothing is in place yet and this is not the registered file | import the registered export first, then a newer one over it |
-| `rows_lost` \* | days that the file in place used are missing from the export | usually an older or shorter export: export again from 1970 on |
-| `rows_inserted` \* | days appeared between the ones the file in place used | look at the dates: the vendor changed its history |
-| `closes_changed` \* | more than 5 used closes differ from the file in place (up to 5 are taken and their dates printed) | look at the dates: the vendor corrected its history, or it is another instrument |
-| `in_place_refused` \* | the file in place is itself damaged, so nothing can be compared | import a good export with `--accept-changes`: the registered one first, then the newest |
-| `no_export` | the export cannot be read | check the path, close the program that has it open |
-| `too_large`, `not_text`, `header`, `date_format`, `number_format`, `too_few_rows`, `order` | it is not the site's own English CSV (over 5,000,000 bytes, an Excel file, another language, dates not MM/DD/YYYY, a decimal comma, a cut file, not newest first) | export again in English and do not save it from another program |
-| `future_date` | its newest row lies after tomorrow (UTC) | check this PC's clock |
-| `ohlc`, `price`, `weekend_row`, `gap`, `implausible_return` | a price outside its day's high and low, a zero, a Saturday row or an old Sunday row, more than 7 days between two rows, a close too far from the one before it | export again; if it stays, do not use this file |
-| `start_missing` | there is no row for 1974-12-31 | export from 1970 on |
-| `not_a_csv_name`, `is_a_folder`, `no_folder` | `--to` does not name a `.csv` file in an existing folder | correct `--to` |
-| `tracked_place` | git tracks that place, does not ignore it, or cannot be asked | use the `data\` folder: the prices must not be published |
-| `in_place_unreadable`, `in_place_too_large` | the file in place cannot be read, or is over 5,000,000 bytes and so surely another file | check `--to` |
-| `locked`, `write_failed` | another program has the target open or it is write-protected; or the disk refused | close that program, try again |
-
-**The back-test's other options and refusals.**
-
-- `--hashes`: step 2. `--structure`: the dates and counts of a daily file (`--file PATH`), nothing worked out from a
-  price; it says whether it is the registered file, or refuses with one of the loader's codes above. Both work before
-  the freeze and write nothing.
-- `--no-transfer`: leaves out the exploratory part on the feed's stored candles; the walk is the same. A later run with
-  the store adds that part. Over a record that already has the part it takes it out, until the next run with the store.
-- Exit code 0: done. 1: the record is in place, but the report could not be written (run it again, the walk will be the
-  same). 2: refused, `REFUSED (<code>)`, nothing was written.
-- `no_prereg`, `prereg_changed`, `code_changed`: not frozen, or not what was frozen, in the checkout the script runs from.
-- `frozen_later`: the time in the `.sha256` lies in the future, most often local time written as UTC. Wait for it, or
-  correct the line before anything has run (commit, merge, deploy again).
-- `no_file`, `other_file`: the daily file cannot be read, or is not the registered one. After a monthly re-export the one
-  in place is not: name your own copy of the registered export with `--file`.
-- `no_candles`, `no_windows`: the candle store cannot be read or holds no candle of that feed; or it holds no window that
-  ended before the freeze (a new or half-filled store). Let version 1's fill finish, or pass `--no-transfer`.
-- `other_freeze`: a record made under the same text is there, but the `frozen` line now says another time than when it
-  was made. Put the line back.
-- `walks_differ`, `walk_crashed`: the two calculations do not agree, or one crashed. Run it again; this PC has given such
-  faults.
-- `another_walk`, `not_this_record`: the stored record holds another result, or `--out` names some other file. Neither is
-  overwritten: find out why before you move it away.
-- `other_origins`, `changed_meanwhile`, `no_folder`, `not_a_report_name`, `write_failed`: the dates do not give the
-  registered number of origins; the text or the file changed during the run; `--out` or `--report` names a folder that is
-  not there; `--report` does not end in `.md`; the disk refused.
-
-**Once a month, a new export.** Export the whole daily history again (from 1970 on, in English) and import it as in step
-6, `--check` first. The page asks for one when the last used day is more than 45 days old; above 100 days there is no band
-and no forward row (`file_expired`) until a new file is in. The script compares the days both files use, prints what
-changed, and keeps the file before it as `data\xauusd_daily_spot.previous.csv` (one only: the next import replaces it).
-The bands take the new file at once, each forward row names the file it came from, and the back-test is not repeated.
-
-**Backups and restoring.** The daily backup copies `data\volcone_daily.db` (the forward log; it is there from its first
-row on) and `data\volcone_daily_record.json`. It does **not** copy `xauusd_daily_spot.csv` or
-`xauusd_daily_spot.previous.csv`: it takes only databases and JSON files, and no setting names these two. That loses no
-record, since every forward row holds its own prices and the file's SHA-256, but a copy of each export is yours to keep.
-To restore ("Restoring" above): take `volcone_daily.db`, `volcone_daily_record.json` and version 1's
-`volcone_candles.db` from the same backup folder, then import the registered export and after it the newest one. Without
-a file in place the script takes only the registered one. Do not edit or delete the forward log: the table refuses
-changes, and a lost row can never be written again.
-
-## The cone that follows the present (2026-12-24)
-
-This version brings «Одоогийн хэлбэлзэл» (docs/WEB.md "The cone that follows the present"), the volatility cone's model
-version 3: one band for the close 1 trading day later, with the shape from your daily file and the width from the feed's
-last 74 trading days. It only measures and touches no signal, and the cards, files and logs of versions 1 and 2 stay as
-they are.
-
-**Where this stands:** you approved the text on 2026-12-24, and steps 1 to 3 are done (`frozen 2026-12-24 16:56:16 UTC`);
-nothing has been run. Go on with step 4 or, once that file is merged, with step 5. Never edit the text, its `.json`, the
-`.sha256`, `core\volcone_now.py`, `core\volcone_daily.py` or `core\volcone.py` any more. Until step 6 is done the server
-works out no size and no band of this model, writes no row, and the page looks as before.
-
-In this order:
-
-1. **Read and approve the text**: `docs\prereg\2026-12-24-volcone-v3-now.md` (its numbers are repeated in the `.json`).
-   It fixes what is claimed, the model, the four conditions, what a PASS and a NOT PASSED lead to, and what was seen
-   before. Read sections 6 and 10 above all: after a PASS a verdict of the forward log may take the band off the page by
-   itself, and after a NOT PASSED the band is never shown and nothing is tried again. Changes are made now, by asking
-   for them: after the freeze a change needs a new model version (the next free number, 4) and a new text.
-2. **Print the hash lines**, in the `tradepilot` folder with the merged `main` checked out:
-
-       .venv\Scripts\python.exe -m backend.scripts.evaluate_volcone_now --hashes
-
-   It reads no price file and works before the freeze: a `#` line, one line `<sha256>  <file>` each for the `.md` and
-   the `.json`, and the freeze line as a comment with the present UTC time. It refuses with `code_changed` when the
-   `.json` does not describe the code beside it.
-3. **The freeze: write `docs\prereg\2026-12-24-volcone-v3-now.sha256`**, exactly as for the long-lookback cone (its step
-   3 above): the two hash lines, and one line without a `#`
-
-       frozen <YYYY-MM-DD hh:mm:ss> UTC
-
-   with the moment of your approval in UTC, not local time. From then on nobody edits the text, its `.json`, the
-   `.sha256`, `core\volcone_now.py`, `core\volcone_daily.py` or `core\volcone.py`: one changed character closes this
-   model (`code_changed`, `prereg_changed`), and an edit of the last two closes version 2 as well.
-4. **Commit that file and merge it** through a pull request whose check "tests / pytest" is green. No price file belongs
-   in it. If the check fails in `test_volcone_now_prereg.py` with `frozen_later`, the time in the `frozen` line is local
-   time: correct it to UTC in the same pull request.
-5. **Deploy** that `main` commit to `..\tradepilot-release` in the order stop, check out, start.
-6. **The one run**, in `..\tradepilot-release`, with the server running or not. It needs the registered export, byte for
-   byte (the one the long-lookback cone's back-test ran on). If you have imported a newer export since, the file in
-   place is another one: name your own copy of the registered one with `--file`. Version 1's candle store must be filled
-   (`/api/vol-cone` → `history.fill.state` "idle" and `exhausted` true) and must reach past the freeze: when the server was
-   off since then, start it first and give it a few minutes.
-
-       ..\tradepilot\.venv\Scripts\python.exe -m backend.scripts.evaluate_volcone_now --file ..\tradepilot\data\xauusd_daily_spot.csv --store ..\tradepilot\data\volcone_candles.db --out ..\tradepilot\data\volcone_now_record.json --report ..\tradepilot\docs\reports\<date>-volcone-now-backtest.md
-
-   (one line.) It works everything out twice, in two processes, finds version 2's published counts again on the way, and
-   writes only when all of it agrees: the record `data\volcone_now_record.json`, which the server picks up without a
-   restart, and a report in Mongolian. Both hold counts, shares, dates and hashes, no price. Commit the report from a
-   branch of the `tradepilot` folder, whatever it says. There is no second walk, neither on a later export nor with
-   other numbers.
-7. **Check** `/api/vol-cone-now` (after logging in): `prereg.sha256` set and `prereg.reason` null,
-   `record_file.available` true, `verdict.passed` true or false.
-
-What happens then follows from the text, without a new question to you:
-
-- **PASS** (`verdict.passed` true): the card «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» stands before the long-lookback
-  cone's on «Шууд самбар», with the band and the measured shares, and the forward log begins at the next 04:00 UTC
-  (12:00 in Ulaanbaatar) of a trading day. Rows exist only for days on which the server runs at that moment with the
-  feed ok. A PASS is not a confirmation: the history is publicly known. When too few closes of a whole block of 60 lay
-  inside (30 or fewer in the 68% band, or 51 or fewer in the 95% band), or the evaluation at 300 closes says "too
-  narrow", the server takes the band off by itself, for good, and a line under the long-lookback cone says on which day
-  and with which counts. Nothing is to be switched off or on by hand.
-- **NOT PASSED** (`verdict.passed` false, `status` "not_passed"): the band is never shown and no row is written. One
-  line under the long-lookback cone's card says that it was tried and which condition failed, and how large the moves
-  are now. The work on version 3 ends there.
-
-**When there is no band after a PASS**, the card says why. `not_verified`: the candle store has not closed its gap up to
-the last 04:00 UTC yet (a server that was off then); it comes by itself. `no_candle`: the feed had none at 04:00; the
-next size comes at the next one. `too_few_days`: a new feed needs 75 day prices, out of its history or by waiting.
-`file_expired`: the monthly export is overdue (above). `log_unavailable`: `data\volcone_now.db` cannot be read; see that
-no other program holds it, else restore it.
-
-**The script's other options and refusals** (exit code 2, `REFUSED (<code>)`, nothing was written) are the long-lookback
-cone's (above), with these differences:
-
-- `--counts` stands in place of `--structure`: how many origins the walk has on a daily file, from row numbers and dates
-  alone. It works before the freeze.
-- `--no-transfer` leaves out the test on the feed's candles and the conversion. Both can be added once, by a later run
-  with the store; until then the page does not compare the present moves with the usual ones. Once they are in the
-  record they are not taken out or worked out differently again (`another_transfer`): give the same candles.
-- `no_windows` also stands for a store with fewer than 75 trading days before the freeze.
-- `candles_end_early`, `candles_hole`: the candles end before the freeze, or the store has a part that is not filled yet
-  (between two others, or at its old end while `exhausted` is still false).
-  The test on the feed's candles is worked out once, so it does not start on part of them: let the server run until its
-  store is whole, then run again.
-- A run that is repeated, or that adds the test on the feed's candles, keeps the date at which the walk was worked out.
-- `older_differs`: version 2's bands, worked out again inside this run, do not give its published counts. Something has
-  changed; find out what before another run.
-
-**New files in `data\`**, both in the daily backups: `volcone_now_record.json` (from step 6) and `volcone_now.db` (the
-forward log, only after a PASS and from its first row on). There is no new setting, no new request to Binance and no new
-monthly work: the export you make for the long-lookback cone serves both. To restore ("Restoring" above), take
-`volcone_now.db`, `volcone_now_record.json` and version 1's `volcone_candles.db` from the same backup folder. Do not
-edit or delete the forward log: the table refuses changes, a lost row can never be written again, and without its rows
-the server no longer knows that the band was taken off.
+The rows are in `data\prediction_ledger.db` (`TRADEPILOT_PREDICTION_LEDGER_PATH`), in the daily backups. Do not edit or
+delete it by hand: the tables refuse changes, and a lost row can never be written again.
 
 ## Turning the AI digest on (Phase 8)
 

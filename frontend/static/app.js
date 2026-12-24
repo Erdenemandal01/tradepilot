@@ -86,9 +86,6 @@
     tf: 'tradepilot.chart.timeframe',
     favorites: 'tradepilot.chart.favorites',
     range: 'tradepilot.chart.range', // «Харах хүрээ»: '6h' | '1d' | '2d' | '5d' | 'all'; none: the default zoom
-    forecast: 'tradepilot.chart.forecast', // '1': «Туршилтын таамаг» is drawn (off by default)
-    rangeCone: 'tradepilot.chart.rangeCone', // '1': the range cone is drawn (off by default since 2026-12-16)
-    zigzag: 'tradepilot.chart.zigzag',
     week: 'tradepilot.chart.week',
     ema: 'tradepilot.chart.ema', // '1': «EMA 50 / 100» is drawn over the candles (off by default)
     turns: 'tradepilot.chart.turns', // '1': «Эргэлт» arrows are drawn (off by default since 2026-12-16)
@@ -116,7 +113,7 @@
   const MONO = '"Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
   // The chart's colours (the canvas cannot read the stylesheet's variables): the gold glass palette of 2026-12-17
   // («Алтан шил», styles.css :root). The gold is the page's accent; an old signal's focus lines stay blue, apart from
-  // the gold and from the swing lines' amber; purple is the experimental forecast only, so none can be taken for another.
+  // the gold and from the swing lines' amber, so none can be taken for another.
   const COLOR = {
     card: '#1c140b',
     raised: '#2a1f13',
@@ -133,7 +130,7 @@
     downSoft: 'rgba(244, 119, 135, 0.16)',
     page: '#100b06',
     warn: '#FBBF24',
-    // An old signal's levels (a history or outcomes row clicked): blue, never purple (the forecast), never the gold.
+    // An old signal's levels (a history or outcomes row clicked): blue, never the gold.
     history: '#8fb0ff',
     historyTp: 'rgba(50, 200, 172, 0.75)',
     historySl: 'rgba(244, 119, 135, 0.75)',
@@ -172,11 +169,8 @@
   };
   // Why gold's market is closed (tick.market.kind), as the chart's note says it.
   const CLOSURE_WORDS = { weekend: 'амралтын өдөр', break: 'өдөр тутмын завсарлага', holiday: 'баяр' };
-  // The forecast, the cone and the week panel while the market is closed: nothing drawn, nothing asked for.
+  // The week panel while the market is closed: nothing drawn, nothing asked for.
   const CLOSED_FORECAST = 'Зах зээл хаалттай. Нээгдсэний дараах эхний лаа хаагдахад шинэчилнэ.';
-  const FORECAST_COLOR = {
-    line: '#ffa0dd',
-  };
   // Only the separate one-hour study in Research uses snapshot.prediction.
   const FORECAST_POINTS = 4; // the contract (docs/WEB.md): one point for each of the next four candles
   const FORECAST_SCOPE = 'open_market'; // the one kind of record this page has words for
@@ -279,7 +273,6 @@
   const chart = {
     api: null,
     cleanView: false,
-    coneSteps: 0,
     series: null,
     markers: null,
     turnsOn: readStore(STORE.turns) === '1', // off unless the reader turned it on (2026-12-16)
@@ -870,7 +863,7 @@
     }
     safe(updateMarkers);
     safe(requestPositionRedraw); // the boxes and the layers: the canvas is painted again
-    safe(syncForecast); // the forecast, the cone and the week panel go, or come back with their next answers
+    safe(syncWeek); // the week panel's plot goes, or comes back with its next answer
   }
 
   // ------------------------------------------------------------------ network
@@ -1097,8 +1090,6 @@
     if (snap.source && typeof snap.source === 'object') {
       if (state.source.name && (snap.source.name !== state.source.name || snap.source.symbol !== state.source.symbol)) {
         resetPositionFeed(true);
-        resetRangeConeRequest();
-        safe(syncRangeCone);
         safe(clearFocus);
         state.tick = null;
         safe(requestCandles);
@@ -1153,7 +1144,7 @@
     });
     safe(syncPriceLines);
     safe(requestPositionRedraw);
-    safe(syncForecast); // a candle may have closed: the forecast made before it must go
+    safe(syncWeek); // a day may have closed: the week made before it must go
   }
 
   function onTick(tick) {
@@ -1295,7 +1286,7 @@
       } else {
         safe(renderStatus); // the seconds in the pill keep counting
       }
-      safe(syncForecast); // no forecast is shown over candles that no longer move
+      safe(syncWeek); // no week is shown beside candles that no longer move
       if (state.tick && !notif.lostSaid && Date.now() - state.lostSince > NOTIFY_LOST_AFTER_MS) {
         notif.lostSaid = true;
         pushNotice(
@@ -2374,7 +2365,7 @@
   function renderSnapshotParts() {
     safe(renderSource);
     safe(syncSupported);
-    safe(syncForecast);
+    safe(syncWeek);
     safe(renderForecastEval);
     safe(renderDataStatus);
     safe(renderRules);
@@ -3215,7 +3206,7 @@
           timeVisible: true,
           secondsVisible: false,
           rightOffset: 4,
-          minBarSpacing: 0.25, // fit 240 future minutes and real history even on a phone
+          minBarSpacing: 0.25, // half the library's own: «Бүгд» holds twice as many candles on a phone
           tickMarkFormatter: tickMark,
         },
         crosshair: {
@@ -3265,7 +3256,6 @@
       safe(function () {
         initEmaSeries(LWC);
       });
-      safe(initRangeCone);
       safe(initPriceLabel);
       safe(initAnalysisZones); // «Зах зээлийн шинжилгээ»: the interval's zones under the candles (a series primitive)
       safe(initSmcLayers); // the chart layers «Захиалгын блок (OB)» .. «Идэвхтэй цаг (Kill zone)», off until turned on
@@ -3451,11 +3441,10 @@
     chartMessage(bars.length ? '' : emptyChartWords(tf));
     updateMarkers();
     renderLegend();
-    safe(syncForecast);
+    safe(syncWeek);
     safe(syncEma); // «EMA 50 / 100» over these candles (a new interval, a reload, another display zone)
     safe(syncAnalysisZones); // the zones of this interval («Зах зээлийн шинжилгээ»), now that its candles are here
     safe(focusAfterLoad); // an old signal asked for on another timeframe: move to it now
-    safe(syncRangeCone);
   }
 
   function rememberBar(bar) {
@@ -3649,7 +3638,6 @@
     }
     safe(updatePriceLabel);
     safe(syncEma); // the forming candle moved, or one closed: the lines' newest point follows it
-    safe(syncRangeCone);
   }
 
   // ------------------------------------------------- the chart's own candle stream
@@ -3950,22 +3938,6 @@
     }
   }
 
-  // Hidden series reserve future timestamps. Never zoom or drag into a pane of only those slots.
-  function keepConeAnchor(scale, range, last) {
-    if (!rangeCone.drawn || !range || !isNum(last) || rangeCone.adjusting) return;
-    // Short history presets intentionally show as few as three actual candles.
-    if (range.from <= last - 2) return;
-    const width = range.to - range.from;
-    const left = last - Math.min(20, width / 4);
-    if (!(width > 0) || range.from <= left + 0.01) return;
-    rangeCone.adjusting = true;
-    try {
-      scale.setVisibleLogicalRange({from: left, to: left + width});
-    } finally {
-      rangeCone.adjusting = false;
-    }
-  }
-
   /* «Шууд ханш руу» is shown while the newest candle is out of view. */
   function updateFollowButton() {
     const button = $('chart-follow');
@@ -3977,11 +3949,10 @@
       const scale = chart.api.timeScale();
       const range = scale.getVisibleLogicalRange();
       const index = scale.timeToIndex(toChartTime(chart.bars[chart.bars.length - 1].time), false);
-      keepConeAnchor(scale, range, index);
       away = Boolean(range) && isNum(index) && (index > range.to || index < range.from);
       const axis = chart.api.priceScale('right').width();
       if (isNum(axis) && axis > 0) {
-        // Both the follow button and the forecast guide share this plot.
+        // Both the follow button and the «market closed» line share this plot.
         button.parentElement.style.setProperty('--axis-width', Math.round(axis) + 'px');
       }
       // While the newest candle is in view, a zoom (wheel, pinch) keeps the right edge where it is,
@@ -4018,12 +3989,7 @@
   /* Back to the newest candle at the same zoom; from there the chart follows new candles again. */
   function onFollowClick() {
     if (chart.api) {
-      if (rangeCone.drawn) {
-        rangeCone.focusNext = true;
-        plotRangeCone(rangeCone.drawn);
-      } else {
-        toRealTime(chart.api.timeScale());
-      }
+      toRealTime(chart.api.timeScale());
     }
     safe(updateFollowButton);
   }
@@ -4142,10 +4108,7 @@
     if (!isNum(from) || !isNum(to)) {
       return null;
     }
-    // Projected closes have their own slots. Preserve the requested number of real candles.
-    const steps = chart.coneSteps || 0;
-    const extra = steps ? steps + (bars[last].closed === false ? 0 : 1) + 2 : RANGE_RIGHT_GAP;
-    return { from: from - 0.5, to: to + extra };
+    return { from: from - 0.5, to: to + RANGE_RIGHT_GAP };
   }
 
   /*
@@ -4268,7 +4231,7 @@
     }
   }
 
-  // Show candle times only. Future slots and empty space added by panning are excluded.
+  // Show candle times only. Empty space added by panning is excluded.
   function renderHistoryWindow() {
     const node = $('range-window');
     const bars = chart.bars;
@@ -5285,42 +5248,22 @@
 
   // ----------------------------------------------------------------- forecast
 
-  // The range cone uses the selected chart's candles. Its projected time slots
-  // belong to a hidden line series, so they cannot enter OHLC, volume or signal data.
-  const rangeCone = {
-    on: false, slots: null, drawn: null, slotKey: '', update: null, focusNext: false,
-    forecastOn: false, guideKey: '', adjusting: false,
-    priorRange: null, coneRange: null,
-    job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0 },
-  };
+  // The bands of the week plot, outer to inner: the lower and upper quantile, the fill, the edge.
   const CONE_BANDS = [
     ['p025', 'p975', 'rgba(87,143,193,0.18)', '#739dbe'],
     ['p10', 'p90', 'rgba(55,161,201,0.23)', '#6ab5d3'],
     ['p25', 'p75', 'rgba(43,185,153,0.35)', '#79d9c1'],
   ];
-  const CONE_STEPS = {
-    M1: 240, M2: 120, M3: 80, M5: 48, M10: 24, M15: 16, M30: 8, M45: 6,
-    H1: 24, H2: 12, H3: 8, H4: 6, D1: 7, W1: 4, MN1: 3, MN3: 2, MN6: 2, MN12: 1,
-  };
 
-  function coneDuration(tf) {
-    const steps = CONE_STEPS[tf];
-    if (MONTHS[tf]) return (MONTHS[tf] * steps) + ' сарын';
-    if (tf === 'W1') return steps + ' долоо хоногийн';
-    if (tf === 'D1') return steps + ' өдрийн';
-    const minutes = STEP[tf] * steps / 60;
-    if (minutes % 60 === 0) return (minutes / 60) + ' цагийн';
-    return Math.floor(minutes / 60) + ' цаг ' + (minutes % 60) + ' минутын';
-  }
-
-  function readRangeCone(body, tf) {
+  // GET /api/range-cone?tf=D1, the week panel's answer: refused unless its feed, times and numbers agree.
+  function readRangeCone(body) {
     if (!body || !body.feed || body.feed.source !== state.source.name || body.feed.symbol !== state.source.symbol ||
-        body.feed.timeframe !== tf || body.timeframe !== tf || typeof body.available !== 'boolean' ||
-        body.horizon_steps !== CONE_STEPS[tf] || !Number.isInteger(body.samples) || body.samples < 0) {
+        body.feed.timeframe !== 'D1' || body.timeframe !== 'D1' || typeof body.available !== 'boolean' ||
+        body.horizon_steps !== 7 || !Number.isInteger(body.samples) || body.samples < 0) {
       throw new Error('range cone: incompatible response');
     }
     if (!body.available) return body;
-    if (!Number.isSafeInteger(body.as_of) || body.as_of !== candleOpen(body.as_of, tf) ||
+    if (!Number.isSafeInteger(body.as_of) || body.as_of !== candleOpen(body.as_of, 'D1') ||
         !isNum(body.anchor) || body.anchor <= 0 || body.samples < 30 || !Array.isArray(body.points) ||
         body.points.length !== body.horizon_steps + 1 || !Array.isArray(body.targets)) {
       throw new Error('range cone: incomplete forecast');
@@ -5332,14 +5275,7 @@
       if (q.some((v, i) => !isNum(v) || v <= 0 || (i && v < q[i - 1]) || (!step && v !== body.anchor))) {
         throw new Error('range cone: invalid quantiles');
       }
-      if ((p.estimate !== undefined) !== (body.points[0].estimate !== undefined) ||
-          (p.estimate !== undefined && (!isNum(p.estimate) ||
-            !Number.isInteger(p.up) || !Number.isInteger(p.down) || p.up < 0 || p.down < 0 ||
-            p.up + p.down > (step ? body.samples : 0) ||
-            p.estimate < Math.min(body.anchor, p.p50) || p.estimate > Math.max(body.anchor, p.p50)))) {
-        throw new Error('range cone: invalid estimate');
-      }
-      time = nextOpen(time, tf);
+      time = nextOpen(time, 'D1');
     }
     const end = body.points[body.horizon_steps], sides = new Set();
     if (body.horizon_seconds !== end.time - body.as_of) {
@@ -5379,18 +5315,9 @@
     job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0 },
   };
 
-  function weekOnly() {
-    // On W1 and coarser charts the next full candle can already exceed seven days.
-    return chart.tf === 'W1' || Boolean(MONTHS[chart.tf]);
-  }
-
   function syncWeek() {
     $('week-toggle').setAttribute('aria-expanded', String(week.open));
     show($('week-panel'), week.open);
-    if (weekOnly()) {
-      $('forecast-toggle').setAttribute('aria-pressed', String(week.open && week.line));
-      $('range-cone-toggle').setAttribute('aria-pressed', String(week.open && week.bands));
-    }
     if (!week.open) return;
     const {data, error} = week.job;
     const source = state.source;
@@ -5449,21 +5376,13 @@
       job.data.feed.source === state.source.name && job.data.feed.symbol === state.source.symbol;
     if (!panelDue(job, current ? 300000 : 15000)) return;
     return runPanelJob(job, '/api/range-cone?tf=D1', body => {
-      job.data = readRangeCone(body, 'D1');
+      job.data = readRangeCone(body);
     }).then(syncWeek);
   }
 
   function toggleWeekLayer(key) {
-    if (!week.open) {
-      week.line = key === 'line';
-      week.bands = key === 'bands';
-      toggleWeek();
-      if (weekOnly()) syncForecast();
-      return;
-    }
     week[key] = !week[key];
     syncWeek();
-    if (weekOnly()) syncForecast();
   }
 
   function toggleWeek() {
@@ -5548,491 +5467,12 @@
     host.replaceChildren(svg);
   }
 
-  // Read the same polyline at each requested time. The empirical bands are independent.
-  function coneCheckpoints(data) {
-    const path = data.projection?.points;
-    if (!path) return [];
-    const n = data.horizon_steps;
-    const steps = [...new Set([0, Math.max(1, Math.round(n / 8)), Math.round(n / 4), Math.round(n / 2), n])];
-    return steps.map(step => {
-      const point = data.points[step];
-      const i = path.findIndex(p => p.step >= step);
-      const b = path[i], a = path[i - 1];
-      const price = b.step === step ? b.price : a.price + (b.price - a.price) * (step - a.step) / (b.step - a.step);
-      return {step, time: point.time, price, low: point.p10, high: point.p90, up: point.up, down: point.down};
-    });
-  }
-
-  function outlookDuration(seconds) {
-    if (seconds % 86400 === 0) return '+' + seconds / 86400 + ' өдөр';
-    const hours = Math.floor(seconds / 3600), minutes = seconds % 3600 / 60;
-    if (!hours) return '+' + minutes + ' мин';
-    return '+' + hours + (minutes ? 'ц ' + minutes + 'м' : ' цаг');
-  }
-
-  const outlook = {key: '', data: null, tf: '', selected: 4};
-
-  function selectOutlook(index) {
-    const data = outlook.data;
-    if (!data || !data.rows[index] || index < 1) return;
-    outlook.selected = index;
-    const p = data.rows[index], base = data.rows[0], delta = p.price - base.price;
-    for (const [i, button] of Array.from($('outlook-steps').children).entries()) {
-      button.setAttribute('aria-pressed', String(i + 1 === index));
-    }
-    setText($('outlook-at'), fmtStamp(p.time, base.time) + ' · Сууриас');
-    const pct = 100 * delta / base.price;
-    const change = Math.abs(delta) < 0.005 ? '0.00' : fmtSigned(delta);
-    const relative = Math.abs(pct) < 0.00005 ? '' : ' (' + fmtSigned(pct, Math.abs(pct) < 0.005 ? 4 : 2) + '%)';
-    setText($('outlook-change'), change + relative);
-    setText($('outlook-range'), fmtPrice(p.low) + '–' + fmtPrice(p.high));
-    show($('outlook-counts'), data.adjusted === true);
-    let evidence = '';
-    if (data.adjusted) {
-      setText($('outlook-sample'), 'Өмнөх ' + data.samples + ' үе');
-      setText($('outlook-up'), '↑ ' + p.up);
-      setText($('outlook-down'), '↓ ' + p.down);
-      const flat = data.samples - p.up - p.down;
-      evidence = outlookDuration(p.time - base.time) + ' хугацаанд өмнөх ' + data.samples + ' үеэс ' +
-        p.up + ' удаа өсөж, ' + p.down + ' удаа буурсан.' + (flat ? ' ' + flat + ' удаа үнэ хэвээр байв.' : '');
-      $('outlook-counts').title = evidence;
-    }
-    setText($('outlook-evidence'), evidence);
-    if (rangeCone.update) rangeCone.update();
-  }
-
-  function renderOutlook(data) {
-    const host = $('chart-outlook');
-    if (!host) return;
-    show(host, Boolean(data));
-    if (!data) {
-      outlook.key = '';
-      outlook.data = null;
-      return;
-    }
-    const key = JSON.stringify([data, state.offset]);
-    if (outlook.key === key) return;
-    const {rows, tf, pairs} = data;
-    if (outlook.tf !== tf) outlook.selected = rows.length - 1;
-    outlook.tf = tf;
-    outlook.data = data;
-    const base = rows[0], buttons = [];
-    for (let i = 1; i < rows.length; i++) {
-      const point = rows[i];
-      const button = el('button', '');
-      button.type = 'button';
-      const duration = outlookDuration(point.time - base.time);
-      button.append(el('span', '', duration), el('strong', '', fmtPrice(point.price)));
-      button.title = fmtDateTime(point.time) + ' ' + tzText() + ' · Хаалтын таамаг ' + fmtPrice(point.price) +
-        ' · Зөрүү ' + fmtSigned(point.price - base.price) + ' · 80% ' + fmtPrice(point.low) + '–' + fmtPrice(point.high);
-      button.setAttribute('aria-label', duration + ' · ' + button.title);
-      button.addEventListener('click', () => selectOutlook(i));
-      buttons.push(button);
-    }
-    $('outlook-steps').replaceChildren(...buttons);
-    setText($('outlook-base-time'), 'Суурь · ' + fmtClock(base.time));
-    setText($('outlook-base-price'), fmtPrice(base.price));
-    setText($('outlook-band-label'), 'Түүхэн 80% хүрээ');
-    setText($('outlook-method'), tf + ' · Суурь ' + fmtPrice(base.price) + ' · ' + fmtDateTime(base.time) + ' ' +
-      tzText() + '. Сүүлийн лаануудын хурд, чиглэл, хэлбэлзэл, хаалтын байрлалаар дараагийн хөдөлгөөнийг тооцов. ' +
-      'Загварыг дараалсан ' + pairs + ' хос үе дээр тохируулсан. Сонгосон үнэ ягаан шугам дээр байна. ' +
-      '80% хүрээ нь өмнөх хаалтуудын голын 80%-ийг хамарна. Таамаг зөрж болно.');
-    selectOutlook(outlook.selected);
-    outlook.key = key;
-  }
-
-  // Include the part of a connector inside the visible window even if both
-  // neighbouring dots are off screen. Never let a hidden raw median set the scale.
-  function coneScale(data, from, to, bands, forecastOn) {
-    const prices = [];
-    if (bands) {
-      for (const p of data.points) {
-        if (p.step >= Math.floor(from) && p.step <= Math.ceil(to)) prices.push(p.p025, p.p975);
-      }
-    }
-    const include = points => {
-      for (let i = 1; i < points.length; i++) {
-        const a = points[i - 1], b = points[i];
-        if (b.step < from || a.step > to) continue;
-        const at = step => a.price + (b.price - a.price) * (step - a.step) / (b.step - a.step);
-        prices.push(at(Math.max(from, a.step)), at(Math.min(to, b.step)));
-      }
-    };
-    if (forecastOn && data.projection) include(data.projection.points);
-    return prices.length ? {priceRange: {minValue: Math.min(...prices), maxValue: Math.max(...prices)}} : null;
-  }
-
-  // Highlight only the selected time. At the horizon the arrow is the marker.
-  function drawZigzag(ctx, size, points, xs) {
-    const path = points.map(p => ({x: xs[p.step], y: chart.series.priceToCoordinate(p.price)}));
-    if (path.some(p => !isNum(p.x) || !isNum(p.y))) return;
-    const ink = FORECAST_COLOR.line, edge = '#291429';
-    ctx.save();
-    ctx.setLineDash([]);
-    ctx.lineJoin = ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(path[0].x, path[0].y);
-    for (const p of path.slice(1)) ctx.lineTo(p.x, p.y);
-    // Point the open arrow along the actual last leg, even after vertical zoom.
-    const last = path[path.length - 1], prev = path[path.length - 2];
-    const angle = Math.atan2(last.y - prev.y, last.x - prev.x);
-    const length = Math.min(11, Math.hypot(last.x - prev.x, last.y - prev.y) * 0.6);
-    for (const offset of [-0.48, 0.48]) {
-      ctx.moveTo(last.x, last.y);
-      ctx.lineTo(last.x - length * Math.cos(angle + offset), last.y - length * Math.sin(angle + offset));
-    }
-    ctx.strokeStyle = 'rgba(36, 12, 36, .72)';
-    ctx.lineWidth = 5;
-    ctx.stroke();
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-    ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    let labelRight = -Infinity;
-    for (let i = 1; i < path.length - 1; i++) {
-      const {x, y} = path[i];
-      if (x < 0 || x > size.width) continue;
-      const room = Math.min(x - path[i - 1].x, path[i + 1].x - x);
-      if (room < 6) continue;
-      ctx.beginPath();
-      ctx.arc(x, y, 3.2, 0, 2 * Math.PI);
-      ctx.fillStyle = edge;
-      ctx.fill();
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-      const top = y < path[i - 1].y;
-      const ty = y + (top ? -15 : 15);
-      if (ty < 9 || ty > size.height - 9) continue;
-      const letter = String.fromCharCode(64 + i);
-      const label = room >= 88 ? letter + '  ' + fmtPrice(points[i].price) : letter;
-      const half = ctx.measureText(label).width / 2 + 4;
-      if (x - half < Math.max(0, labelRight, path[0].x) || x + half > size.width) continue;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = edge;
-      ctx.strokeText(label, x, ty);
-      ctx.fillStyle = '#ffbde9';
-      ctx.fillText(label, x, ty);
-      ctx.strokeStyle = ink;
-      labelRight = x + half;
-    }
-    const focus = outlook.data?.rows[outlook.selected];
-    if (focus && focus.step > 0 && focus.step < points[points.length - 1].step) {
-      const y = chart.series.priceToCoordinate(focus.price);
-      if (isNum(y)) {
-        ctx.beginPath();
-        ctx.arc(xs[focus.step], y, 5, 0, 2 * Math.PI);
-        ctx.fillStyle = '#fff5fb';
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#a74080';
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
-  }
-
-  function drawRangeCone(target, foreground = false) {
-    const data = rangeCone.drawn;
-    if (!data) return;
-    if (foreground ? !(rangeCone.forecastOn && data.projection) : !rangeCone.on) return;
-    const scale = chart.api.timeScale();
-    const xs = data.points.map(p => scale.timeToCoordinate(toChartTime(p.time)));
-    if (!xs.every(isNum)) return;
-    target.useMediaCoordinateSpace(({context: ctx, mediaSize}) => {
-      if (foreground) {
-        drawZigzag(ctx, mediaSize, data.projection.points, xs);
-        return;
-      }
-      const trace = (values, reverse, begin) => {
-        for (let i = 0; i < values.length; i++) {
-          const j = reverse ? values.length - 1 - i : i;
-          if (!i && begin) ctx.moveTo(xs[j], values[j]); else ctx.lineTo(xs[j], values[j]);
-        }
-      };
-      const ys = key => data.points.map(p => chart.series.priceToCoordinate(p[key]));
-      ctx.save();
-      for (const [low, high, fill, border] of CONE_BANDS) {
-        const bottom = ys(low), top = ys(high);
-        if (!top.every(isNum) || !bottom.every(isNum)) continue;
-        ctx.beginPath();
-        trace(top, false, true);
-        trace(bottom, true, false);
-        ctx.closePath();
-        ctx.fillStyle = fill;
-        ctx.fill();
-        ctx.strokeStyle = border;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
-      if (!rangeCone.forecastOn) {
-        const median = ys('p50');
-        if (median.every(isNum)) {
-          ctx.beginPath();
-          trace(median, false, true);
-          ctx.setLineDash([4, 3]);
-          ctx.strokeStyle = '#c2e8e0';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-    });
-  }
-
-  function initRangeCone() {
-    const LWC = window.LightweightCharts;
-    rangeCone.slots = chart.api.addSeries(LWC.LineSeries, {
-      visible: false, lastValueVisible: false, priceLineVisible: false, autoscaleInfoProvider: () => null,
-    });
-    // Keep the bands under candles and the forecast labels above shaded zones.
-    const bands = {draw: target => drawRangeCone(target)};
-    const path = {draw: target => drawRangeCone(target, true)};
-    const views = [
-      {zOrder: () => 'bottom', renderer: () => bands},
-      {zOrder: () => 'top', renderer: () => path},
-    ];
-    chart.series.attachPrimitive({
-      attached: p => { rangeCone.update = p.requestUpdate; },
-      detached: () => { rangeCone.update = null; },
-      paneViews: () => views,
-      autoscaleInfo: (from, to) => {
-        const data = rangeCone.drawn;
-        if (!data) return null;
-        const start = chart.api.timeScale().timeToIndex(toChartTime(data.as_of), false);
-        if (!isNum(start)) return null;
-        return coneScale(data, from - start, to - start, rangeCone.on, rangeCone.forecastOn);
-      },
-    });
-  }
-
-  function plotRangeCone(data) {
-    chart.coneSteps = data ? data.horizon_steps : 0;
-    if (!rangeCone.slots) {
-      if (!data || !chart.api || !chart.series) return;
-      initRangeCone();
-    }
-    const key = data ? data.timeframe + '|' + data.as_of + '|' + chart.shift : '';
-    const scale = chart.api.timeScale();
-    const changed = rangeCone.drawn !== data || rangeCone.slotKey !== key;
-    if (!changed && !rangeCone.focusNext) return;
-    const previous = scale.getVisibleLogicalRange();
-    const prior = rangeCone.drawn;
-    const oldEnd = prior && !data ? scale.timeToIndex(toChartTime(prior.points[prior.horizon_steps].time), false) : null;
-    if (changed) {
-      rangeCone.drawn = data;
-      if (key !== rangeCone.slotKey) {
-        rangeCone.slotKey = key;
-        rangeCone.slots.setData(data ? data.points.map(p => ({time: toChartTime(p.time), value: p.p50})) : []);
-        if (!data && previous && rangeCone.coneRange) {
-          // A preset chosen while the cone was open included its future slots.
-          // Refit that preset over real candles, but respect a manual pan into history.
-          const unchanged = Math.abs(previous.from - rangeCone.coneRange.from) < 1 &&
-            Math.abs(previous.to - rangeCone.coneRange.to) < 1;
-          const atEdge = isNum(oldEnd) && Math.abs(previous.to - oldEnd) <= 3;
-          const choice = atEdge && chart.tf === chart.loadedTf && viewRange.choice && !viewRange.manual &&
-            rangeShown(viewRange.choice, rangeReach());
-          const preset = choice && rangeLogical(choice, scale);
-          let restored = preset || (unchanged ? rangeCone.priorRange : previous);
-          if (!preset && !unchanged && isNum(oldEnd)) {
-            const right = oldEnd - prior.horizon_steps + RANGE_RIGHT_GAP;
-            if (restored.to > right) restored = {from: right - (previous.to - previous.from), to: right};
-          }
-          noteViewWidth(scale, restored.to - restored.from);
-          scale.setVisibleLogicalRange(restored);
-          rangeCone.priorRange = rangeCone.coneRange = null;
-          rangeCone.focusNext = (rangeCone.on || rangeCone.forecastOn) && (unchanged || Boolean(preset));
-        }
-      }
-      if (rangeCone.update) rangeCone.update();
-    }
-    if (data && rangeCone.focusNext && previous && scale.width() > 0) {
-      const steps = data.horizon_steps;
-      const end = scale.timeToIndex(toChartTime(data.points[steps].time), false);
-      if (isNum(end)) {
-        // A long projection must leave real candles visible to the left of its anchor.
-        const minWidth = scale.width() < 460 ? 9 : 18;
-        const history = Math.max(6, Math.ceil(steps * 0.8));
-        const width = Math.max(steps + history, Math.min(Math.max(minWidth, steps * 4), previous.to - previous.from));
-        const right = end + (steps < 4 ? 1 : 2);
-        const choice = viewRange.choice && !viewRange.manual && rangeShown(viewRange.choice, rangeReach());
-        const preset = choice && rangeLogical(choice, scale);
-        rangeCone.priorRange = previous;
-        rangeCone.coneRange = preset || {from: right - width, to: right};
-        noteViewWidth(scale, rangeCone.coneRange.to - rangeCone.coneRange.from);
-        scale.setVisibleLogicalRange(rangeCone.coneRange);
-        rangeCone.focusNext = false;
-      }
-    }
-  }
-
   const CONE_REASONS = {
     insufficient_history: 'Тооцоонд 30 бүтэн түүхэн цонх хэрэгтэй',
     invalid_history: 'Лааны өгөгдөл бүрэн бус байна.',
     unavailable: 'Эх үүсвэрийн лаа түр авах боломжгүй байна.',
-    warming_up: 'Лааны түүх ачаалж байна.',
     stale: 'Лааны мэдээлэл хоцорсон.',
   };
-
-  function renderZigzagGuide(drawn, status) {
-    const model = drawn?.projection;
-    const checked = Boolean(model && drawn.timeframe === 'M1' && drawn.horizon_seconds === 14400 &&
-      drawn.feed?.source === 'binance' && drawn.feed.symbol === 'XAUUSDT');
-    const key = JSON.stringify([model, state.offset, drawn?.timeframe, checked, model ? '' : status]);
-    if (rangeCone.guideKey === key) return;
-    $('zigzag-check').hidden = !checked;
-    const last = model?.points[model.points.length - 1];
-    const delta = model ? last.price - drawn.anchor : 0;
-    const title = model ? 'Таамаг · ' + outlookDuration(drawn.horizon_seconds) + ' · ' +
-      (Math.abs(delta) < .005 ? '≈ ' : delta > 0 ? '↗ ' : '↘ ') + fmtPrice(last.price) : 'Таамаг хүлээж байна';
-    setText($('zigzag-caption'), title);
-    setText($('zigzag-source'), model ? drawn.timeframe + ' · ' + fmtDateTime(drawn.as_of) +
-      ' ' + tzText() + ' · Суурь ' + fmtPrice(drawn.anchor) : status);
-    setText($('zigzag-inputs'), model ? 'Сүүлийн ' + coneDuration(drawn.timeframe) + ' өөрчлөлт ' +
-      fmtSigned(model.recent_change) + ', дээд ба доод үнийн зөрүү ' + fmtPrice(model.recent_range) +
-      '. Сүүлийн ' + model.fast_steps + ' лааны өөрчлөлт ' + fmtSigned(model.fast_change) + '.' : '');
-    const rows = model ? model.points.slice(1).map((p, i, points) => {
-      const row = el('li');
-      const label = i === points.length - 1 ? 'Төгсгөл' : String.fromCharCode(65 + i);
-      row.append(el('b', '', label), el('span', '', fmtStamp(p.time, drawn.as_of)), el('strong', '', fmtPrice(p.price)));
-      return row;
-    }) : [];
-    $('zigzag-prices').replaceChildren(...rows);
-    rangeCone.guideKey = key;
-  }
-
-  function syncRangeCone() {
-    const daily = weekOnly();
-    const on = !daily && rangeCone.on;
-    const tf = chart.tf, label = coneDuration(daily ? 'D1' : tf) + ' хүрээ';
-    const button = $('range-cone-toggle');
-    if (button) {
-      button.disabled = !on && !tfSupported(tf);
-      button.setAttribute('aria-pressed', String(daily ? week.open && week.bands : on));
-      // Experimental and not a signal (2026-12-16). No coverage figure is typed here: the measured record is the
-      // server's, on the «Хэлбэлзлийн хүрээ» panel (GET /api/vol-cone).
-      button.title = 'Туршилт, дохио биш: ' + tf + ' график дээр ' + label + ' харах.' +
-        ' Binance XAUUSDT дээрх өмнөх шалгалтад (M1–H4, 103 удаа) эдгээр бүс нэрлэсэн хувиасаа цөөн хаалтыг багтаасан;' +
-        ' бусад интервалд хэмжээгүй. Хэмжсэн бүртгэлтэй хүрээг «Хэлбэлзлийн хүрээ» самбараас харна уу.';
-    }
-    setText($('range-cone-label'), label);
-    show($('range-cone-summary'), on);
-    const job = rangeCone.job, data = job.data;
-    let status = '', drawn = null;
-    const forecast = !daily && rangeCone.forecastOn;
-    if (on || forecast) {
-      const bars = chart.bars;
-      const last = bars[bars.length - 1];
-      const closed = last && last.closed === false ? bars[bars.length - 2] : last;
-      if (!state.lost && !marketState().open) status = CLOSED_FORECAST;
-      else if (job.error) status = panelErrorText(job.error);
-      else if (state.lost || (state.tick && ['late', 'down'].includes(state.tick.feed))) status = 'Ханшийн мэдээлэл хоцорсон.';
-      else if (!data) status = 'Хүрээг тооцоолж байна…';
-      else if (!data.available) {
-        status = CONE_REASONS[data.reason] || 'Хүрээ бэлэн болоогүй байна.';
-        if (data.reason === 'insufficient_history') status += ' (' + data.samples + '/30).';
-      } else if (data.timeframe !== tf || chart.loadedTf !== tf || !chart.info || !closed || closed.closed === false ||
-          chart.info.source !== data.feed.source || chart.info.symbol !== data.feed.symbol ||
-          state.source.name !== data.feed.source || state.source.symbol !== data.feed.symbol || chart.stale ||
-          data.as_of !== nextOpen(closed.time, tf) || closed.close !== data.anchor ||
-          (last.closed === false && last.time !== data.as_of) ||
-          nowSeconds() < data.as_of || nowSeconds() >= nextOpen(data.as_of, tf)) {
-        status = 'Хамгийн сүүлд хаагдсан лааны хүрээг хүлээж байна.';
-      } else {
-        drawn = data;
-        status = fmtDateTime(data.as_of) + ' → ' + fmtDateTime(data.points[data.horizon_steps].time) + ' ' + tzText() +
-          ' · ' + data.samples + ' үеийн хөдөлгөөнөөр тооцов';
-      }
-    }
-    const guide = $('zigzag-guide');
-    const reason = drawn && !drawn.projection ?
-      'Таамагт сүүлийн бүтэн үе болон 20-оос доошгүй дараалсан хос үе хэрэгтэй.' : status;
-    show(guide, forecast && marketState().open); // closed: no forecast to explain, and #chart-closed needs the corner
-    if (forecast) renderZigzagGuide(drawn, reason);
-    else guide.open = false;
-    const ready = Boolean(forecast && drawn?.projection);
-    renderOutlook(ready ? {
-      tf, samples: drawn.samples, pairs: drawn.projection.samples, rows: coneCheckpoints(drawn),
-      adjusted: drawn.points[0].up !== undefined,
-    } : null);
-    plotRangeCone(on || ready ? drawn : null);
-    const message = ready || (daily && week.open && week.line) ?
-      'Туршилтын таамаг · Ягаан шугам боломжит хөдөлгөөнийг харуулна. Эргэлтийн цаг, үнэ өөрчлөгдөж болно.' :
-      (forecast ? reason : 'Туршилтын таамаг нуугдсан');
-    setText($('forecast-note'), message);
-    const until = $('cone-until');
-    show(until, Boolean(on && drawn));
-    if (drawn) {
-      const endTime = drawn.points[drawn.horizon_steps].time;
-      const word = drawn.horizon_seconds >= 86400 ? fmtDateTime(endTime).slice(5) : fmtDateTime(endTime).slice(-5);
-      setText(until, '→ ' + word);
-    }
-    setText($('range-cone-status'), on ? tf + ' · ' + label + ' · ' + status : '');
-    show($('range-cone-ranges'), Boolean(drawn));
-    show($('range-cone-targets'), Boolean(drawn && drawn.targets.length));
-    show($('range-cone-touch-guide'), Boolean(drawn && drawn.targets.length));
-    if (drawn) {
-      const end = drawn.points[drawn.horizon_steps];
-      for (const [coverage, lo, hi] of [[50,'p25','p75'], [80,'p10','p90'], [95,'p025','p975']]) {
-        setText($('cone-range-' + coverage), fmtPrice(end[lo]) + '–' + fmtPrice(end[hi]));
-      }
-      setText($('cone-median'), fmtPrice(end.p50));
-      setText($('range-cone-targets'), '80%-ийн бүсийн захад хугацааны дотор хүрсэн давтамж · ' + drawn.targets.map(t =>
-        (t.side === 'upper' ? 'Дээд ' : 'Доод ') + fmtPrice(t.price) + ' — ' +
-        fmtPct(t.probability) + ' (' + t.hits + '/' + t.total + ')').join(' · '));
-    }
-  }
-
-  function resetRangeConeRequest() {
-    const job = rangeCone.job;
-    Object.assign(job, {seq: job.seq + 1, at: 0, busy: false, data: null, retryAt: 0, error: null});
-  }
-
-  function pollRangeCone() {
-    if (weekOnly() || (!rangeCone.on && !rangeCone.forecastOn)) return;
-    syncRangeCone();
-    if (!marketState().open) return; // nothing is drawn, so nothing is asked for
-    const job = rangeCone.job;
-    const tf = chart.tf;
-    const waiting = job.data && (job.data.reason === 'warming_up' ||
-      (job.data.available && job.data.as_of !== candleOpen(nowSeconds(), tf)));
-    if (!state.source.name || !tfSupported(tf) || !panelDue(job, waiting ? 3000 : 15000)) return;
-    const horizon = /^M\d+$/.test(tf) ? '&horizon=4h' : '';
-    return runPanelJob(job, '/api/range-cone?tf=' + encodeURIComponent(tf) + horizon, body => {
-      job.data = readRangeCone(body, tf);
-    }).then(syncRangeCone);
-  }
-
-  function toggleRangeCone() {
-    if (weekOnly()) return toggleWeekLayer('bands');
-    if (!rangeCone.on && !tfSupported(chart.tf)) return;
-    rangeCone.on = !rangeCone.on;
-    writeStore(STORE.rangeCone, rangeCone.on ? '1' : '0');
-    refreshProjection();
-  }
-
-  function refreshProjection() {
-    const active = rangeCone.on || rangeCone.forecastOn;
-    if (!active) resetRangeConeRequest();
-    rangeCone.focusNext = active && !rangeCone.drawn;
-    syncRangeCone();
-    if (rangeCone.update) rangeCone.update();
-    if (active) pollRangeCone();
-  }
-  // Keep the previously enabled layer visible after merging the two controls.
-  const forecastPref = {
-    on: readStore(STORE.forecast) === '1' || readStore(STORE.zigzag) === '1',
-  };
-
-  function toggleForecast() {
-    if (weekOnly()) return toggleWeekLayer('line');
-    forecastPref.on = !forecastPref.on;
-    writeStore(STORE.forecast, forecastPref.on ? '1' : '0');
-    writeStore(STORE.zigzag, '0'); // retire the old standalone preference
-    syncForecast();
-    refreshProjection();
-  }
 
   // Validate the archived M15 research record independently from the live chart.
   function forecastSkill(skill) {
@@ -6239,23 +5679,10 @@
       el(
         'div',
         'shadow-note',
-        'Энд зөвхөн M15-ийн 60 минутын загварыг үнэлсэн. График дээрх зигзаг таамгийн үр дүнг тусад нь шалгана.'
+        'Энд зөвхөн M15-ийн 60 минутын загварыг үнэлсэн.'
       )
     );
     host.replaceChildren.apply(host, nodes);
-  }
-
-  function syncForecast() {
-    const daily = weekOnly();
-    rangeCone.forecastOn = !daily && forecastPref.on;
-    const tf = daily ? 'D1' : chart.tf;
-    setText($('forecast-tf'), tf);
-    safe(syncWeek);
-    const toggle = $('forecast-toggle');
-    toggle.setAttribute('aria-pressed', String(daily ? week.open && week.line : forecastPref.on));
-    toggle.setAttribute('aria-controls', daily ? 'week-panel' : 'zigzag-guide chart-outlook');
-    toggle.title = tf + ' · ' + coneDuration(tf) + ' таамаг. Нэг шугам дээр эргэлт, төгсгөлийн үнийг харуулна.';
-    safe(syncRangeCone);
   }
 
   // ------------------------------------------------- «EMA 50 / 100» (a view only)
@@ -6279,7 +5706,7 @@
    * - Fewer than EMA_MIN_BARS candles loaded (chart.bars, not the candles in view): no line at all, and the
    *   note beside the toggle says so. EMA_MIN_BARS is EMA_SLOW + 1, so EMA 100 has at least two points (one
    *   point alone draws nothing).
-   * - Off by default, remembered in this browser like «Туршилтын таамаг».
+   * - Off by default, remembered in this browser like the other toggles.
    * - No price label, no price line, no crosshair dot and no part in the price scale: the candles alone decide
    *   the range in view, so turning the lines on or off never moves the candles. In a strong trend or on a short
    *   «Харах хүрээ» part of a line can sit outside the range in view; zooming out shows it. The lines draw over
@@ -6290,7 +5717,7 @@
   const EMA_MIN_BARS = EMA_SLOW + 1;
   const EMA_COLOR = {
     fast: '#e53935', // EMA 50: a deep red, darker and more saturated than the rose of the down candles (#f47787)
-    slow: '#4d7cff', // EMA 100: a clear blue, apart from the purple forecast (#a68aff) and the teal up candles
+    slow: '#4d7cff', // EMA 100: a clear blue, apart from the teal up candles
   };
   // «EMA 50 / 100»: off until the reader turns it on ('1' kept in this browser).
   const emaPref = { on: readStore(STORE.ema) === '1' };
@@ -6497,12 +5924,8 @@
     }
     if (tf !== chart.tf) {
       fs.held = null;
-      resetRangeConeRequest();
     }
     chart.tf = tf;
-    rangeCone.forecastOn = forecastPref.on && !weekOnly();
-    safe(syncRangeCone);
-    rangeCone.focusNext = rangeCone.on || rangeCone.forecastOn;
     resetPositionFeed();
     writeStore(STORE.tf, tf);
     chart.info = null;
@@ -6547,7 +5970,7 @@
       openChartStream();
     }
     safe(renderLiveState);
-    safe(syncForecast);
+    safe(syncWeek);
     safe(syncEma); // the old interval's lines go; the new interval's candles bring their own (setBars)
     safe(syncPriceLines);
     safe(refreshFocusedPosition);
@@ -7275,11 +6698,7 @@
       });
     }
     pollPositionStudy();
-    pollRangeCone();
     pollWeek();
-    pollVolCone();
-    pollDayCone();
-    pollNowCone();
     // «Шууд самбар»: the three newest announced signals and today's count, asked for on every screen
     // (small answers: limit) so the screen is current the moment it shows.
     const recent = panels.recent;
@@ -13771,7 +13190,7 @@
    *   only: on longer candles a 3 or 4 hour window is less than a candle.
    * - One series primitive draws them on the canvas (no element, no inline style): kill zones, FVGs and order blocks
    *   under the candles; BOS / CHoCH lines, liquidity lines and sweep marks over them. Colours of their own, apart
-   *   from the candles (teal / rose), the analysis zones, the purple forecast, EMA red / blue, the history blue and the swing
+   *   from the candles (teal / rose), the analysis zones, EMA red / blue, the history blue and the swing
    *   lines' amber by a perceptual distance (SMC_COLOR); order blocks are hatched and outlined, never a flat fill like
    *   the zones'. Up to SMC_MAX of each kind a frame, the newest by known_at.
    * - A failure costs the layers only: every part runs under safe(), the primitive draws under try / catch.
@@ -13803,7 +13222,7 @@
   const KILL_ZONE_WORDS = { asian: 'Ази', london: 'Лондон', new_york: 'Нью-Йорк' };
   // The layers on the canvas. Sky blue and magenta for bullish / bearish (order blocks, BOS / CHoCH): at least 15 apart
   // in CIEDE2000 from the candles' teal / rose and the analysis zones in them, the history TP / SL lines, EMA red /
-  // blue, the purple forecast, the history blue, amber, orange and white, measured as drawn over the page background
+  // blue, the history blue, amber, orange and white, measured as drawn over the page background
   // (test_page_smc). An order block is hatched (hatch) and outlined (line), never a flat fill like a zone's; broken,
   // both faint. Grey tints for the gaps, sand for liquidity, a faint grey for the kill zones.
   const SMC_COLOR = {
@@ -16642,40 +16061,6 @@
     });
 
     safe(function () {
-      // «Хэлбэлзлийн хүрээ»: the horizon is asked for at once; the lookback switches inside the answer already held.
-      on('volcone-horizon', 'click', function (event) {
-        const button = event.target.closest('[data-horizon]');
-        if (button) {
-          chooseVolConeHorizon(button.getAttribute('data-horizon'));
-        }
-      });
-      on('volcone-lookback', 'click', function (event) {
-        const button = event.target.closest('[data-lookback]');
-        if (button) {
-          chooseVolConeLookback(button.getAttribute('data-lookback'));
-        }
-      });
-      safe(renderVolCone);
-    });
-
-    safe(function () {
-      // «Хэлбэлзлийн хүрээ · Урт хугацаа»: both switches turn inside the one answer already held.
-      on('volcone-daily-horizon', 'click', function (event) {
-        const button = event.target.closest('[data-horizon]');
-        if (button) {
-          chooseDayConeHorizon(button.getAttribute('data-horizon'));
-        }
-      });
-      on('volcone-daily-lookback', 'click', function (event) {
-        const button = event.target.closest('[data-lookback]');
-        if (button) {
-          chooseDayConeLookback(button.getAttribute('data-lookback'));
-        }
-      });
-      safe(renderDayCone);
-    });
-
-    safe(function () {
       // «Зах зээлийн шинжилгээ»: a timeframe row (its interval is a button) moves the chart and highlights its nearest
       // zones; a target row draws its dashed line; the window («30 мин / 1 цаг / 4 цаг») is apart from the interval.
       on('analysis-body', 'click', onAnalysisRowPick);
@@ -16704,21 +16089,10 @@
         }
       });
       on('range-compact', 'change', event => pickViewRange(event.target.value));
-      on('forecast-toggle', 'click', toggleForecast);
-      rangeCone.on = readStore(STORE.rangeCone) === '1'; // off unless the reader turned it on (2026-12-16)
-      rangeCone.forecastOn = forecastPref.on && !weekOnly();
-      rangeCone.focusNext = rangeCone.on || rangeCone.forecastOn;
-      on('range-cone-toggle', 'click', toggleRangeCone);
-      on('week-toggle', 'click', () => { toggleWeek(); if (weekOnly()) syncForecast(); });
-      on('outlook-help', 'click', function () {
-        const guide = $('outlook-guide');
-        this.setAttribute('aria-expanded', String(guide.hidden));
-        show(guide, guide.hidden);
-      });
+      on('week-toggle', 'click', toggleWeek);
       on('week-line', 'click', () => toggleWeekLayer('line'));
       on('week-bands', 'click', () => toggleWeekLayer('bands'));
       safe(syncWeek);
-      safe(syncRangeCone);
       on('positions-toggle', 'click', togglePositions);
       on('chart-signal-strip', 'click', handleSignalPick);
       syncPositionToggle();
@@ -16971,7 +16345,7 @@
     });
     safe(renderRecent);
     safe(renderToday);
-    safe(syncForecast); // the toggle as this browser left it (off by default)
+    safe(syncWeek); // «7 хоног» as this browser left it (closed by default)
     safe(syncEma); // «EMA 50 / 100» as this browser left it (off by default)
     safe(syncLayers); // the chart layers as this browser left them («Бүс» on, the rest off by default)
     safe(renderOutFilters);
@@ -17848,8 +17222,7 @@
   }
 
   /* What the chart shows, kept while its screen is hidden: captureView plus the zoom (span: candles in
-     view), the right edge's distance from the newest candle (gap) and the timeframe. The gap is measured
-     from the newest candle, not from the end of the time axis, which reaches past it (the forecast's slots). */
+     view), the right edge's distance from the newest candle (gap) and the timeframe. */
   function captureScreenView() {
     const view = captureView();
     if (!view) {
@@ -18187,2080 +17560,6 @@
         }
       });
     });
-  }
-
-  // ----- «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» (GET /api/vol-cone-now, docs/WEB.md "The cone that follows the present")
-
-  /*
-   * The cone's model version 3: one band for the close one trading day later, its shape from the daily file and its width
-   * from this feed's last 74 trading days. Its own model, records and log, never added to the cards of versions 1 and 2.
-   * Before its text is frozen and its one back-test has run the page shows nothing of it. When that back-test failed, or
-   * its own log has taken the band off, one line under version 2's card says so (#volcone-now-line) and no band is ever
-   * drawn. The card shows figures only together with a band. Every number is the server's; the model's constants that the
-   * words name are checked against the core by test_page_volcone_now. A view only: it never feeds the signal rule, a card,
-   * a notification or the chart.
-   */
-  const NOWCONE_EVERY_MS = 60000;
-  const NOWCONE_STATUSES = ['ready', 'stale', 'market_closed', 'warming_up', 'unavailable', 'not_passed', 'taken_off'];
-  const NOWCONE_NEED = 75; // day prices behind a width
-  const NOWCONE_RATIO = [2 / 3, 3 / 2]; // small below the first, large above the second
-  const NOWCONE_LIMITS = { '68': [0.58, 0.78], '95': [0.9, 1] }; // the figures of 2026 and of the feed's test are bad outside
-  const NOWCONE_STOP = { n: 60, '68': 30, '95': 51 }; // a full block with that many or fewer inside takes the band off
-  const NOWCONE_RIVALS = ['all', '10y', 'late'];
-  const NOWCONE_SIZES = { small: 'Хөдөлгөөн бага үед', middle: 'Хөдөлгөөн дунд үед', large: 'Хөдөлгөөн их үед' };
-  const NOWCONE_WORDS = {
-    // Why there is no band, where dayConeState has no words of its own for it.
-    why: {
-      history_too_short: 'Өдрийн түүхийн файл дахь түүх хэт богино тул хүрээ тооцоогүй.',
-      log_unavailable: 'Шууд бүртгэлийг уншиж чадсангүй. Хүрээг хассан эсэхийг мэдэхгүй тул харуулахгүй.',
-      invalid_record: 'Түүхэн шалгалтын бүртгэлийг уншиж чадсангүй. Тиймээс хүрээг харуулахгүй.',
-      other_model: 'Түүхэн шалгалтын бүртгэл өөр загварынх: ашиглаагүй. Тиймээс хүрээг харуулахгүй.',
-      other_file: 'Түүхэн шалгалтыг өөр файл дээр хийсэн: ашиглаагүй. Тиймээс хүрээг харуулахгүй.',
-      other_prereg: 'Түүхэн шалгалтын бүртгэл өөр урьдчилсан бүртгэлийнх: ашиглаагүй. Тиймээс хүрээг харуулахгүй.',
-    },
-    // Why the feed gives no width (size.reason), from the answer's own size.
-    size: {
-      not_verified: function (size) {
-        return 'Өргөнийг тооцох ' + fmtDateTime(size.t0) + '-ийн үнэ серверийн бүртгэлд хараахан бүрэн ороогүй тул хүрээ гаргаагүй. Бүртгэл нөхөгдмөгц гарна.';
-      },
-      no_candle: function (size, next) {
-        return fmtDateTime(size.t0) + '-д эх үүсвэрт хаалтын үнэ байгаагүй тул өргөнийг тооцоогүй.' + (next ? ' Дараагийн тооцоо: ' + next + '.' : '');
-      },
-      too_few_days: function (size) {
-        return 'Өргөнийг тооцоход 75 арилжааны өдрийн үнэ хэрэгтэй: 75 өдрөөс ' + size.have + ' нь цугларсан.';
-      },
-      days_missing: function () {
-        return 'Сүүлийн 75 өдрийн үнийн дунд 3-аас олон арилжааны өдөр дутуу тул өргөнийг тооцоогүй.';
-      },
-      implausible_move: function () {
-        return 'Өдрийн үнүүдийн дунд нэг өдөрт 25%-иас их зөрсөн үнэ байгаа тул өргөнийг тооцоогүй: үнэ буруу байж магадгүй.';
-      },
-      no_movement: function () {
-        return 'Сүүлийн 74 өдөрт үнэ огт хөдлөөгүй гэж бүртгэгдсэн тул өргөнийг тооцоогүй.';
-      },
-    },
-    // The four conditions of the one back-test (verdict.failed).
-    failed: {
-      average: 'бүх өдрийн дундаж хувь тогтоосон хязгаарт байгаа нь батлагдаагүй',
-      sizes: 'хөдөлгөөн бага, дунд, их үеийн аль нэгд хувь нь хязгаараас гарсан',
-      years: 'хангалттай олон жилд хувь нь хязгаарт байгаагүй',
-      rivals: 'өмнөх хүрээнүүдээс, эсвэл хуучирсан хэмжээтэй өөрөөсөө илүү нь батлагдаагүй',
-    },
-    side: { narrow: 'хэт нарийн', wide: 'хэт өргөн' },
-  };
-  const nowCone = {
-    key: '',
-    // want: the feed of the request on its way (pollNowCone).
-    job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0, fail: 0, okServer: null, want: '' },
-  };
-
-  function nowConeLive(body) {
-    return body.status === 'ready' || body.status === 'stale';
-  }
-
-  /* T0: 04:00 UTC of a day. */
-  function nowConeIsT0(value) {
-    return volconeInt(value) && value % 86400 === 14400;
-  }
-
-  /* The present size: null, a value with its word (the one its ratio gives), or a reason. */
-  function nowConeSizeOk(size) {
-    if (size === null) {
-      return true;
-    }
-    if (!dayConeObject(size) || typeof size.available !== 'boolean' || !nowConeIsT0(size.t0) || !nowConeIsT0(size.next_t0) ||
-        size.next_t0 <= size.t0 || size.need !== NOWCONE_NEED || !volconeInt(size.have) || size.have > size.need) {
-      return false;
-    }
-    if (!size.available) {
-      return dayConeText(size.reason) && size.value === null && size.ratio === null && size.word === null;
-    }
-    return size.reason === null && size.have === size.need && isNum(size.value) && size.value > 0 &&
-      (size.ratio === null ? size.word === null : isNum(size.ratio) && size.ratio > 0 &&
-        size.word === (size.ratio < NOWCONE_RATIO[0] ? 'small' : size.ratio > NOWCONE_RATIO[1] ? 'large' : 'usual'));
-  }
-
-  /* The verdict of the accepted record: null without one, else the known names of what failed, none on a pass. */
-  function nowConeVerdictOk(verdict, accepted) {
-    if (!accepted) {
-      return verdict === null;
-    }
-    return dayConeObject(verdict) && Array.isArray(verdict.failed) && verdict.passed === (verdict.failed.length === 0) &&
-      verdict.failed.every(function (name, i) { return pick(NOWCONE_WORDS.failed, name) && verdict.failed.indexOf(name) === i; });
-  }
-
-  /* Why the band is gone for good: a block the stop rule reads as failed, or the gate's evaluation. */
-  function nowConeOffOk(off) {
-    return dayConeObject(off) && volconeHitsOk(off) && off.n > 0 && volconeInt(off.at) && dayConeText(off.source) &&
-      dayConeText(off.symbol) && (off.by === 'gate' || (off.by === 'stop' && off.n === NOWCONE_STOP.n &&
-        (off.inside68 <= NOWCONE_STOP['68'] || off.inside95 <= NOWCONE_STOP['95'])));
-  }
-
-  /* The answer's own fields. The key, the accepted record, its verdict, what took the band off and the status belong
-     together: a band only with a key, a record that passed, a size and nothing that took it off. */
-  function nowConeHeadOk(body) {
-    const live = nowConeLive(body);
-    const prereg = body.prereg;
-    const file = body.record_file;
-    const gate = body.gate;
-    if (body.model_version !== 3 || body.model !== 'volcone-now' || !dayConeText(body.calendar) ||
-        !(body.status === 'stale' || body.status === 'unavailable' ? dayConeText(body.reason) : body.reason === null) ||
-        !(body.opens_at === null || (body.status === 'market_closed' && volconeInt(body.opens_at))) ||
-        !dayConeOr(body.next_origin, volconeInt) || !dayConeObject(gate) || !volconeInt(gate.min_scored) || gate.min_scored === 0 ||
-        !volconeInt(gate.min_weeks) || gate.min_weeks === 0) {
-      return false;
-    }
-    if (!dayConeObject(prereg) || !dayConeText(prereg.file) || !dayConeOr(prereg.reason, dayConeText) ||
-        !(prereg.sha256 === null || (typeof prereg.sha256 === 'string' && /^[0-9a-f]{64}$/.test(prereg.sha256) && prereg.reason === null)) ||
-        !dayConeObject(file) || typeof file.available !== 'boolean' || (file.available && prereg.sha256 === null) ||
-        !dayConeOr(file.reason, dayConeText) || !dayConeOr(file.generated_at, volconeInt) || !dayConeOr(file.data_sha256, dayConeText) ||
-        !dayConeOr(file.data_last_date, dayConeText)) {
-      return false;
-    }
-    if (!nowConeVerdictOk(body.verdict, file.available) || !nowConeSizeOk(body.size) || (body.size !== null && !file.available) ||
-        !dayConeOr(body.off, nowConeOffOk) || (body.status === 'not_passed') !== (file.available && !body.verdict.passed)) {
-      return false;
-    }
-    if (pick(NOWCONE_WORDS.size, body.reason) && (body.size === null || body.size.reason !== body.reason)) {
-      return false; // the words for it are made from the size
-    }
-    if (body.status === 'taken_off') {
-      return file.available && body.off !== null;
-    }
-    return !live || (file.available && body.off === null && body.size !== null && body.size.available);
-  }
-
-  /* A band: its start on the day of the size, two points, five prices in order. Without one every field of it is empty. */
-  function nowConeBandOk(body) {
-    if (!nowConeLive(body)) {
-      return ['as_of', 'anchor', 'end_time', 'end', 'first_date', 'last_date', 'broke'].every(function (key) { return body[key] === null; }) &&
-        Array.isArray(body.points) && body.points.length === 0 && body.samples === 0;
-    }
-    return volconeInt(body.as_of) && body.as_of % 900 === 0 && body.size.t0 <= body.as_of && body.as_of < body.size.next_t0 &&
-      isNum(body.anchor) && body.anchor > 0 && typeof body.broke === 'boolean' && volconeInt(body.samples) && body.samples > 0 &&
-      dayConeIsDate(body.first_date) && dayConeIsDate(body.last_date) && body.first_date < body.last_date &&
-      dayConePointsOk(body, { sessions: 1, end_time: body.end_time }, { points: body.points, end: body.end });
-  }
-
-  /* The counts of the walk, or of its part of 2026. */
-  function nowConePartOk(part) {
-    return volconeTallyOk(part) && part.n > 0 && volconeInt(part.since) && volconeInt(part.last) && part.since <= part.last;
-  }
-
-  function nowConeWalkOk(walk) {
-    const sizes = Object.keys(NOWCONE_SIZES);
-    return nowConePartOk(walk) && Array.isArray(walk.interval68) && Array.isArray(walk.interval95) && dayConeYearsOk(walk.by_year, walk) &&
-      walk.blocks === Object.keys(walk.by_year).length && dayConeObject(walk.years) && volconeInt(walk.years.held) &&
-      volconeInt(walk.years.judged) && walk.years.held <= walk.years.judged && walk.years.judged <= walk.blocks &&
-      dayConeHas(walk.sizes, sizes) && sizes.every(function (name) { return volconeHitsOk(walk.sizes[name]); }) &&
-      ['n', 'inside68', 'inside95'].every(function (key) {
-        return sizes.reduce(function (sum, name) { return sum + walk.sizes[name][key]; }, 0) === walk[key];
-      }) &&
-      dayConeHas(walk.rivals, NOWCONE_RIVALS) && NOWCONE_RIVALS.every(function (name) {
-        const rival = walk.rivals[name];
-        const pair = rival.interval; // of a ratio: its ends may lie above 1
-        return volconeInt(rival.n) && rival.n > 0 && isNum(rival.ratio) && rival.ratio > 0 && Array.isArray(pair) && pair.length === 2 &&
-          pair.every(isNum) && pair[0] > 0 && pair[0] <= pair[1];
-      });
-  }
-
-  /* The four records: the walk and its 2026 are there with the accepted record only, the feed's test never without it. */
-  function nowConeRecordOk(body) {
-    const record = body.record;
-    const accepted = body.record_file.available;
-    return dayConeHas(record, ['walk', 'recent', 'transfer', 'forward']) &&
-      ['walk', 'recent'].every(function (name) {
-        const part = record[name];
-        return part.available === accepted && (!accepted ? dayConeOr(part.reason, dayConeText)
-          : part.reason === null && (name === 'walk' ? nowConeWalkOk(part) : nowConePartOk(part)));
-      }) &&
-      dayConeRecordOk(record.transfer, 'transfer', body.gate) && dayConeRecordOk(record.forward, 'forward', body.gate) &&
-      (accepted || (!record.transfer.available && !record.forward.available));
-  }
-
-  /* Whether some counts are bad, and to which side (core.volcone_now.off_side). */
-  function nowConeSide(part) {
-    const share = function (band) { return part['inside' + band] / part.n; };
-    if (part.n === 0) {
-      return null;
-    }
-    return share('68') < NOWCONE_LIMITS['68'][0] || share('95') < NOWCONE_LIMITS['95'][0] ? 'narrow'
-      : share('68') > NOWCONE_LIMITS['68'][1] ? 'wide' : null;
-  }
-
-  /* A warning is the one its counts give. With a band it may be missing only once the forward log has its evaluation. */
-  function nowConeWarningsOk(body) {
-    const forward = body.record.forward;
-    const needed = nowConeLive(body) && forward.available && forward.evaluation === null;
-    return dayConeObject(body.warnings) && ['recent', 'transfer'].every(function (name) {
-      const part = body.record[name];
-      const due = part.available ? nowConeSide(part) : null;
-      return body.warnings[name] === due || (body.warnings[name] === null && !needed);
-    });
-  }
-
-  /* A GET /api/vol-cone-now answer checked before anything is drawn from it (its shape: VolConeNowService.block); anything
-     else throws (a failure, never empty). A reason the page does not know is not a failure: it gets neutral words. */
-  function readNowCone(body) {
-    const refuse = function (why) {
-      throw new Error('now cone: ' + why);
-    };
-    if (!dayConeObject(body) || !dayConeObject(body.feed)) {
-      refuse('not the expected answer');
-    }
-    if (body.feed.source !== state.source.name || body.feed.symbol !== state.source.symbol || body.feed.timeframe !== 'M15') {
-      refuse('another feed');
-    }
-    if (NOWCONE_STATUSES.indexOf(body.status) === -1) {
-      refuse('unknown status');
-    }
-    if (!nowConeHeadOk(body)) {
-      refuse('head');
-    }
-    if (!dayConeFileOk(body.data, nowConeLive(body))) {
-      refuse('daily file');
-    }
-    if (!nowConeBandOk(body)) {
-      refuse('band');
-    }
-    if (!nowConeRecordOk(body)) {
-      refuse('record');
-    }
-    if (!nowConeWarningsOk(body)) {
-      refuse('warnings');
-    }
-    return body;
-  }
-
-  /* Where an answer speaks: on the card, in the line under version 2's card, or nowhere ('': the text is not frozen, its
-     one back-test has not run, or the server has not looked yet). */
-  function nowConePlace(body) {
-    if (body.status === 'not_passed' || body.status === 'taken_off') {
-      return 'line';
-    }
-    return body.reason === 'no_prereg' || body.reason === 'no_record' || (body.status === 'warming_up' && body.prereg.sha256 === null)
-      ? '' : 'card';
-  }
-
-  /* When the next width is worked out; '' for an old answer whose next T0 has passed (its feed has been away since). */
-  function nowConeNext(body) {
-    return body.size.next_t0 === body.next_origin ? dayConeWhen(body.next_origin) : '';
-  }
-
-  /* Why there is no band. */
-  function nowConeWhy(body) {
-    const size = pick(NOWCONE_WORDS.size, body.reason);
-    return size ? size(body.size, nowConeNext(body)) : pick(NOWCONE_WORDS.why, body.reason) || dayConeState(body);
-  }
-
-  /* How large the moves are now, and beside the usual size when the server could compare the two. */
-  function nowConeSizeWords(size) {
-    const words = 'Сүүлийн 74 арилжааны өдөрт (15 орчим долоо хоног) алт өдөрт дунджаар ' + (100 * size.value).toFixed(2) +
-      '% хөдөлсөн, дээш, доошийг ялгалгүй. Ойрын өдрүүд илүү нөлөөтэй.';
-    if (size.word === null) {
-      return words;
-    }
-    return words + ' Энэ нь 1975 оноос хойшхи ердийн ' + (size.word === 'large' ? 'хэмжээнээс ' + size.ratio.toFixed(1) + ' дахин их.'
-      : size.word === 'small' ? 'хэмжээнээс бага: ердийнхийн ' + (100 * size.ratio).toFixed(0) + '% орчим.' : 'хэмжээтэй ойролцоо.');
-  }
-
-  /* Why the band was taken off for good. The counts may be another feed's: it is off on every feed, and they say whose. */
-  function nowConeOffWords(off) {
-    const inside = '68%-ийн хүрээнд ' + fmtCount(off.inside68) + ', 95%-ийн хүрээнд ' + fmtCount(off.inside95) + ' нь багтсан. ';
-    const other = off.source !== state.source.name || off.symbol !== state.source.symbol;
-    return 'Энэ хүрээг ' + fmtDate(off.at) + '-нд бүрмөсөн хассан: ' + (off.by === 'stop'
-      ? off.n + ' хаалтаас ' + inside + 'Үлдээхийн тулд 30-аас болон 51-ээс олон байх ёстой байсан.'
-      : 'бодит цагийн бүртгэлийн ' + fmtCount(off.n) + ' хаалтаас ' + inside + 'Дүгнэлт: хүрээ хэт нарийн.') +
-      (other ? ' Энэ тоо өөр эх үүсвэрийнх: ' + (pick(SOURCE_NAMES, off.source) || off.source) + ' ' + off.symbol + '.' : '');
-  }
-
-  /* The line under version 2's card: what became of this model, under its own name, then the size of the moves now. */
-  function nowConeLine(body) {
-    const first = el('p');
-    first.append(el('strong', null, 'Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл.'), ' ' + (body.status === 'taken_off'
-      ? nowConeOffWords(body.off)
-      : 'Одоогийн хэлбэлзлийг дагадаг шинэ хүрээг түүхэн үнэ дээр нэг удаа шалгасан. Шаардлага хангаагүй: ' +
-        body.verdict.failed.map(function (name) { return NOWCONE_WORDS.failed[name]; }).join('; ') +
-        '. Тиймээс харуулахгүй, тоог нь өөрчилж дахин шалгахгүй.'));
-    return body.size === null || !body.size.available ? [first]
-      : [first, el('p', null, nowConeSizeWords(body.size) + ' Тооцсон: ' + dayConeWhen(body.size.t0) + '.')];
-  }
-
-  function nowConeYear(seconds) {
-    return dayConeRowDate(seconds).slice(0, 4);
-  }
-
-  /* The sentences above the band: an old band, bad figures of 2026 or of the feed's test, a close outside since T0, an old
-     file. Without a band: why there is none. */
-  function nowConeNotes(body) {
-    if (!nowConeLive(body)) {
-      return [el('div', 'empty', nowConeWhy(body))];
-    }
-    const lines = body.status === 'stale' ? [dayConeState(body)] : [];
-    const list = [['recent', nowConeYear(body.record.recent.last) + ' онд'], ['transfer', 'манай эх үүсвэрийн үнээр шалгахад']];
-    for (const item of list) {
-      const side = body.warnings[item[0]];
-      if (side !== null) {
-        const part = body.record[item[0]];
-        const share = function (hit) {
-          return part.n < VOLCONE_MIN_PCT_N ? hit + ' / ' + part.n : (100 * hit / part.n).toFixed(1) + '%';
-        };
-        lines.push('Анхаар: ' + item[1] + ' 68%-ийн хүрээнд хаалтын ' + share(part.inside68) + ', 95%-ийн хүрээнд ' + share(part.inside95) +
-          ' нь багтсан (' + fmtCount(part.n) + ' өдөр): хүрээ ' + NOWCONE_WORDS.side[side] + ' байсан.');
-      }
-    }
-    if (body.broke) {
-      const at = fmtStamp(body.size.t0, body.as_of); // with its date when the band starts on another day than T0
-      const next = nowConeNext(body);
-      lines.push(at + ' цагаас хойш ханш ' + at + '-ийн үнээс тооцсон 95%-ийн хүрээнээс гарсан. Энэ хөдөлгөөн өргөнд хараахан ороогүй тул ' +
-        'одоо харагдаж байгаа хүрээ хэтэрхий нарийн байж магадгүй.' + (next ? ' Дараагийн тооцоо: ' + next + '.' : ''));
-    }
-    if (body.data.old) {
-      lines.push('Өдрийн түүхийн файл ' + fmtCount(body.data.age_days) + ' өдөр хуучин: дахин татаж оруулах цаг болсон.');
-    }
-    return lines.map(function (line) { return el('p', 'tone-warn', line); });
-  }
-
-  /* The prices of version 2's 1-day band of the whole history, from the answer its card holds: only of the same start. */
-  function nowConeOlder(body) {
-    const old = dayCone.job.data;
-    if (!old || old.as_of !== body.as_of || old.feed.source !== body.feed.source || old.feed.symbol !== body.feed.symbol) {
-      return null;
-    }
-    return old.horizons['1d'].models.all.end;
-  }
-
-  /*
-   * One upright bar for the close one trading day later: the 95% band faint, the 68% band strong, the start a dot, and
-   * version 2's 95% band a thin dashed line round it. Nothing joins the start and the bar: what the price does in between
-   * is not known here. One hue, words instead of arrows and no middle: the model says nothing about a direction.
-   */
-  function renderNowConePlot(host, body, older) {
-    const top = 14;
-    const bottom = 168;
-    const start = 64;
-    const at = 172; // the middle of the bar
-    const end = body.end;
-    const range = function (a, b) { return fmtPrice(a) + '–' + fmtPrice(b); };
-    const day = WEEKDAYS[shifted(body.end_time).getUTCDay()];
-    const label = day + ' ' + fmtDay(body.end_time) + ': 68% ' + range(end.p16, end.p84) + ', 95% ' + range(end.p025, end.p975) + '.' +
-      (older ? ' Бүх түүхийн 95%-ийн хүрээ: ' + range(older.p025, older.p975) + '.' : '');
-    const svg = volconeSvg('svg', { viewBox: '0 0 360 206', role: 'img', focusable: 'false' });
-    svg.setAttribute('aria-label', 'Нэг арилжааны өдрийн дараах хаалтын хүрээ, суурь үнэ ' + fmtPrice(body.anchor) + '. ' + label);
-    let lo = Math.min(body.anchor, end.p025, older ? older.p025 : end.p025);
-    let hi = Math.max(body.anchor, end.p975, older ? older.p975 : end.p975);
-    const pad = (hi - lo) * 0.04 || body.anchor * 0.001;
-    lo -= pad;
-    hi += pad;
-    const y = function (price) { return top + (bottom - top) * (hi - price) / (hi - lo); };
-    const text = function (x, height, words, more) {
-      svg.appendChild(volconeSvg('text', Object.assign({ x: x, y: height.toFixed(1), fill: COLOR.muted, 'font-size': 11 }, more), words));
-    };
-    const box = function (width, low, high, more) {
-      const height = Math.max(1, y(low) - y(high));
-      svg.appendChild(volconeSvg('rect', Object.assign({ x: at - width / 2, y: y(high).toFixed(1), width: width, height: height.toFixed(1) }, more)));
-    };
-    svg.appendChild(volconeSvg('circle', { cx: start, cy: y(body.anchor).toFixed(1), r: 4, fill: COLOR.accent }));
-    text(start, y(body.anchor) - 9, fmtPrice(body.anchor), { 'text-anchor': 'middle' });
-    box(28, end.p025, end.p975, { fill: COLOR.accent, 'fill-opacity': '0.22', stroke: COLOR.accent, 'stroke-width': 1, 'data-band': '95' });
-    box(28, end.p16, end.p84, { fill: COLOR.accent, 'fill-opacity': '0.55', 'data-band': '68' });
-    if (older) {
-      box(42, older.p025, older.p975, { fill: 'none', stroke: COLOR.zone, 'stroke-width': 1, 'stroke-dasharray': '4 3', 'data-band': 'older' });
-    }
-    for (const mark of [[start, 'Суурь', body.as_of], [at, day, body.end_time]]) {
-      text(mark[0], 186, mark[1], { 'text-anchor': 'middle' });
-      text(mark[0], 200, fmtDay(mark[2]), { 'text-anchor': 'middle', fill: COLOR.dim });
-    }
-    // The words beside the bar, top to bottom, pushed apart where its edges are close and kept inside the picture.
-    const names = [['p975', '95% дээд '], ['p84', '68% дээд '], ['p16', '68% доод '], ['p025', '95% доод ']];
-    const ys = names.map(function (name) { return y(end[name[0]]) + 4; });
-    for (let i = 1; i < ys.length; i += 1) {
-      ys[i] = Math.max(ys[i], ys[i - 1] + 13);
-    }
-    for (let i = ys.length - 1, floor = bottom + 4; i >= 0; i -= 1, floor -= 13) {
-      ys[i] = Math.min(ys[i], floor);
-    }
-    names.forEach(function (name, i) { text(at + 29, ys[i], name[1] + fmtPrice(end[name[0]]), { 'data-label': name[0] }); });
-    host.replaceChildren(svg);
-  }
-
-  /*
-   * One cell of the record table: closed inside (with its rate and interval) and, under it, inside all the way, each with
-   * its own number of cases. The running forward log is counts only until its one evaluation, as version 2's.
-   */
-  function nowConeCell(part, band, running) {
-    const td = cell('');
-    const count = function (hit, n) {
-      return running && n > 0 ? fmtCount(hit) + ' / ' + fmtCount(n) : volconeCount(hit, n);
-    };
-    td.appendChild(el('div', null, count(part['inside' + band], part.n)));
-    if (part.n >= VOLCONE_MIN_PCT_N && Array.isArray(part['interval' + band])) {
-      td.appendChild(dayConeInterval(part['interval' + band], part['inside' + band], part.n, VOLCONE_BANDS[band][2]));
-    }
-    if (part.n > 0) {
-      td.appendChild(el('div', 'nowcone-stayed', 'бүх хугацаанд дотор: ' +
-        (part.n_path > 0 ? count(part['stayed' + band], part.n_path) : 'бүх лаа нь бүтэн мөр алга')));
-    }
-    return td;
-  }
-
-  /* The record table's rows: the walk, its 2026, the test on this feed, the forward log's evaluation once it is there, and the log. */
-  function nowConeRecordRows(record) {
-    const walk = record.walk;
-    const e = record.forward.available ? record.forward.evaluation : null;
-    const list = [
-      ['Түүхэн шалгалт (' + nowConeYear(walk.since) + '–' + nowConeYear(walk.last) + ' он)', walk],
-      [nowConeYear(record.recent.last) + ' он (дүгнэлтэд ороогүй)', record.recent],
-      [sourceFull() + ' дээр шалгасан (туршилтын, дүгнэлтгүй)', record.transfer],
-    ];
-    if (e) {
-      list.push(['Шууд бүртгэлийн дүгнэлт (' + fmtDate(e.evaluated_at) + ', ' + fmtCount(e.weeks) + ' долоо хоног)', e]);
-    }
-    list.push(['Шууд бүртгэл', record.forward]);
-    return list.map(function (item) {
-      const tr = el('tr');
-      const part = item[1];
-      tr.appendChild(dayConeHeadCell(item[0]));
-      if (part.available === false) {
-        const why = cell('', pick(DAYCONE_WORDS.record, part.reason) || 'Бүртгэл одоогоор алга.');
-        why.colSpan = 2;
-        tr.appendChild(why);
-      } else {
-        tr.append.apply(tr, Object.keys(VOLCONE_BANDS).map(function (band) {
-          return part === e ? dayConeCell(e, band, 'evaluation') : nowConeCell(part, band, part === record.forward);
-        }));
-      }
-      return tr;
-    });
-  }
-
-  /* The lines under the record table: each record's period, and where the forward log stands on its way to its evaluation. */
-  function nowConeRecordLines(body) {
-    const walk = body.record.walk;
-    const transfer = body.record.transfer;
-    const forward = body.record.forward;
-    const made = body.record_file.generated_at;
-    const lines = ['Түүхэн шалгалт: ' + dayConeRowDate(walk.since) + '–' + dayConeRowDate(walk.last) + ', ' + fmtCount(walk.blocks) + ' жил' +
-      (made === null ? '' : '; ' + fmtDateTime(made) + '-нд нэг удаа тооцсон') + '. ' + fmtCount(walk.years.judged) + ' жилээс ' +
-      fmtCount(walk.years.held) + ' жилд нь 68%-ийн хүрээнд хаалтын 58–78% нь багтсан.'];
-    if (transfer.available && transfer.last !== null) {
-      const left = dayConeOpenRows(transfer);
-      lines.push(sourceFull() + ' дээр шалгасан хугацаа: ' + fmtDate(transfer.since) + '–' + fmtDate(transfer.last) + (left ? '; ' + left : '') + '.');
-    }
-    if (!forward.available) {
-      return lines;
-    }
-    const open = dayConeOpenRows(forward);
-    const e = forward.evaluation;
-    lines.push((forward.since === null ? 'Шууд бүртгэл: мөр хараахан алга.'
-      : 'Шууд бүртгэл: ' + fmtDateTime(forward.since) + '-ээс' + (open ? '; ' + open : '') + '.') +
-      (body.next_origin === null ? '' : ' Дараагийн бичлэг: ' + dayConeWhen(body.next_origin) + '.'));
-    if (e) {
-      const waiting = dayConeOpenRows(e);
-      lines.push('Дүгнэлтийг ' + fmtDate(e.last_as_of) + ' хүртэл эхэлсэн ' + fmtCount(e.n) + ' үнэлэгдсэн мөрөөр нэг удаа гаргасан' +
-        (waiting ? ' (тэр үед ' + waiting + ')' : '') + '. Энэ дүгнэлт зөвхөн бүртгэлийн хугацаанд хамаарна.');
-    } else if (forward.gate_met) {
-      lines.push('Урьдчилан тогтоосон босгод хүрсэн (' + fmtCount(forward.n) + ' үнэлэгдсэн, ' + fmtCount(forward.blocks) +
-        ' долоо хоног): дүгнэлтийг сервер дараагийн шинэчлэлээр нэг удаа гаргана.');
-    } else {
-      lines.push('Шууд бүртгэлээс дүгнэлт хийхэд эрт: ' + fmtCount(forward.n) + ' / ' + fmtCount(body.gate.min_scored) + ' үнэлэгдсэн, ' +
-        fmtCount(forward.blocks) + ' / ' + fmtCount(body.gate.min_weeks) + ' долоо хоног. Босгод хүрэх хүртэл зөвхөн тоог харуулна.');
-    }
-    const others = forward.other_versions + forward.other_prereg;
-    if (others > 0) {
-      lines.push('Өөр хувилбар эсвэл өөр урьдчилсан бүртгэлийн ' + fmtCount(others) + ' мөр энд тоологдоогүй.');
-    }
-    return lines;
-  }
-
-  function nowConeFill(id, nodes) {
-    const host = $(id);
-    host.replaceChildren.apply(host, nodes);
-  }
-
-  /* Everything that is shown with a band and only with one. */
-  function renderNowConeBand(body, older) {
-    const size = body.size;
-    const file = body.data;
-    const next = nowConeNext(body);
-    const walk = body.record.walk;
-    const note = function (line) { return el('p', 'panel-note', line); };
-    setText($('volcone-now-size'), nowConeSizeWords(size));
-    renderNowConePlot($('volcone-now-plot'), body, older);
-    setText($('volcone-now-older'), older ? 'Тасархай шугам: бүх түүхийн 95%-ийн хүрээ (одоогийн хэлбэлзлийг тооцдоггүй).' : '');
-    show($('volcone-now-older'), Boolean(older));
-    nowConeFill('volcone-now-edges', Object.keys(VOLCONE_BANDS).map(function (band) {
-      const tr = el('tr');
-      tr.appendChild(dayConeHeadCell(band + '%'));
-      for (const edge of VOLCONE_BANDS[band].slice(0, 2)) {
-        tr.appendChild(cell('num', dayConePrice(body.end[edge], body.anchor)));
-      }
-      return tr;
-    }));
-    nowConeFill('volcone-now-lines', [
-      'Суурь үнэ: ' + sourceFull() + ' M15 хаалт ' + dayConeWhen(body.as_of) + ' · ' + fmtPrice(body.anchor) + '. Төгсөх (1 арилжааны өдрийн дараа): ' +
-        dayConeWhen(body.end_time) + ' ' + tzText() + '.',
-      'Өргөн: ' + sourceFull() + ', ' + fmtDateTime(size.t0) + '-д тооцсон' + (next ? '; дараагийн тооцоо: ' + next : '') + '. Хэлбэр: ' +
-        (pick(DAYCONE_WORDS.source, file.source) || file.source) + ', ' + file.symbol + ' spot, өдрийн хаалт, ' + dayConeDate(body.first_date) + ' – ' +
-        dayConeDate(body.last_date) + ', ' + fmtCount(body.samples) + ' өөрчлөлт.',
-    ].map(note));
-    setText($('volcone-now-when'), 'Өргөнийг арилжааны өдөр бүр ' + (state.offset === 8 ? 'Улаанбаатарын' : tzText()) + ' цагаар ' +
-      fmtClock(size.t0) + '-д нэг удаа тооцно. Том хөдөлгөөнийг урьдчилж мэдэхгүй: хүрээ дараа нь л өргөсөж, шуурга намжсаны дараа хэдэн ' +
-      'долоо хоног хэтэрхий өргөн байж болно.');
-    nowConeFill('volcone-now-rows', nowConeRecordRows(body.record));
-    nowConeFill('volcone-now-record-lines', nowConeRecordLines(body).map(note));
-    const parts = Object.keys(NOWCONE_SIZES).map(function (name) { return [NOWCONE_SIZES[name], walk.sizes[name]]; })
-      .concat(Object.keys(walk.by_year).sort().reverse().map(function (year) { return [year, walk.by_year[year]]; }));
-    nowConeFill('volcone-now-part-rows', parts.map(function (part) {
-      const tr = el('tr');
-      tr.append(dayConeHeadCell(part[0]), cell('num', volconeCount(part[1].inside68, part[1].n)), cell('num', volconeCount(part[1].inside95, part[1].n)));
-      return tr;
-    }));
-  }
-
-  /*
-   * The card and the line from nowCone.job. Redrawn only when what they say has changed (version 2's band of the same
-   * start is part of it; the time of the last good answer only while a failure shows it). A drawing that broke off is
-   * tried again. The regions that take the keyboard and the folds stay the same nodes.
-   */
-  function renderNowCone() {
-    const card = $('volcone-now');
-    const line = $('volcone-now-line');
-    if (!card || !line) {
-      return;
-    }
-    const job = nowCone.job;
-    // Nothing of an answer of another feed is drawn.
-    const held = job.data && job.data.feed.source === state.source.name && job.data.feed.symbol === state.source.symbol ? job.data : null;
-    const band = held !== null && nowConeLive(held);
-    const older = band ? nowConeOlder(held) : null;
-    const key = JSON.stringify([held, older, job.error, job.error ? [job.okServer, dayIndex(estimatedNow())] : null, state.offset,
-      state.source.name, state.source.symbol]);
-    if (key === nowCone.key) {
-      return;
-    }
-    nowCone.key = '';
-    const place = held ? nowConePlace(held) : job.error ? 'card' : '';
-    const nodes = [];
-    if (place && job.error) {
-      nodes.push(held ? staleNode(job, 'Одоогийн хэлбэлзлийн мэдээлэл шинэчлэгдсэнгүй.')
-        : panelErrorNode(job, 'Одоогийн хэлбэлзлийн хүрээг авч чадсангүй.'));
-    }
-    if (place && held) {
-      nodes.push.apply(nodes, place === 'line' ? nowConeLine(held) : nowConeNotes(held));
-    }
-    // A part that is put away is emptied too: no number of an earlier answer stays in the page.
-    nowConeFill('volcone-now-note', place === 'card' ? nodes : []);
-    show($('volcone-now-note'), place === 'card' && nodes.length > 0);
-    nowConeFill('volcone-now-line', place === 'line' ? nodes : []);
-    $('volcone-now-body').classList.toggle('is-stale', band && Boolean(job.error || held.status === 'stale'));
-    if (band) {
-      renderNowConeBand(held, older);
-    } else {
-      ['size', 'plot', 'older', 'edges', 'lines', 'when', 'rows', 'record-lines', 'part-rows'].forEach(function (id) {
-        dayConeClear('volcone-now-' + id);
-      });
-    }
-    show($('volcone-now-band'), band);
-    show(card, place === 'card');
-    show(line, place === 'line');
-    nowCone.key = key; // only now: a drawing that threw is not taken for done
-  }
-
-  /* From panelTick, as pollDayCone: while «Шууд самбар» shows and the feed is known, every NOWCONE_EVERY_MS (and after an
-     M15 close), at once when the answer held is of another feed. */
-  function pollNowCone() {
-    safe(renderNowCone);
-    const job = nowCone.job;
-    if (state.leaving || !screenShown('live') || !state.source.name) {
-      return;
-    }
-    const want = state.source.name + '|' + state.source.symbol;
-    if (job.busy && job.want === want) {
-      return; // the answer for this feed is on its way
-    }
-    const moved = job.busy || (job.data !== null && job.data.feed.source + '|' + job.data.feed.symbol !== want);
-    if (moved ? job.retryAt && Date.now() < job.retryAt : !panelDue(job, NOWCONE_EVERY_MS)) {
-      return;
-    }
-    job.want = want;
-    runPanelJob(job, '/api/vol-cone-now', function (body) {
-      job.data = readNowCone(body);
-    }).then(renderNowCone);
-  }
-
-  // ----- «Хэлбэлзлийн хүрээ · Урт хугацаа» (GET /api/vol-cone-daily, docs/WEB.md "The long-lookback cone")
-
-  /*
-   * The cone's model version 2: bands for the ends of the next 1 and 5 trading days, from the percentage changes of the
-   * owner's daily spot file, put on this feed's last M15 close. Its own model and its own three records (the registered
-   * walk on the daily rows, the exploratory test on this feed's candles, the forward log), never added to the panel
-   * above it. Every number is the server's; a rate is worked out only from VOLCONE_MIN_PCT_N rows on, and never for the
-   * running forward log (counts only until its one frozen evaluation). Without the key of the frozen pre-registration
-   * no band and no record is drawn. A view only: it never feeds the signal rule, a card, a notification or the chart.
-   * One answer holds both horizons and both histories, so the two switches never ask again.
-   */
-  const DAYCONE_HORIZONS = { '1d': 1, '5d': 5 }; // trading days (core/volcone_daily.py HORIZONS)
-  const DAYCONE_LOOKBACKS = ['all', '10y'];
-  const DAYCONE_STATUSES = ['ready', 'stale', 'market_closed', 'warming_up', 'unavailable'];
-  const DAYCONE_STORE = { horizon: 'tradepilot.volconeDaily.horizon', lookback: 'tradepilot.volconeDaily.lookback' };
-  const DAYCONE_EVERY_MS = 60000;
-  const DAYCONE_WORDS = {
-    // Why there is no band (status "unavailable", reason); file_expired and invalid_file have more to say (dayConeState).
-    why: {
-      no_prereg: 'Энэ загварын урьдчилсан бүртгэл батлагдаагүй тул хүрээг хараахан тооцоогүй. Батлагдах хүртэл хүрээ, бүртгэлийн аль ч тоо энд гарахгүй.',
-      prereg_changed: 'Урьдчилсан бүртгэл эсвэл тооцооны код өөрчлөгдсөн тул хүрээг харуулахгүй. Бүртгэлийн тоо ч мөн адил харагдахгүй.',
-      code_changed: 'Урьдчилсан бүртгэл эсвэл тооцооны код өөрчлөгдсөн тул хүрээг харуулахгүй. Бүртгэлийн тоо ч мөн адил харагдахгүй.',
-      frozen_later: 'Урьдчилсан бүртгэл батлагдсан ч хүчинтэй болох цаг нь хараахан болоогүй: тэр цаг хүртэл хүрээ тооцохгүй, бүртгэл эхлэхгүй.',
-      no_file: 'Өдрийн түүхийн файл алга.',
-      feed_down: 'Ханшийн урсгал тасарсан тул хүрээ тавих суурь үнэ алга.',
-      feed_late: 'Ханшийн урсгал хоцорч байгаа тул хүрээ тавих суурь үнэ хараахан алга.',
-      feed_not_running: 'Шууд урсгал ажиллахгүй байгаа тул хүрээ тавих суурь үнэ алга.',
-      no_candles: 'Эх үүсвэрийн M15 лаа одоогоор алга: хүрээ тавих суурь үнэ байхгүй.',
-      failed: 'Сервер хүрээг тооцоолж чадсангүй.',
-    },
-    // Why this history has no band while the other one may have (horizons.<h>.models.<l>.reason).
-    model: {
-      history_too_short: 'Файлын түүх сонгосон хугацаанд хүрэхгүй тул энэ түүхээр хүрээ тооцоогүй.',
-      too_few_separate: 'Давхцахгүй үе цөөн тул энэ түүхээр хүрээ тооцоогүй.',
-      too_few_samples: 'Түүхэн өөрчлөлт цөөн тул энэ түүхээр хүрээ тооцоогүй.',
-    },
-    // Why a record is not shown (record.<walk | transfer | forward>.reason): words, never a number.
-    record: {
-      no_record: 'Түүхэн шалгалтын бүртгэл алга.',
-      invalid_record: 'Түүхэн шалгалтын бүртгэлийг уншиж чадсангүй.',
-      other_model: 'Түүхэн шалгалтын бүртгэл өөр загварынх: ашиглаагүй.',
-      other_file: 'Түүхэн шалгалтыг өөр файл дээр хийсэн: ашиглаагүй.',
-      other_prereg: 'Түүхэн шалгалтын бүртгэл өөр урьдчилсан бүртгэлийнх: ашиглаагүй.',
-      not_measured: 'Энэ эх үүсвэр дээр хараахан шалгаагүй.',
-      other_feed: 'Өөр эх үүсвэр дээр шалгасан тоо: энд харуулахгүй.',
-      log_unavailable: 'Шууд бүртгэлийг уншиж чадсангүй.',
-      no_prereg: 'Урьдчилсан бүртгэл батлагдаагүй: бүртгэл эхлээгүй.',
-      prereg_changed: 'Урьдчилсан бүртгэл эсвэл код өөрчлөгдсөн: бүртгэлийг харуулахгүй.',
-      code_changed: 'Урьдчилсан бүртгэл эсвэл код өөрчлөгдсөн: бүртгэлийг харуулахгүй.',
-      frozen_later: 'Урьдчилсан бүртгэлийн цаг болоогүй: бүртгэл эхлээгүй.',
-    },
-    // The forward log's verdict speaks of its own period only (the walk's three words are VOLCONE_WORDS.verdict).
-    verdict: {
-      ok: 'бүртгэлийн хугацаанд нэрлэсэн хувиас ялгаа илрээгүй',
-      narrow: 'бүртгэлийн хугацаанд нарийн байсан',
-      wide: 'бүртгэлийн хугацаанд өргөн байсан',
-    },
-    scope: 'Энэ дүгнэлт зөвхөн бүртгэлийн хугацаанд хамаарна. Хэлбэлзэл их, бага үе удаан үргэлжилдэг тул урт хугацаанд зөв хүрээ ч нэгээс гурван жилийн бүртгэлд нарийн эсвэл өргөн гарах нь элбэг. Шууд бүртгэлийн дөрвөн цуваа ч нэг л үнийн түүхээс гарсан тул бие биеэ батлахгүй.',
-    source: { 'investing.com': 'Investing.com' },
-  };
-  const dayCone = {
-    horizon: storedChoice(DAYCONE_STORE.horizon, Object.keys(DAYCONE_HORIZONS), '1d'),
-    lookback: storedChoice(DAYCONE_STORE.lookback, DAYCONE_LOOKBACKS, 'all'),
-    key: '',
-    // want: the feed of the request on its way (pollDayCone).
-    job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0, fail: 0, okServer: null, want: '' },
-  };
-
-  function dayConeObject(value) {
-    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-  }
-
-  /* A code or a name the server gave: a string with something in it. */
-  function dayConeText(value) {
-    return typeof value === 'string' && value !== '';
-  }
-
-  function dayConeOr(value, test) {
-    return value === null || test(value);
-  }
-
-  function dayConeIsDate(value) {
-    return typeof value === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value);
-  }
-
-  /* An object with exactly these keys, each an object of its own. */
-  function dayConeHas(table, names) {
-    return dayConeObject(table) && Object.keys(table).length === names.length && names.every(function (name) {
-      return dayConeObject(pick(table, name));
-    });
-  }
-
-  /* The counts by calendar year add up to the whole. */
-  function dayConeYearsOk(years, whole) {
-    if (!dayConeObject(years)) {
-      return false;
-    }
-    const names = Object.keys(years);
-    return names.every(function (year) { return /^[0-9]{4}$/.test(year) && volconeHitsOk(years[year]); }) &&
-      ['n', 'inside68', 'inside95'].every(function (key) {
-        return names.reduce(function (sum, year) { return sum + years[year][key]; }, 0) === whole[key];
-      });
-  }
-
-  /* Both intervals are there and each verdict is the one its interval gives (core.volcone.band_verdict). */
-  function dayConeVerdictsOk(part) {
-    return Object.keys(VOLCONE_BANDS).every(function (band) {
-      const pair = part['interval' + band];
-      const nominal = VOLCONE_BANDS[band][2];
-      return Array.isArray(pair) && volconeIntervalOk(pair) &&
-        part['verdict' + band] === (pair[1] < nominal ? 'narrow' : pair[0] > nominal ? 'wide' : 'ok');
-    });
-  }
-
-  /* The forward log's one frozen evaluation: made on rows the log still holds, at or above the gate. */
-  function dayConeEvaluationOk(e, forward, gate) {
-    return dayConeObject(e) && volconeHitsOk(e) && volconeInt(e.weeks) && volconeInt(e.pending) &&
-      volconeInt(e.unscorable) && volconeInt(e.evaluated_at) && volconeInt(e.last_as_of) && e.last_as_of < e.evaluated_at &&
-      e.n >= gate.min_scored && e.weeks >= gate.min_weeks && e.n <= forward.n && e.weeks <= forward.blocks &&
-      dayConeYearsOk(e.by_year, e) && dayConeVerdictsOk(e);
-  }
-
-  /* One record of one series ("walk", "transfer" or "forward"): its counts, or not available with a reason (null only
-     before the server's first check). Only the walk and the evaluation have a verdict. */
-  function dayConeRecordOk(r, kind, gate) {
-    if (!dayConeObject(r) || typeof r.available !== 'boolean') {
-      return false;
-    }
-    if (!r.available) {
-      return dayConeOr(r.reason, dayConeText);
-    }
-    if (r.reason !== null || r.block !== (kind === 'walk' ? 'year' : 'week') || !volconeTallyOk(r) ||
-        !['rows', 'pending', 'unscorable', 'blocks'].every(function (key) { return volconeInt(r[key]); }) ||
-        r.n + r.pending + r.unscorable !== r.rows || r.blocks > r.n || (r.n > 0 && r.blocks === 0) ||
-        !dayConeYearsOk(r.by_year, r) || !dayConeOr(r.since, Number.isSafeInteger) || !dayConeOr(r.last, Number.isSafeInteger) ||
-        (r.since === null) !== (r.rows === 0) || (r.last === null) !== (r.n === 0) || (r.last !== null && r.last < r.since)) {
-      return false;
-    }
-    if (kind === 'walk') {
-      return dayConeVerdictsOk(r);
-    }
-    if (r.verdict68 !== null || r.verdict95 !== null) {
-      return false;
-    }
-    if (kind === 'transfer') { // intervals from 12 weeks on, null before: a missing one would stop the drawing half way
-      return dayConeOr(r.interval68, Array.isArray) && dayConeOr(r.interval95, Array.isArray);
-    }
-    return r.interval68 === null && r.interval95 === null && volconeInt(r.other_versions) && volconeInt(r.other_prereg) &&
-      r.gate_met === (r.n >= gate.min_scored && r.blocks >= gate.min_weeks) &&
-      dayConeOr(r.evaluation, function (e) { return dayConeEvaluationOk(e, r, gate); });
-  }
-
-  /* A band: one point per trading day from the start on, whole days later each, five prices above 0 in order, all equal
-     to the anchor at the start; "end" is the last point. */
-  function dayConePointsOk(body, part, model) {
-    const points = model.points;
-    if (!Array.isArray(points) || points.length !== part.sessions + 1) {
-      return false;
-    }
-    let before = null;
-    for (let k = 0; k < points.length; k += 1) {
-      const p = points[k];
-      if (!dayConeObject(p) || p.step !== k || !Number.isSafeInteger(p.time) || (p.time - body.as_of) % 86400 !== 0 ||
-          (k === 0 ? p.time !== body.as_of : p.time <= before)) {
-        return false;
-      }
-      before = p.time;
-      for (let i = 0; i < VOLCONE_PRICES.length; i += 1) {
-        const value = p[VOLCONE_PRICES[i]];
-        if (!isNum(value) || value <= 0 || (i > 0 && value < p[VOLCONE_PRICES[i - 1]]) || (k === 0 && value !== body.anchor)) {
-          return false;
-        }
-      }
-    }
-    const last = points[points.length - 1];
-    return last.time === part.end_time && dayConeObject(model.end) && VOLCONE_PRICES.every(function (key) {
-      return model.end[key] === last[key];
-    });
-  }
-
-  function dayConeModelOk(body, part, model, live) {
-    if (typeof model.available !== 'boolean' || !volconeInt(model.samples) || !volconeInt(model.separate) ||
-        !dayConeOr(model.first_date, dayConeIsDate) || !dayConeOr(model.last_date, dayConeIsDate)) {
-      return false;
-    }
-    if (!model.available) {
-      return dayConeText(model.reason) && Array.isArray(model.points) && model.points.length === 0 && model.end === null;
-    }
-    return live && model.reason === null && model.samples > 0 && model.separate > 0 && model.first_date !== null &&
-      model.last_date !== null && model.first_date < model.last_date && dayConePointsOk(body, part, model);
-  }
-
-  /* The daily file's facts: dates and counts only. With a band every fact is there. */
-  function dayConeFileOk(file, live) {
-    return dayConeObject(file) && dayConeText(file.source) && dayConeText(file.symbol) && file.timeframe === 'D1' &&
-      ['reason', 'detail', 'sha256'].every(function (key) { return dayConeOr(file[key], dayConeText); }) &&
-      ['rows', 'used_rows', 'sunday_rows', 'first_year', 'age_days'].every(function (key) { return dayConeOr(file[key], volconeInt); }) &&
-      ['first_date', 'last_date'].every(function (key) { return dayConeOr(file[key], dayConeIsDate); }) &&
-      dayConeOr(file.old, function (value) { return typeof value === 'boolean'; }) &&
-      (!live || ['sha256', 'first_year', 'first_date', 'last_date', 'age_days', 'old'].every(function (key) { return file[key] !== null; }));
-  }
-
-  /* The answer's own fields: a band (its start and price) with "ready" and "stale" only, a reason with "stale" and
-     "unavailable" only, the opening time with "market_closed" only; and no band without the pre-registration's key. */
-  function dayConeHeadOk(body, live) {
-    const prereg = body.prereg;
-    const file = body.record_file;
-    return body.model_version === 2 && body.model === 'volcone-daily' && dayConeText(body.calendar) &&
-      (body.status === 'stale' || body.status === 'unavailable' ? dayConeText(body.reason) : body.reason === null) &&
-      (live ? Number.isSafeInteger(body.as_of) && body.as_of > 0 && body.as_of % 900 === 0 && isNum(body.anchor) && body.anchor > 0
-        : body.as_of === null && body.anchor === null) &&
-      (body.opens_at === null || (body.status === 'market_closed' && volconeInt(body.opens_at))) &&
-      dayConeObject(prereg) && dayConeText(prereg.file) && dayConeOr(prereg.reason, dayConeText) &&
-      (prereg.sha256 === null ? !live : typeof prereg.sha256 === 'string' && /^[0-9a-f]{64}$/.test(prereg.sha256) && prereg.reason === null) &&
-      dayConeObject(file) && typeof file.available === 'boolean' && dayConeOr(file.reason, dayConeText) &&
-      dayConeOr(file.generated_at, volconeInt) && dayConeOr(file.data_sha256, dayConeText) && dayConeOr(file.data_last_date, dayConeText);
-  }
-
-  /* A GET /api/vol-cone-daily answer checked before anything is drawn from it (its shape: VolConeDailyService.block);
-     anything else throws (a failure, never empty). A reason the page does not know is not a failure: it gets neutral
-     words. */
-  function readDayCone(body) {
-    const refuse = function (why) {
-      throw new Error('day cone: ' + why);
-    };
-    if (!dayConeObject(body) || !dayConeObject(body.feed)) {
-      refuse('not the expected answer');
-    }
-    if (body.feed.source !== state.source.name || body.feed.symbol !== state.source.symbol || body.feed.timeframe !== 'M15') {
-      refuse('another feed');
-    }
-    if (DAYCONE_STATUSES.indexOf(body.status) === -1) {
-      refuse('unknown status');
-    }
-    const live = body.status === 'ready' || body.status === 'stale';
-    if (!dayConeHeadOk(body, live)) {
-      refuse('head');
-    }
-    if (!dayConeFileOk(body.data, live)) {
-      refuse('daily file');
-    }
-    const names = Object.keys(DAYCONE_HORIZONS);
-    if (!dayConeHas(body.horizons, names)) {
-      refuse('not the two horizons');
-    }
-    let bands = 0;
-    for (const name of names) {
-      const part = body.horizons[name];
-      const gate = part.gate;
-      if (part.sessions !== DAYCONE_HORIZONS[name] || !dayConeOr(part.next_origin, volconeInt) || !dayConeObject(gate) ||
-          !volconeInt(gate.min_scored) || gate.min_scored === 0 || !volconeInt(gate.min_weeks) || gate.min_weeks === 0 ||
-          (live ? !Number.isSafeInteger(part.end_time) || part.end_time < body.as_of + part.sessions * 86400 : part.end_time !== null)) {
-        refuse(name + ': horizon');
-      }
-      if (!dayConeHas(part.models, DAYCONE_LOOKBACKS)) {
-        refuse(name + ': not the two histories');
-      }
-      for (const lookback of DAYCONE_LOOKBACKS) {
-        const model = part.models[lookback];
-        if (!dayConeModelOk(body, part, model, live)) {
-          refuse(name + ' ' + lookback + ': model');
-        }
-        bands += model.available ? 1 : 0;
-        const record = model.record;
-        if (!dayConeHas(record, ['walk', 'transfer', 'forward']) || !Object.keys(record).every(function (kind) {
-          return dayConeRecordOk(record[kind], kind, gate) && (body.prereg.sha256 !== null || !record[kind].available);
-        })) {
-          refuse(name + ' ' + lookback + ': record');
-        }
-      }
-    }
-    if (live && bands === 0) {
-      refuse('no band');
-    }
-    return body;
-  }
-
-  /* «2026.12.22 12:00 (Мягмар)»: always with its date, so the words stay true however long the answer is on show. */
-  function dayConeWhen(seconds) {
-    return fmtDateTime(seconds) + ' (' + WEEKDAYS[shifted(seconds).getUTCDay()] + ')';
-  }
-
-  /* A date of the daily file («2026-12-21»), and the date of a walk's row (its as_of is that date at 00:00 UTC). */
-  function dayConeDate(text) {
-    return text.replace(/-/g, '.');
-  }
-
-  function dayConeRowDate(seconds) {
-    return dayConeDate(new Date(seconds * 1000).toISOString().slice(0, 10));
-  }
-
-  /* «3642.00 (−0.22%)»: a price of the band and how far it is from the anchor, for a price of another quote. */
-  function dayConePrice(price, anchor) {
-    return fmtPrice(price) + ' (' + fmtSigned(100 * (price / anchor - 1), 2) + '%)';
-  }
-
-  /* Why there is no band, or that the band is of an old close: the status and its reason in words. */
-  function dayConeState(body) {
-    const file = body.data;
-    if (body.status === 'warming_up') {
-      return 'Хүрээг бэлдэж байна: серверийн эхний тооцоо эсвэл зах зээл нээгдсэний дараах эхний M15 хаалтыг хүлээж байна.';
-    }
-    if (body.status === 'market_closed') {
-      return 'Зах зээл хаалттай: өдрийн файлд амралтын өдрийн үнэ байхгүй тул хүрээ тооцохгүй.' +
-        (body.opens_at === null ? '' : ' Нээгдэх: ' + dayConeWhen(body.opens_at) + '.');
-    }
-    if (body.status === 'stale') {
-      const why = pick(VOLCONE_WORDS.down, body.reason);
-      return 'Ханшийн мэдээлэл хоцорсон: доорх хүрээ ' + fmtDateTime(body.as_of) + '-ийн хаалтынх.' + (why ? ' ' + why : '');
-    }
-    if (body.reason === 'file_expired') {
-      return 'Өдрийн түүхийн файл ' + (file.age_days === null ? 'хэт' : fmtCount(file.age_days) + ' өдөр') +
-        ' хуучирсан тул хүрээ тооцохгүй: дахин татаж оруулна уу.';
-    }
-    if (body.reason === 'invalid_file') {
-      if (file.reason === 'unreadable') {
-        return 'Өдрийн түүхийн файл байгаа ч сервер нээж чадсангүй: өөр программ (жишээ нь Excel) түгжсэн байж магадгүй. Файлыг солих шаардлагагүй, сервер дахин оролдоно.';
-      }
-      return file.reason === null
-        ? 'Өдрийн түүхийн файл дахь түүх хэт богино тул хүрээ тооцоогүй.'
-        : 'Өдрийн түүхийн файлыг уншиж чадсангүй: файлыг дахин татаж оруулна уу.';
-    }
-    return pick(DAYCONE_WORDS.why, body.reason) || 'Хүрээ одоогоор алга: сервер энэ хуудасны мэдэхгүй шалтгаан хэлсэн.';
-  }
-
-  function dayConeModelWords(model) {
-    const words = pick(DAYCONE_WORDS.model, model.reason) || 'Энэ түүхээр хүрээ одоогоор алга.';
-    const count = { too_few_separate: model.separate, too_few_samples: model.samples };
-    return volconeInt(pick(count, model.reason)) ? words + ' Файлд байгаа нь: ' + fmtCount(count[model.reason]) + '.' : words;
-  }
-
-  /* The line of an interval: «завсар 65.1–71.2%». Where every row (or none) fell inside, the draws have nothing to
-     differ in and the ends meet at 1 (or 0): that is said in words, instead of a figure that reads as certainty.
-     ``nominal``: the band's nominal share. An end just beside it is never rounded onto it (94.98%, not 95.0%): the
-     interval would contradict the verdict under it. */
-  function dayConeInterval(pair, hit, n, nominal) {
-    if (hit === n) {
-      return el('div', null, 'бүх мөр дотор хаагдсан тул завсар гараагүй: баталгаа биш');
-    }
-    if (hit === 0) {
-      return el('div', null, 'нэг ч мөр дотор хаагдаагүй тул завсар гараагүй: баталгаа биш');
-    }
-    if (pair[0] >= 1 || pair[1] <= 0) {
-      return el('div', null, 'завсар гараагүй: баталгаа биш');
-    }
-    let digits = pair[0] > 0.999 || pair[1] < 0.001 ? 3 : 1; // never rounded to a whole 100 or 0
-    while (digits < 4 && pair.some(function (end) {
-      return end !== nominal && (end * 100).toFixed(digits) === (nominal * 100).toFixed(digits);
-    })) {
-      digits += 1;
-    }
-    const line = el('div');
-    line.append('завсар ', el('span', 'daycone-range', (pair[0] * 100).toFixed(digits) + '–' + (pair[1] * 100).toFixed(digits) + '%'));
-    return line;
-  }
-
-  /*
-   * One cell of the record table, a line for each thing it says. kind 'walk', 'transfer' or 'evaluation': the count
-   * closed inside with its rate, its interval and (not for the transfer test) its verdict, all of them only from
-   * VOLCONE_MIN_PCT_N rows on. 'inside' and 'stayed': the running forward log, counts only; 'stayed' counts only the
-   * rows whose path has every candle (n_path), and says so in words when none has.
-   */
-  function dayConeCell(part, band, kind) {
-    const td = cell('');
-    if (kind === 'inside' || kind === 'stayed') {
-      const n = kind === 'stayed' ? part.n_path : part.n;
-      td.textContent = n > 0 ? fmtCount(part[kind + band]) + ' / ' + fmtCount(n)
-        : part.n > 0 ? 'бүх лаа нь бүтэн мөр алга' : volconeCount(0, 0);
-      return td;
-    }
-    const hit = part['inside' + band];
-    td.appendChild(el('div', null, volconeCount(hit, part.n)));
-    if (part.n >= VOLCONE_MIN_PCT_N && part['interval' + band] !== null) {
-      td.appendChild(dayConeInterval(part['interval' + band], hit, part.n, VOLCONE_BANDS[band][2]));
-      const verdict = kind === 'evaluation' ? DAYCONE_WORDS.verdict : VOLCONE_WORDS.verdict;
-      if (part['verdict' + band] !== null) {
-        td.appendChild(el('div', 'daycone-verdict', verdict[part['verdict' + band]]));
-      }
-    }
-    return td;
-  }
-
-  function dayConeHeadCell(text) {
-    const th = el('th', null, text);
-    th.scope = 'row';
-    return th;
-  }
-
-  /* The record table's rows: the walk, the test on this feed, the forward log and (once frozen) its evaluation. */
-  function dayConeRecordRows(record) {
-    const forward = record.forward;
-    const e = forward.available ? forward.evaluation : null;
-    const list = [
-      ['Түүхэн шалгалт (spot өдрийн)', record.walk, 'walk'],
-      [sourceFull() + ' дээр шалгасан (туршилтын, дүгнэлтгүй)', record.transfer, 'transfer'],
-    ];
-    if (e) {
-      list.push(['Шууд бүртгэлийн дүгнэлт (' + fmtDate(e.evaluated_at) + ', ' + fmtCount(e.weeks) + ' долоо хоног)', e, 'evaluation']);
-    }
-    list.push([forward.available ? 'Шууд бүртгэл: хаалт дотор' : 'Шууд бүртгэл', forward, 'inside']);
-    if (forward.available) {
-      list.push(['Шууд бүртгэл: бүх хугацаанд дотор', forward, 'stayed']);
-    }
-    return list.map(function (item) {
-      const tr = el('tr');
-      tr.appendChild(dayConeHeadCell(item[0]));
-      if (item[2] !== 'evaluation' && !item[1].available) {
-        const why = cell('', pick(DAYCONE_WORDS.record, item[1].reason) || 'Бүртгэл одоогоор алга.');
-        why.colSpan = 2;
-        tr.appendChild(why);
-      } else {
-        tr.append(dayConeCell(item[1], '68', item[2]), dayConeCell(item[1], '95', item[2]));
-      }
-      return tr;
-    });
-  }
-
-  /* Rows that wait or could not be scored, named beside a count; '' when there is none. */
-  function dayConeOpenRows(part) {
-    const words = [];
-    if (part.pending > 0) {
-      words.push('хүлээгдэж буй ' + fmtCount(part.pending));
-    }
-    if (part.unscorable > 0) {
-      words.push('үнэлэх боломжгүй ' + fmtCount(part.unscorable));
-    }
-    return words.join(', ');
-  }
-
-  /* The lines under the record table: each record's period, that the four walks share one price history, and where the
-     forward log stands on its way to the one evaluation. */
-  function dayConeRecordLines(body, part, model) {
-    const lines = [];
-    const walk = model.record.walk;
-    const transfer = model.record.transfer;
-    const forward = model.record.forward;
-    if (walk.available) {
-      const made = body.record_file.generated_at;
-      lines.push('Түүхэн шалгалт: ' + dayConeRowDate(walk.since) + '–' + dayConeRowDate(walk.last) + ', ' + fmtCount(walk.blocks) + ' жил' +
-        (made === null ? '' : '; ' + fmtDateTime(made) + '-нд тооцсон') +
-        '. Дөрвөн цуваа нэг л үнийн түүхээс гарсан тул бие биеэ батлахгүй.');
-    }
-    if (transfer.available && transfer.since !== null) {
-      const left = dayConeOpenRows(transfer);
-      lines.push(sourceFull() + ' дээр шалгасан хугацаа: ' + fmtDate(transfer.since) + '–' +
-        (transfer.last === null ? DASH : fmtDate(transfer.last)) + (left ? '; ' + left : '') + '.');
-    }
-    if (!forward.available) {
-      return lines;
-    }
-    const open = dayConeOpenRows(forward);
-    // the server writes no forward row for a history without a band, so no next record is announced for it
-    lines.push((forward.since === null ? 'Шууд бүртгэл: мөр хараахан алга.' : 'Шууд бүртгэл: ' + fmtDateTime(forward.since) + '-ээс' +
-      (open ? '; ' + open : '') + '.') +
-      (model.available && part.next_origin !== null ? ' Дараагийн бичлэг: ' + dayConeWhen(part.next_origin) + '.' : ''));
-    if (forward.n_path < forward.n) {
-      lines.push('Лаа дутуу ' + fmtCount(forward.n - forward.n_path) + ' мөрийг «бүх хугацаанд дотор» гэсэн тоонд оруулаагүй.');
-    }
-    const e = forward.evaluation;
-    if (e) {
-      const waiting = dayConeOpenRows(e);
-      lines.push('Дүгнэлтийг ' + fmtDate(e.last_as_of) + ' хүртэл эхэлсэн ' + fmtCount(e.n) + ' үнэлэгдсэн мөрөөр нэг удаа гаргасан' +
-        (waiting ? ' (тэр үед ' + waiting + ')' : '') + '. ' + DAYCONE_WORDS.scope);
-    } else if (forward.gate_met) {
-      lines.push('Урьдчилан тогтоосон босгод хүрсэн (' + fmtCount(forward.n) + ' үнэлэгдсэн, ' + fmtCount(forward.blocks) +
-        ' долоо хоног): дүгнэлтийг сервер дараагийн шинэчлэлээр нэг удаа гаргана.');
-    } else {
-      lines.push('Шууд бүртгэлээс дүгнэлт хийхэд эрт: ' + fmtCount(forward.n) + ' / ' + fmtCount(part.gate.min_scored) + ' үнэлэгдсэн, ' +
-        fmtCount(forward.blocks) + ' / ' + fmtCount(part.gate.min_weeks) + ' долоо хоног. Босгод хүрэх хүртэл зөвхөн тоог харуулна.');
-    }
-    const others = forward.other_versions + forward.other_prereg;
-    if (others > 0) {
-      lines.push('Өөр хувилбар эсвэл өөр урьдчилсан бүртгэлийн ' + fmtCount(others) + ' мөр энд тоологдоогүй.');
-    }
-    return lines;
-  }
-
-  /*
-   * One upright bar for the end of each trading day: the 95% band faint, the 68% band strong, the median a tick across,
-   * and the anchor a dot at the start. Nothing joins them: what the price does in between is not known here. One hue, so
-   * neither side reads as a direction; the words beside the last bar, the note and the label carry the meaning. One
-   * height scale for every choice, from all the bands of the answer: turning a switch shows how much wider 5 days are
-   * than 1 and how much the band depends on the history.
-   */
-  function renderDayConePlot(host, body, model) {
-    const width = 360;
-    const top = 14;
-    const bottom = 168;
-    const half = 22; // half a day label
-    const bar = 20;
-    const labels = 88; // the words beside the last bar
-    const points = model.points;
-    const last = points.length - 1;
-    const end = model.end;
-    const day = function (p) {
-      return WEEKDAYS[shifted(p.time).getUTCDay()] + ' ' + fmtDay(p.time);
-    };
-    const ranges = function (p) {
-      return '68% ' + fmtPrice(p.p16) + '–' + fmtPrice(p.p84) + ', 95% ' + fmtPrice(p.p025) + '–' + fmtPrice(p.p975) + ', төв ' + fmtPrice(p.p50);
-    };
-    const svg = volconeSvg('svg', { viewBox: '0 0 ' + width + ' 206', role: 'img', focusable: 'false' });
-    svg.setAttribute('aria-label', 'Арилжааны өдөр бүрийн төгсгөлийн хүрээ, суурь үнэ ' + fmtPrice(body.anchor) + '. ' +
-      points.slice(1).map(function (p) { return day(p) + ': ' + ranges(p); }).join('. ') + '.');
-    let lo = body.anchor;
-    let hi = body.anchor;
-    for (const horizon of Object.keys(DAYCONE_HORIZONS)) {
-      for (const lookback of DAYCONE_LOOKBACKS) {
-        for (const p of body.horizons[horizon].models[lookback].points) { // [] without a band
-          lo = Math.min(lo, p.p025);
-          hi = Math.max(hi, p.p975);
-        }
-      }
-    }
-    const pad = (hi - lo) * 0.04 || body.anchor * 0.001;
-    lo -= pad;
-    hi += pad;
-    const step = Math.min(90, (width - 2 * half - bar / 2 - labels) / last);
-    const left = (width - (half + step * last + bar / 2 + labels)) / 2 + half;
-    const x = function (k) {
-      return left + step * k;
-    };
-    const y = function (price) {
-      return top + (bottom - top) * (hi - price) / (hi - lo);
-    };
-    const words = function (k, first, second) {
-      svg.appendChild(volconeSvg('text', { x: x(k).toFixed(1), y: 186, fill: COLOR.muted, 'font-size': 11, 'text-anchor': 'middle' }, first));
-      svg.appendChild(volconeSvg('text', { x: x(k).toFixed(1), y: 200, fill: COLOR.dim, 'font-size': 11, 'text-anchor': 'middle' }, second));
-    };
-    svg.appendChild(volconeSvg('circle', { cx: x(0).toFixed(1), cy: y(body.anchor).toFixed(1), r: 4, fill: COLOR.accent }));
-    svg.appendChild(volconeSvg('text', {
-      x: x(0).toFixed(1), y: (y(body.anchor) - 9).toFixed(1), fill: COLOR.muted, 'font-size': 11, 'text-anchor': 'middle',
-    }, fmtPrice(body.anchor)));
-    words(0, 'Суурь', fmtDay(points[0].time));
-    for (let k = 1; k <= last; k += 1) {
-      const p = points[k];
-      const group = volconeSvg('g', { 'data-step': k, 'aria-hidden': 'true' }); // the picture's label has these words already
-      group.appendChild(volconeSvg('title', {}, day(p) + ': ' + ranges(p)));
-      for (const band of [['95', '0.22'], ['68', '0.55']]) {
-        const high = y(p[VOLCONE_BANDS[band[0]][1]]);
-        const rect = volconeSvg('rect', {
-          x: (x(k) - bar / 2).toFixed(1), y: high.toFixed(1), width: bar, height: Math.max(1, y(p[VOLCONE_BANDS[band[0]][0]]) - high).toFixed(1),
-          fill: COLOR.accent, 'fill-opacity': band[1], 'data-band': band[0],
-        });
-        if (band[0] === '95') { // its ends must be seen: the faint fill alone is lost on the page's glass
-          rect.setAttribute('stroke', COLOR.accent);
-          rect.setAttribute('stroke-width', '1');
-        }
-        group.appendChild(rect);
-      }
-      group.appendChild(volconeSvg('line', {
-        x1: (x(k) - bar / 2 - 3).toFixed(1), y1: y(p.p50).toFixed(1), x2: (x(k) + bar / 2 + 3).toFixed(1), y2: y(p.p50).toFixed(1),
-        stroke: COLOR.zone, 'stroke-width': 2, 'data-band': 'p50',
-      }));
-      svg.appendChild(group);
-      words(k, WEEKDAYS[shifted(p.time).getUTCDay()], fmtDay(p.time));
-    }
-    // The words beside the last bar, top to bottom, pushed apart where its edges are close and kept inside the picture.
-    const names = [['p975', '95% ↑ '], ['p84', '68% ↑ '], ['p50', 'Төв '], ['p16', '68% ↓ '], ['p025', '95% ↓ ']];
-    const ys = names.map(function (name) { return y(end[name[0]]) + 4; });
-    for (let i = 1; i < ys.length; i += 1) {
-      ys[i] = Math.max(ys[i], ys[i - 1] + 13);
-    }
-    for (let i = ys.length - 1, floor = bottom + 4; i >= 0; i -= 1, floor -= 13) {
-      ys[i] = Math.min(ys[i], floor);
-    }
-    names.forEach(function (name, i) {
-      svg.appendChild(volconeSvg('text', {
-        x: (x(last) + bar / 2 + 7).toFixed(1), y: ys[i].toFixed(1), fill: COLOR.muted, 'font-size': 11, 'data-label': name[0],
-      }, name[1] + fmtPrice(end[name[0]])));
-    });
-    host.replaceChildren(svg);
-  }
-
-  function dayConeClear(id) {
-    $(id).replaceChildren();
-  }
-
-  /* The band part: the plot, both bands' edges at the horizon's end with their distance from the anchor, the median, and
-     where every number comes from. */
-  function renderDayConeBand(body, part, model) {
-    renderDayConePlot($('volcone-daily-plot'), body, model);
-    $('volcone-daily-edges').replaceChildren.apply($('volcone-daily-edges'), Object.keys(VOLCONE_BANDS).map(function (band) {
-      const tr = el('tr');
-      tr.appendChild(dayConeHeadCell(band + '%'));
-      for (const edge of VOLCONE_BANDS[band].slice(0, 2)) {
-        tr.appendChild(cell('num', dayConePrice(model.end[edge], body.anchor)));
-      }
-      return tr;
-    }));
-    setText($('volcone-daily-median'), 'Төв (медиан) ' + dayConePrice(model.end.p50, body.anchor) + ': түүхэн өөрчлөлтүүдийн дунд утга, таамаг биш.');
-    const file = body.data;
-    $('volcone-daily-lines').replaceChildren(
-      el('p', 'panel-note', 'Түүх: ' + (pick(DAYCONE_WORDS.source, file.source) || file.source) + ', ' + file.symbol + ' spot, өдрийн хаалт, ' +
-        dayConeDate(model.first_date) + ' – ' + dayConeDate(model.last_date) + '. Суурь үнэ: ' + sourceFull() + ' M15 хаалт ' +
-        dayConeWhen(body.as_of) + ' · ' + fmtPrice(body.anchor) + '. Төгсөх: ' + dayConeWhen(part.end_time) + ' ' + tzText() + '.'),
-      el('p', 'panel-note', fmtCount(model.samples) + ' түүхэн өөрчлөлт · давхцахгүй ' + fmtCount(model.separate) + ' үе (бие даасан гэсэн үг биш).')
-    );
-  }
-
-  /* The record part: the table, its lines, and the walk's counts by year in a fold. */
-  function renderDayConeRecord(body, part, model) {
-    const walk = model.record.walk;
-    $('volcone-daily-rows').replaceChildren.apply($('volcone-daily-rows'), dayConeRecordRows(model.record));
-    $('volcone-daily-record-lines').replaceChildren.apply($('volcone-daily-record-lines'),
-      dayConeRecordLines(body, part, model).map(function (line) { return el('p', 'panel-note', line); }));
-    show($('volcone-daily-years'), walk.available);
-    const years = walk.available ? Object.keys(walk.by_year).sort().reverse() : [];
-    $('volcone-daily-year-rows').replaceChildren.apply($('volcone-daily-year-rows'), years.map(function (year) {
-      const tr = el('tr');
-      const row = walk.by_year[year];
-      tr.append(dayConeHeadCell(year), cell('num', volconeCount(row.inside68, row.n)), cell('num', volconeCount(row.inside95, row.n)));
-      return tr;
-    }));
-  }
-
-  /*
-   * The card from dayCone.job. Redrawn only when what it says has changed (the time of the last good answer, and the day
-   * it is read on, count only while a failure shows them: from the next day on that time carries its date). A drawing
-   * that broke off is tried again. The regions that take the keyboard and the fold stay the same nodes; only their rows
-   * are replaced.
-   */
-  function renderDayCone() {
-    const note = $('volcone-daily-note');
-    if (!note) {
-      return;
-    }
-    const job = dayCone.job;
-    const data = job.data;
-    const key = JSON.stringify([data, job.error, job.error ? [job.okServer, dayIndex(estimatedNow())] : null, dayCone.horizon,
-      dayCone.lookback, state.offset, state.source.name, state.source.symbol]);
-    if (key === dayCone.key) {
-      return;
-    }
-    dayCone.key = '';
-    for (const pair of [['volcone-daily-horizon', 'data-horizon', dayCone.horizon], ['volcone-daily-lookback', 'data-lookback', dayCone.lookback]]) {
-      const group = $(pair[0]);
-      if (group) {
-        for (const button of group.querySelectorAll('[' + pair[1] + ']')) {
-          button.setAttribute('aria-pressed', String(button.getAttribute(pair[1]) === pair[2]));
-        }
-      }
-    }
-    // Nothing of an answer of another feed is drawn.
-    const held = data && data.feed.source === state.source.name && data.feed.symbol === state.source.symbol ? data : null;
-    const part = held ? held.horizons[dayCone.horizon] : null;
-    const model = part ? part.models[dayCone.lookback] : null;
-    const file = held ? held.data : null;
-    // Without the key of the frozen pre-registration there is nothing to draw but words, and so nothing to choose.
-    const keyed = Boolean(held) && held.prereg.sha256 !== null;
-    show($('volcone-daily-controls'), keyed);
-    setText($('volcone-daily-sub'), keyed && dayCone.lookback === '10y' ? 'Урт хугацаа (spot өдрийн, сүүлийн 10 жил)'
-      : 'Урт хугацаа (spot өдрийн' + (file && file.first_year !== null ? ', ' + file.first_year + ' оноос' : '') + ')');
-    $('volcone-daily-body').classList.toggle('is-stale', Boolean(held && (job.error || held.status === 'stale')));
-    const nodes = [];
-    if (!held) {
-      nodes.push(job.error ? panelErrorNode(job, 'Урт хугацааны хүрээг авч чадсангүй.')
-        : el('div', 'empty', data ? 'Эх үүсвэр солигдсон: шинэ эх үүсвэрийн хүрээг хүлээж байна.' : 'Ачаалж байна'));
-    } else {
-      if (job.error) {
-        nodes.push(staleNode(job, 'Урт хугацааны хүрээ шинэчлэгдсэнгүй.'));
-      }
-      if (held.status === 'stale') {
-        nodes.push(el('p', 'tone-warn', dayConeState(held)));
-      } else if (held.status !== 'ready') {
-        nodes.push(el('div', 'empty', dayConeState(held)));
-      }
-      if (part.end_time !== null && !model.available) {
-        nodes.push(el('p', 'tone-warn', dayConeModelWords(model)));
-      }
-      if (file.old && held.reason !== 'file_expired') { // that sentence asks for the new file already
-        nodes.push(el('p', 'tone-warn', 'Өдрийн түүхийн файл ' + (file.age_days === null ? '' : fmtCount(file.age_days) + ' өдөр ') +
-          'хуучин: дахин татаж оруулах цаг болсон.'));
-      }
-    }
-    note.replaceChildren.apply(note, nodes);
-    show(note, nodes.length > 0);
-    // A part that is put away is emptied too: no number of an earlier answer stays in the page.
-    const band = keyed && model.available;
-    if (band) {
-      renderDayConeBand(held, part, model);
-    } else {
-      ['volcone-daily-plot', 'volcone-daily-edges', 'volcone-daily-median', 'volcone-daily-lines'].forEach(dayConeClear);
-    }
-    show($('volcone-daily-band'), band);
-    if (keyed) {
-      renderDayConeRecord(held, part, model);
-    } else {
-      ['volcone-daily-rows', 'volcone-daily-record-lines', 'volcone-daily-year-rows'].forEach(dayConeClear);
-    }
-    show($('volcone-daily-record'), keyed);
-    dayCone.key = key; // only now: a drawing that threw is not taken for done
-  }
-
-  /* From panelTick: one answer for every choice, while «Шууд самбар» shows and the feed is known; every DAYCONE_EVERY_MS
-     (and after an M15 close), at once when the answer held is of another feed. */
-  function pollDayCone() {
-    safe(renderDayCone);
-    const job = dayCone.job;
-    if (state.leaving || !screenShown('live') || !state.source.name) {
-      return;
-    }
-    const want = state.source.name + '|' + state.source.symbol;
-    if (job.busy && job.want === want) {
-      return; // the answer for this feed is on its way
-    }
-    const moved = job.busy || (job.data !== null && job.data.feed.source + '|' + job.data.feed.symbol !== want);
-    if (moved ? job.retryAt && Date.now() < job.retryAt : !panelDue(job, DAYCONE_EVERY_MS)) {
-      return;
-    }
-    job.want = want;
-    runPanelJob(job, '/api/vol-cone-daily', function (body) {
-      job.data = readDayCone(body);
-    }).then(renderDayCone);
-  }
-
-  function chooseDayConeHorizon(name) {
-    if (!pick(DAYCONE_HORIZONS, name)) {
-      return;
-    }
-    dayCone.horizon = name;
-    writeStore(DAYCONE_STORE.horizon, name);
-    safe(renderDayCone);
-  }
-
-  function chooseDayConeLookback(name) {
-    if (DAYCONE_LOOKBACKS.indexOf(name) === -1) {
-      return;
-    }
-    dayCone.lookback = name;
-    writeStore(DAYCONE_STORE.lookback, name);
-    safe(renderDayCone);
-  }
-
-  // ----- «Хэлбэлзлийн хүрээ» (GET /api/vol-cone, docs/WEB.md "The volatility cone")
-
-  /*
-   * A cone of the feed's own closed M15 closes for 4 h, 24 h and 7 days, under three lookbacks, built only from windows
-   * that started in the same market state as the cone (open, or closed over a weekend or a holiday). It is always shown
-   * beside how often the price really closed inside it: the back-test record (exploratory) and the forward log (written
-   * before the outcome, settled once), each per market state and never pooled. A view only: it never feeds the signal
-   * rule, a card, a notification or the chart. The page types no coverage figure: every count is the server's, and a
-   * rate is worked out from them only from VOLCONE_MIN_PCT_N rows on. The horizon is asked for at once; the lookback
-   * switches inside the answer already held (every lookback comes in one answer).
-   */
-  const VOLCONE_HORIZONS = ['4h', '24h', '7d'];
-  const VOLCONE_LOOKBACKS = ['3m', '1y', 'long'];
-  const VOLCONE_STATES = ['open', 'closed'];
-  const VOLCONE_STATUSES = ['ready', 'stale', 'warming_up', 'unavailable'];
-  const VOLCONE_STORE = { horizon: 'tradepilot.volcone.horizon', lookback: 'tradepilot.volcone.lookback' };
-  const VOLCONE_EVERY_MS = 60000;
-  const VOLCONE_MIN_PCT_N = 20; // below this many rows a rate is not shown, only the counts
-  // horizon_seconds of each horizon (core/volcone.py HORIZONS: 16 x 15 min, 24 x 1 h, 28 x 6 h).
-  const VOLCONE_SPAN = { '4h': 14400, '24h': 86400, '7d': 604800 };
-  const VOLCONE_PRICES = ['p025', 'p16', 'p50', 'p84', 'p975'];
-  // The two bands by name (core/volcone.py BANDS), their edges and the nominal share a frozen verdict is read against.
-  const VOLCONE_BANDS = { '68': ['p16', 'p84', 0.68], '95': ['p025', 'p975', 0.95] };
-  const VOLCONE_WORDS = {
-    horizon: { '4h': '4 цагийн', '24h': '24 цагийн', '7d': '7 хоногийн' },
-    state: { open: 'Зах зээлийн төлөв: нээлттэй.', closed: 'Зах зээлийн төлөв: хаалттай (амралтын өдөр, баяр).' },
-    stateWord: { open: 'нээлттэй', closed: 'хаалттай' },
-    verdict: { ok: 'нэрлэсэн хувиас ялгаа илрээгүй', narrow: 'хүрээ нарийн гарсан', wide: 'хүрээ өргөн гарсан' },
-    // Why a record is not shown (record.<state>.backtest / .forward "reason"): words, never a number.
-    record: {
-      no_record: 'Түүхэн шалгалтын бүртгэл алга.',
-      invalid_record: 'Түүхэн шалгалтын бүртгэлийг уншиж чадсангүй.',
-      other_feed: 'Түүхэн шалгалтын бүртгэл өөр эх үүсвэр эсвэл өөр загварынх: ашиглаагүй.',
-      other_model: 'Түүхэн шалгалтын бүртгэл өөр эх үүсвэр эсвэл өөр загварынх: ашиглаагүй.',
-      not_measured: 'Энэ загварыг түүхэн шалгалтад хэмжээгүй.',
-      no_prereg: 'Шууд бүртгэл эхлээгүй.',
-      prereg_changed: 'Урьдчилсан бүртгэлийн файл өөрчлөгдсөн: шууд бүртгэл зогссон.',
-      log_unavailable: 'Шууд бүртгэлийг уншиж чадсангүй.',
-    },
-    fill: {
-      capped: 'Өнөөдрийн татах хязгаарт хүрсэн: маргааш үргэлжилнэ.',
-      // "paused" follows a refused call and a failed one alike (no answer, an unreadable answer): neutral words
-      paused: 'Хуучин лааг татах сүүлийн оролдлого амжилтгүй болсон: дараа дахин оролдоно.',
-      unsupported: 'Энэ эх үүсвэр хуучин лааг өгдөггүй: түүх зөвхөн сервер ажиллах үед хуримтлагдана.',
-    },
-    // Why the server has no cone (status "unavailable") or serves an old one (status "stale").
-    down: {
-      feed_down: 'Ханшийн урсгал тасарсан.',
-      failed: 'Сервер хүрээг тооцоолж чадсангүй.',
-      feed_late: 'Ханшийн урсгал хоцорч байна.',
-      feed_not_running: 'Шууд урсгал ажиллахгүй байна.',
-      old_candle: 'Сүүлийн M15 лаа хуучирсан.',
-    },
-  };
-  const volcone = {
-    horizon: storedChoice(VOLCONE_STORE.horizon, VOLCONE_HORIZONS, '4h'),
-    lookback: storedChoice(VOLCONE_STORE.lookback, VOLCONE_LOOKBACKS, '3m'),
-    key: '',
-    // want: the horizon and feed of the request on its way (pollVolCone), so a choice is asked for once.
-    job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0, fail: 0, okServer: null, want: '' },
-  };
-
-  function volconeInt(value) {
-    return Number.isSafeInteger(value) && value >= 0;
-  }
-
-  /* A bootstrap interval [lo, hi] of a share (both in [0, 1], lo <= hi), or null where the server gave none. */
-  function volconeIntervalOk(pair) {
-    return pair === null || pair === undefined || (Array.isArray(pair) && pair.length === 2 && isNum(pair[0]) &&
-      isNum(pair[1]) && pair[0] >= 0 && pair[0] <= pair[1] && pair[1] <= 1);
-  }
-
-  /* {n, inside68, inside95} of one part of a record (an origin hour, the explored period). */
-  function volconeHitsOk(part) {
-    return Boolean(part) && typeof part === 'object' && volconeInt(part.n) && volconeInt(part.inside68) &&
-      volconeInt(part.inside95) && part.inside68 <= part.inside95 && part.inside95 <= part.n;
-  }
-
-  /* One series' counts, by core.volcone.check_record's rules: inside 68 <= inside 95 <= n, stayed 68 <= stayed 95 <=
-     the complete paths <= n, and nothing stayed inside that did not also close inside. */
-  function volconeTallyOk(t) {
-    const counts = ['n', 'inside68', 'inside95', 'n_path', 'stayed68', 'stayed95'];
-    if (!counts.every(function (key) { return volconeInt(t[key]); })) {
-      return false;
-    }
-    if (!(t.inside68 <= t.inside95 && t.inside95 <= t.n && t.stayed68 <= t.stayed95 && t.stayed95 <= t.n_path &&
-        t.n_path <= t.n && t.stayed68 <= t.inside68 && t.stayed95 <= t.inside95)) {
-      return false;
-    }
-    for (const key of ['rows', 'pending', 'unscorable', 'weeks', 'other_versions', 'other_prereg']) {
-      if (t[key] !== undefined && !volconeInt(t[key])) {
-        return false;
-      }
-    }
-    if (!volconeIntervalOk(t.interval68) || !volconeIntervalOk(t.interval95)) {
-      return false;
-    }
-    if (t.explored !== undefined && t.explored !== null && !volconeHitsOk(t.explored)) {
-      return false;
-    }
-    const hours = t.by_origin_hour;
-    if (hours !== undefined && hours !== null) {
-      if (typeof hours !== 'object' || Array.isArray(hours)) {
-        return false;
-      }
-      for (const hour of Object.keys(hours)) {
-        if (!/^(?:[01][0-9]|2[0-3])$/.test(hour) || !volconeHitsOk(hours[hour])) {
-          return false;
-        }
-      }
-    }
-    return true;
-  }
-
-  /* A frozen evaluation: its date, n, weeks, the hours it rests on and both intervals, each verdict the one its
-     interval gives (core.volcone.band_verdict). Without them no verdict word is shown. */
-  function volconeEvaluationOk(e) {
-    if (e === null || e === undefined) {
-      return true;
-    }
-    if (typeof e !== 'object' || !isNum(e.evaluated_at) || !volconeHitsOk(e) || !volconeInt(e.weeks) || e.weeks <= 0) {
-      return false;
-    }
-    const hours = e.hours;
-    if (!hours || typeof hours !== 'object' || Array.isArray(hours) || !Object.keys(hours).length ||
-        !Object.keys(hours).every(function (hour) { return /^(?:[01][0-9]|2[0-3])$/.test(hour) && volconeInt(hours[hour]); })) {
-      return false;
-    }
-    return Object.keys(VOLCONE_BANDS).every(function (band) {
-      const pair = e['interval' + band];
-      const nominal = VOLCONE_BANDS[band][2];
-      if (!Array.isArray(pair) || !volconeIntervalOk(pair)) {
-        return false;
-      }
-      const verdict = pair[1] < nominal ? 'narrow' : pair[0] > nominal ? 'wide' : 'ok';
-      return e['verdict' + band] === verdict;
-    });
-  }
-
-  /* model.record: per market state, the back-test and the forward record, each available with its counts or not
-     with a reason. A record the server did not send is said so in words (volconeRecordCell). */
-  function volconeRecordOk(record) {
-    if (record === undefined || record === null) {
-      return true;
-    }
-    if (typeof record !== 'object') {
-      return false;
-    }
-    return VOLCONE_STATES.every(function (name) {
-      const pair = record[name];
-      if (!pair || typeof pair !== 'object') {
-        return false;
-      }
-      return ['backtest', 'forward'].every(function (kind) {
-        const r = pair[kind];
-        if (!r || typeof r !== 'object' || typeof r.available !== 'boolean') {
-          return false;
-        }
-        if (!r.available) {
-          return typeof r.reason === 'string' && r.reason !== '';
-        }
-        return volconeTallyOk(r) && (kind === 'backtest' || volconeEvaluationOk(r.evaluation));
-      });
-    });
-  }
-
-  /* An available model's points: steps + 1 of them, step k at as_of + k * step_seconds, five prices above 0 in order,
-     all equal to the anchor at step 0, and "end" equal to the last point. */
-  function volconePointsOk(body, model) {
-    const points = model.points;
-    if (!Array.isArray(points) || points.length !== body.steps + 1) {
-      return false;
-    }
-    for (let k = 0; k < points.length; k += 1) {
-      const p = points[k];
-      if (!p || typeof p !== 'object' || p.step !== k || p.time !== body.as_of + k * body.step_seconds) {
-        return false;
-      }
-      for (let i = 0; i < VOLCONE_PRICES.length; i += 1) {
-        const value = p[VOLCONE_PRICES[i]];
-        if (!isNum(value) || value <= 0 || (i > 0 && value < p[VOLCONE_PRICES[i - 1]]) || (k === 0 && value !== body.anchor)) {
-          return false;
-        }
-      }
-    }
-    const last = points[points.length - 1];
-    return Boolean(model.end) && typeof model.end === 'object' && VOLCONE_PRICES.every(function (key) {
-      return model.end[key] === last[key];
-    });
-  }
-
-  /* A GET /api/vol-cone answer checked before anything is drawn from it; anything else throws (a failure, never empty). */
-  function readVolCone(body, horizon) {
-    const refuse = function (why) {
-      throw new Error('vol cone: ' + why);
-    };
-    if (!body || typeof body !== 'object' || !body.feed || typeof body.feed !== 'object') {
-      refuse('not the expected answer');
-    }
-    if (body.feed.source !== state.source.name || body.feed.symbol !== state.source.symbol || body.feed.timeframe !== 'M15') {
-      refuse('another feed');
-    }
-    if (VOLCONE_HORIZONS.indexOf(horizon) === -1 || body.horizon !== horizon) {
-      refuse('another horizon');
-    }
-    if (VOLCONE_STATUSES.indexOf(body.status) === -1) {
-      refuse('unknown status');
-    }
-    const models = body.models;
-    if (!models || typeof models !== 'object' || Array.isArray(models) || Object.keys(models).length !== VOLCONE_LOOKBACKS.length ||
-        !VOLCONE_LOOKBACKS.every(function (name) {
-          return Object.prototype.hasOwnProperty.call(models, name) && Boolean(models[name]) && typeof models[name] === 'object';
-        })) {
-      refuse('not the three lookbacks');
-    }
-    const gate = body.gate;
-    if (!gate || typeof gate !== 'object' || !Number.isSafeInteger(gate.min_scored) || gate.min_scored <= 0 ||
-        !Number.isSafeInteger(gate.min_weeks) || gate.min_weeks <= 0) {
-      refuse('no reading rule');
-    }
-    const live = body.status === 'ready' || body.status === 'stale';
-    if (live && (!Number.isSafeInteger(body.as_of) || body.as_of <= 0 || body.as_of % 900 !== 0 || !isNum(body.anchor) ||
-        body.anchor <= 0 || body.horizon_seconds !== VOLCONE_SPAN[horizon] || !Number.isSafeInteger(body.steps) ||
-        body.steps <= 0 || !Number.isSafeInteger(body.step_seconds) || body.steps * body.step_seconds !== body.horizon_seconds ||
-        body.end_time !== body.as_of + body.horizon_seconds || VOLCONE_STATES.indexOf(body.state) === -1)) {
-      refuse('incomplete cone');
-    }
-    for (const name of VOLCONE_LOOKBACKS) {
-      const model = models[name];
-      if (typeof model.available !== 'boolean') {
-        refuse(name + ': no availability');
-      }
-      if (model.available) {
-        if (!live || model.state !== body.state || !volconePointsOk(body, model) || !Number.isSafeInteger(model.independent) ||
-            model.independent <= 0 || typeof model.tail_weak !== 'boolean' || !volconeInt(model.samples)) {
-          refuse(name + ': incomplete model');
-        }
-      } else if (typeof model.reason !== 'string' || !model.reason || !Array.isArray(model.points) || model.points.length !== 0) {
-        refuse(name + ': unavailable without a reason');
-      }
-      if (!volconeRecordOk(model.record)) {
-        refuse(name + ': record');
-      }
-    }
-    return body;
-  }
-
-  /* «{hit} / {n} ({pct}%)»: hits over scored rows; under VOLCONE_MIN_PCT_N rows the counts only. */
-  function volconeCount(hit, n) {
-    if (n === 0) {
-      return '0 үнэлэгдсэн';
-    }
-    const counts = fmtCount(hit) + ' / ' + fmtCount(n);
-    if (n < VOLCONE_MIN_PCT_N) {
-      return counts + ' · цөөн тул хувь тооцоогүй';
-    }
-    return counts + ' (' + (100 * hit / n).toFixed(1) + '%)';
-  }
-
-  function volconeDate(seconds) {
-    return isNum(seconds) ? fmtDate(seconds) : DASH;
-  }
-
-  function volconeRecordWords(reason) {
-    return pick(VOLCONE_WORDS.record, reason) || 'Бүртгэл одоогоор алга.';
-  }
-
-  /*
-   * One cell of the record table: the back-test or the forward record of one market state, band '68' or '95', kind
-   * 'inside' (closed inside) or 'stayed' (stayed inside the whole time). A record that is not available says why in
-   * words, never a number; closed inside carries its bootstrap interval or says there is none yet; the pending and
-   * unscorable rows are named beside.
-   */
-  function volconeRecordCell(record, band, kind) {
-    if (!record || typeof record !== 'object') {
-      return 'Бүртгэлийн мэдээлэл ирээгүй.';
-    }
-    if (!record.available) {
-      return volconeRecordWords(record.reason);
-    }
-    const parts = [volconeCount(record[kind + band], kind === 'stayed' ? record.n_path : record.n)];
-    if (kind === 'inside') {
-      const pair = record['interval' + band];
-      parts.push(Array.isArray(pair)
-        ? 'бутстрап завсар ' + (pair[0] * 100).toFixed(1) + '–' + (pair[1] * 100).toFixed(1) + '%'
-        : 'завсар тооцоогүй · n = ' + fmtCount(record.n));
-    }
-    if (volconeInt(record.pending) && record.pending > 0) {
-      parts.push('хүлээгдэж буй ' + fmtCount(record.pending));
-    }
-    if (volconeInt(record.unscorable) && record.unscorable > 0) {
-      parts.push('үнэлэх боломжгүй ' + fmtCount(record.unscorable));
-    }
-    return parts.join(' · ');
-  }
-
-  /* Where the history fill stands (history.fill): '' while it is idle. */
-  function volconeFillLine(history) {
-    const fill = history && history.fill && typeof history.fill === 'object' ? history.fill : null;
-    if (!fill) {
-      return '';
-    }
-    const parts = [];
-    if (fill.state === 'filling') {
-      parts.push('Хуучин лааг татаж байна: одоогоор ' + (isNum(history.span_days) ? history.span_days.toFixed(1) : DASH) + ' өдөр.');
-    } else if (pick(VOLCONE_WORDS.fill, fill.state)) {
-      parts.push(VOLCONE_WORDS.fill[fill.state]);
-    }
-    if (fill.exhausted === true) {
-      parts.push('Эх үүсвэрт үүнээс өмнөх лаа алга.');
-    }
-    return parts.join(' ');
-  }
-
-  /* «Түүх хүрэлцэхгүй: …»: why a lookback has no cone, with the history held and where its fill stands. */
-  function volconeReason(model, data) {
-    const history = data && data.history && typeof data.history === 'object' ? data.history : {};
-    const count = function (value) {
-      return volconeInt(value) ? fmtCount(value) : DASH;
-    };
-    let text;
-    if (model.reason === 'history_too_short') {
-      text = 'Түүх хүрэлцэхгүй: энэ загварт ' + (isNum(model.need_days) ? fmtCount(model.need_days) : DASH) +
-        ' өдрийн түүх хэрэгтэй, энэ эх үүсвэрт ' + (isNum(model.have_days) ? model.have_days.toFixed(1) : DASH) +
-        ' өдрийнх бий (' + volconeDate(history.first_time) + '-ээс эхэлсэн).';
-    } else if (model.reason === 'too_few_independent') {
-      text = 'Түүх хүрэлцэхгүй: энэ түүхэнд ' + (pick(VOLCONE_WORDS.horizon, data.horizon) || DASH) + ' давхцахгүй ' +
-        count(model.independent) + ' үе л багтана (' + count(model.need) + ' хэрэгтэй). Урт загвар сонгоно уу.';
-    } else if (model.reason === 'history_holes') {
-      text = 'Түүх хүрэлцэхгүй: энэ хугацааны лааны ' +
-        (isNum(model.missing_open_share) ? (model.missing_open_share * 100).toFixed(1) : DASH) + '% нь дутуу.';
-    } else if (model.reason === 'too_few_samples') {
-      text = 'Түүх хүрэлцэхгүй: зах зээлийн энэ төлөвт ' + count(model.samples) + ' жишээ (' + count(model.need) + ' хэрэгтэй).';
-    } else if (model.reason === 'invalid_history') {
-      text = 'Лааны өгөгдөл бүрэн бус байна.';
-    } else if (model.reason === 'no_candles') {
-      text = 'Эх үүсвэрийн M15 лаа одоогоор алга.';
-    } else if (model.reason === 'stale') {
-      text = 'Сүүлийн M15 лаа хоцорсон тул энэ загварыг тооцоогүй.';
-    } else {
-      text = 'Энэ загвар одоогоор бэлэн биш.';
-    }
-    if (isNum(history.first_time) && isNum(history.last_time)) {
-      text += ' Хадгалсан түүх: ' + volconeDate(history.first_time) + '–' + volconeDate(history.last_time) +
-        (isNum(history.span_days) ? ' (' + history.span_days.toFixed(1) + ' өдөр)' : '') + '.';
-    }
-    const fill = volconeFillLine(history);
-    return fill ? text + ' ' + fill : text;
-  }
-
-  function volconeSvg(tag, attrs, text) {
-    const node = document.createElementNS(SVG_NS, tag);
-    for (const name of Object.keys(attrs)) {
-      node.setAttribute(name, String(attrs[name]));
-    }
-    if (text !== undefined) {
-      node.textContent = text;
-    }
-    return node;
-  }
-
-  /*
-   * One distribution in two halves: the 95% and 68% bands above the median filled with the up colour, below it with
-   * the down colour, the median dashed, the anchor a dot. Words carry the meaning beside the colours: the right-edge
-   * labels with their arrows and «Төв», the halves' captions, and the label read by a screen reader.
-   */
-  function renderVolConePlot(host, data, model) {
-    const left = 8;
-    const right = 392;
-    const top = 10;
-    const bottom = 158;
-    const points = model.points;
-    const end = model.end;
-    const svg = volconeSvg('svg', { viewBox: '0 0 540 190', role: 'img', focusable: 'false' });
-    svg.setAttribute('aria-label', (pick(VOLCONE_WORDS.horizon, data.horizon) || '') + ' хүрээ: 68% ' + fmtPrice(end.p16) + '–' +
-      fmtPrice(end.p84) + ', 95% ' + fmtPrice(end.p025) + '–' + fmtPrice(end.p975) + ', төв ' + fmtPrice(end.p50));
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (const p of points) {
-      lo = Math.min(lo, p.p025);
-      hi = Math.max(hi, p.p975);
-    }
-    const pad = (hi - lo) * 0.06 || data.anchor * 0.001;
-    lo -= pad;
-    hi += pad;
-    const last = points.length - 1;
-    const x = function (k) {
-      return left + (right - left) * k / last;
-    };
-    const y = function (price) {
-      return top + (bottom - top) * (hi - price) / (hi - lo);
-    };
-    svg.appendChild(volconeSvg('line', { x1: left, y1: bottom, x2: right, y2: bottom, stroke: COLOR.border }));
-    const bands = [['p84', 'p975', COLOR.up, '0.14'], ['p50', 'p84', COLOR.up, '0.30'], ['p16', 'p50', COLOR.down, '0.30'],
-      ['p025', 'p16', COLOR.down, '0.14']];
-    for (const band of bands) {
-      const upper = points.map(function (p, k) { return x(k).toFixed(1) + ',' + y(p[band[1]]).toFixed(1); });
-      const lower = points.map(function (p, k) { return x(k).toFixed(1) + ',' + y(p[band[0]]).toFixed(1); }).reverse();
-      svg.appendChild(volconeSvg('polygon', {
-        points: upper.concat(lower).join(' '), fill: band[2], 'fill-opacity': band[3], 'data-band': band[0] + '-' + band[1],
-      }));
-    }
-    svg.appendChild(volconeSvg('polyline', {
-      points: points.map(function (p, k) { return x(k).toFixed(1) + ',' + y(p.p50).toFixed(1); }).join(' '),
-      fill: 'none', stroke: COLOR.muted, 'stroke-width': 1.5, 'stroke-dasharray': '5 4', 'data-band': 'p50',
-    }));
-    svg.appendChild(volconeSvg('circle', { cx: x(0), cy: y(data.anchor).toFixed(1), r: 3.5, fill: COLOR.accent }));
-    // The halves' captions, inside them three quarters of the way along.
-    const at = Math.round(last * 0.75);
-    const mid = points[at];
-    svg.appendChild(volconeSvg('text', {
-      x: x(at).toFixed(1), y: (y((mid.p84 + mid.p975) * 0.5) + 4).toFixed(1), fill: COLOR.dim, 'font-size': 11, 'text-anchor': 'middle',
-    }, '↑ өсөх тал'));
-    svg.appendChild(volconeSvg('text', {
-      x: x(at).toFixed(1), y: (y((mid.p025 + mid.p16) * 0.5) + 4).toFixed(1), fill: COLOR.dim, 'font-size': 11, 'text-anchor': 'middle',
-    }, '↓ буурах тал'));
-    // The right-edge labels, top to bottom, pushed apart where the bands are close.
-    const labels = [['p975', '95% ↑ '], ['p84', '68% ↑ '], ['p50', 'Төв '], ['p16', '68% ↓ '], ['p025', '95% ↓ ']];
-    const ys = labels.map(function (label) { return y(end[label[0]]) + 4; });
-    for (let i = 1; i < ys.length; i += 1) {
-      ys[i] = Math.max(ys[i], ys[i - 1] + 13);
-    }
-    const overflow = ys[ys.length - 1] - (bottom + 4);
-    for (let i = 0; i < ys.length; i += 1) {
-      ys[i] = Math.max(12, ys[i] - Math.max(0, overflow));
-    }
-    labels.forEach(function (label, i) {
-      svg.appendChild(volconeSvg('text', {
-        x: right + 8, y: ys[i].toFixed(1), fill: COLOR.muted, 'font-size': 11, 'data-label': label[0],
-      }, label[1] + fmtPrice(end[label[0]])));
-    });
-    // The time axis: start, middle and end.
-    const half = Math.floor(last * 0.5);
-    [[0, 'start'], [half, 'middle'], [last, 'end']].forEach(function (tick) {
-      svg.appendChild(volconeSvg('text', {
-        x: x(tick[0]).toFixed(1), y: 182, fill: COLOR.dim, 'font-size': 11, 'text-anchor': tick[1],
-      }, fmtStamp(points[tick[0]].time, data.as_of)));
-    });
-    host.replaceChildren(svg);
-  }
-
-  /* The 4 h cone only: the served state's record by origin hour (UTC hours, shown in the display zone). */
-  function renderVolConeHours(host, record) {
-    const part = function (r) {
-      return r && r.available && r.by_origin_hour && typeof r.by_origin_hour === 'object' ? r.by_origin_hour : {};
-    };
-    const back = part(record && record.backtest);
-    const forward = part(record && record.forward);
-    const hours = Object.keys(back).concat(Object.keys(forward)).filter(function (hour, i, list) {
-      return list.indexOf(hour) === i;
-    });
-    if (!hours.length) {
-      host.replaceChildren();
-      return;
-    }
-    const clock = function (hour) {
-      return fmtClock(Number(hour) * 3600);
-    };
-    hours.sort(function (a, b) {
-      return clock(a) < clock(b) ? -1 : clock(a) > clock(b) ? 1 : 0;
-    });
-    const table = el('table', 'table volcone-table');
-    const thead = el('thead');
-    const hr = el('tr');
-    hr.append(
-      gradeHeadCell('Эхэлсэн цаг (' + zoneName() + ')', 'Хүрээ бичигдсэн цаг; хаалтан дотор UTC'),
-      gradeHeadCell('Түүхэн шалгалт 68%', 'Түүхэн шалгалтад 68%-ийн хүрээнд хаагдсан / үнэлэгдсэн'),
-      gradeHeadCell('Түүхэн шалгалт 95%', 'Түүхэн шалгалтад 95%-ийн хүрээнд хаагдсан / үнэлэгдсэн'),
-      gradeHeadCell('Шууд бүртгэл 68%', 'Шууд бүртгэлд 68%-ийн хүрээнд хаагдсан / үнэлэгдсэн'),
-      gradeHeadCell('Шууд бүртгэл 95%', 'Шууд бүртгэлд 95%-ийн хүрээнд хаагдсан / үнэлэгдсэн')
-    );
-    thead.appendChild(hr);
-    const tbody = el('tbody');
-    const count = function (row, band) {
-      return row ? volconeCount(row['inside' + band], row.n) : DASH;
-    };
-    for (const hour of hours) {
-      const tr = el('tr');
-      const name = el('th', null, clock(hour) + ' (' + hour + ':00 UTC)');
-      name.scope = 'row';
-      const b = pick(back, hour);
-      const f = pick(forward, hour);
-      tr.append(name, cell('num', count(b, '68')), cell('num', count(b, '95')), cell('num', count(f, '68')), cell('num', count(f, '95')));
-      tbody.appendChild(tr);
-    }
-    table.append(thead, tbody);
-    const wrap = el('div', 'table-wrap');
-    wrap.setAttribute('role', 'region');
-    wrap.setAttribute('aria-label', 'Эхэлсэн цагаар (4 цагийн хүрээ)');
-    wrap.tabIndex = 0;
-    wrap.appendChild(table);
-    host.replaceChildren(el('p', 'analysis-sub', 'Эхэлсэн цагаар (4 цагийн хүрээ)'), wrap);
-  }
-
-  /* The bands' prices and the served market state's records side by side (no prices where the lookback has no cone). */
-  function volconeTable(data, model, record) {
-    const table = el('table', 'table volcone-table');
-    table.appendChild(el('caption', null, 'Бүртгэл: зах зээл ' + VOLCONE_WORDS.stateWord[data.state] + ' үед эхэлсэн хүрээнүүд.'));
-    const thead = el('thead');
-    const hr = el('tr');
-    hr.appendChild(gradeHeadCell('Хүрээ', 'Түүхэн хаалтуудын голын 68% эсвэл 95% нь багтсан зай'));
-    if (model.available) {
-      hr.append(
-        gradeHeadCell('Доод хязгаар', 'Хугацааны эцсийн доод хязгаар (' + sourceFull() + ')'),
-        gradeHeadCell('Дээд хязгаар', 'Хугацааны эцсийн дээд хязгаар (' + sourceFull() + ')')
-      );
-    }
-    hr.append(
-      gradeHeadCell('Түүхэн шалгалт: хаалт дотор', 'Өнгөрсөн өгөгдөл дээр давтан тооцсон: хугацааны сүүлийн хаалт хүрээнд багтсан'),
-      gradeHeadCell('Шууд бүртгэл: хаалт дотор', 'Урьдчилан бичсэн хүрээ: хугацааны сүүлийн хаалт хүрээнд багтсан'),
-      gradeHeadCell('Шууд бүртгэл: бүх хугацаанд дотор', 'Урьдчилан бичсэн хүрээ: ханш хугацааны туршид эцсийн хоёр хязгаараас гараагүй')
-    );
-    thead.appendChild(hr);
-    const tbody = el('tbody');
-    for (const band of Object.keys(VOLCONE_BANDS)) {
-      const tr = el('tr');
-      const name = el('th', null, band + '%');
-      name.scope = 'row';
-      tr.appendChild(name);
-      if (model.available) {
-        tr.append(cell('num', fmtPrice(model.end[VOLCONE_BANDS[band][0]])), cell('num', fmtPrice(model.end[VOLCONE_BANDS[band][1]])));
-      }
-      tr.append(
-        cell('', volconeRecordCell(record && record.backtest, band, 'inside')),
-        cell('', volconeRecordCell(record && record.forward, band, 'inside')),
-        cell('', volconeRecordCell(record && record.forward, band, 'stayed'))
-      );
-      tbody.appendChild(tr);
-    }
-    table.append(thead, tbody);
-    const wrap = el('div', 'table-wrap');
-    wrap.setAttribute('role', 'region');
-    wrap.setAttribute('aria-label', 'Хэлбэлзлийн хүрээ ба түүний бүртгэл');
-    wrap.tabIndex = 0;
-    wrap.appendChild(table);
-    return wrap;
-  }
-
-  /* The record lines under the table: the back-test's period, the part seen while the model was chosen, the forward
-     log's start, the reading rule (or the one frozen evaluation), rows of other versions, and the other state apart. */
-  function volconeRecordLines(data, model, record) {
-    const lines = [];
-    const now = nowSeconds();
-    const back = record && record.backtest;
-    if (back && back.available) {
-      const file = data.record_file && typeof data.record_file === 'object' ? data.record_file : {};
-      lines.push('Түүхэн шалгалт: ' + volconeDate(back.from) + '–' + volconeDate(back.to) + ', ' +
-        (isNum(file.generated_at) ? fmtDateTime(file.generated_at) : DASH) + '-нд тооцсон.');
-      const explored = file.explored && typeof file.explored === 'object' ? file.explored : null;
-      if (explored && back.explored && back.explored.n > 0) {
-        lines.push('Үүнээс ' + volconeDate(explored.from) + '–' + volconeDate(explored.to) +
-          ' хугацааг загвар сонгохдоо урьдчилан харсан: 68% ' + volconeCount(back.explored.inside68, back.explored.n) +
-          ', 95% ' + volconeCount(back.explored.inside95, back.explored.n) + '.');
-      }
-    }
-    const forward = record && record.forward;
-    if (forward && forward.available) {
-      // the server writes no forward row for a lookback without a cone, so no next record is announced for it
-      const next = model.available === true && isNum(data.next_origin) ? ' Дараагийн бичлэг ' + fmtStamp(data.next_origin, now) + '.' : '';
-      lines.push((isNum(forward.since) ? 'Шууд бүртгэл: ' + fmtDateTime(forward.since) + '-ээс.' : 'Шууд бүртгэл: мөр хараахан алга.') + next);
-      const e = forward.evaluation;
-      if (e) {
-        const hours = Object.keys(e.hours).sort().map(function (hour) {
-          return hour + ':00 UTC (' + fmtCount(e.hours[hour]) + ')';
-        }).join(', ');
-        const band = function (name) {
-          const pair = e['interval' + name];
-          return name + '% ' + VOLCONE_WORDS.verdict[e['verdict' + name]] + ' (' + (pair[0] * 100).toFixed(1) + '–' +
-            (pair[1] * 100).toFixed(1) + '%)';
-        };
-        lines.push('Урьдчилан тогтоосон шалгалт (' + volconeDate(e.evaluated_at) + '; n = ' + fmtCount(e.n) + ', ' + e.weeks +
-          ' долоо хоног; эхэлсэн цаг: ' + hours + '): ' + band('68') + ', ' + band('95') + '.');
-      } else if (forward.gate_met === true) {
-        lines.push('Урьдчилан тогтоосон босгод хүрсэн (' + fmtCount(forward.n) + ' үнэлэгдсэн, ' + countOf(forward.weeks) +
-          ' долоо хоног): шалгалтыг дараагийн шинэчлэлээр нэг удаа тогтооно.');
-      } else {
-        lines.push('Дүгнэлт хийхэд эрт: ' + fmtCount(forward.n) + ' / ' + fmtCount(data.gate.min_scored) + ' үнэлэгдсэн, ' +
-          countOf(forward.weeks) + ' / ' + data.gate.min_weeks + ' долоо хоног.');
-      }
-      const others = (volconeInt(forward.other_versions) ? forward.other_versions : 0) +
-        (volconeInt(forward.other_prereg) ? forward.other_prereg : 0);
-      if (others > 0) {
-        lines.push('Өөр хувилбар эсвэл өөр урьдчилсан бүртгэлийн ' + fmtCount(others) + ' мөр энд тоологдоогүй.');
-      }
-    }
-    const other = data.state === 'open' ? 'closed' : 'open';
-    const apart = model.record && typeof model.record === 'object' ? model.record[other] : null;
-    if (apart) {
-      // Each record's counts per band, or once the words for why it is not there (those words name the record).
-      const part = function (r, name) {
-        if (r && r.available) {
-          return name + ' 68% ' + volconeRecordCell(r, '68', 'inside') + ', 95% ' + volconeRecordCell(r, '95', 'inside');
-        }
-        return r ? volconeRecordWords(r.reason).replace(/\.$/, '') : name + ': бүртгэлийн мэдээлэл ирээгүй';
-      };
-      lines.push('Нөгөө төлөв (' + VOLCONE_WORDS.stateWord[other] + ') тусдаа бүртгэлтэй: ' + part(apart.backtest, 'түүхэн шалгалт') +
-        '; ' + part(apart.forward, 'шууд бүртгэл') + '.');
-    }
-    return lines;
-  }
-
-  /* The panel from volcone.job (13.3 of the spec): loading, a failure with or without an earlier answer, another
-     feed or horizon held, the server's warming-up, unavailable and stale states, a lookback without a cone, a cone. */
-  function renderVolCone() {
-    const box = $('volcone-body');
-    if (!box) {
-      return;
-    }
-    const job = volcone.job;
-    const data = job.data;
-    // the day, while a failure shows the time of the last good answer: from the next day on it carries its date
-    const key = JSON.stringify([data, job.error, job.okServer, job.error ? dayIndex(estimatedNow()) : null, volcone.horizon,
-      volcone.lookback, state.offset, state.source.name, state.source.symbol]);
-    if (key === volcone.key) {
-      return;
-    }
-    volcone.key = key;
-    for (const pair of [['volcone-horizon', 'data-horizon', volcone.horizon], ['volcone-lookback', 'data-lookback', volcone.lookback]]) {
-      const group = $(pair[0]);
-      if (group) {
-        for (const button of group.querySelectorAll('[' + pair[1] + ']')) {
-          button.setAttribute('aria-pressed', String(button.getAttribute(pair[1]) === pair[2]));
-        }
-      }
-    }
-    const meta = $('volcone-meta');
-    const sameFeed = Boolean(data) && data.feed.source === state.source.name && data.feed.symbol === state.source.symbol;
-    const held = sameFeed && data.horizon === volcone.horizon ? data : null;
-    box.classList.toggle('is-stale', Boolean(held && (job.error || held.status === 'stale')));
-    if (!held) {
-      // Nothing of an answer of another feed or horizon is drawn.
-      setText(meta, '');
-      if (job.error) {
-        box.replaceChildren(panelErrorNode(job, 'Хэлбэлзлийн хүрээг авч чадсангүй.'));
-      } else {
-        box.replaceChildren(el('div', 'empty', data && !sameFeed ? 'Эх үүсвэр солигдсон: шинэ эх үүсвэрийн хүрээг хүлээж байна.' : 'Ачаалж байна'));
-      }
-      return;
-    }
-    const nodes = [];
-    if (job.error) {
-      nodes.push(staleNode(job, 'Хэлбэлзлийн хүрээ шинэчлэгдсэнгүй.'));
-    }
-    if (held.status === 'warming_up' || held.status === 'unavailable') {
-      setText(meta, 'Эх үүсвэр: ' + sourceFull());
-      const words = held.status === 'warming_up'
-        ? ('Лааны түүхийг ачаалж байна. ' + volconeFillLine(held.history)).trim()
-        : 'Эх үүсвэрийн M15 лаа одоогоор алга.' + (pick(VOLCONE_WORDS.down, held.reason) ? ' ' + VOLCONE_WORDS.down[held.reason] : '');
-      nodes.push(el('div', 'empty', words));
-      box.replaceChildren.apply(box, nodes);
-      return;
-    }
-    const now = nowSeconds();
-    const model = held.models[volcone.lookback];
-    const record = model.record && typeof model.record === 'object' ? model.record[held.state] : null;
-    setText(meta, 'Эх үүсвэр: ' + sourceFull() + ' · M15 хаалт ' + fmtStamp(held.as_of, now) + ' → ' + fmtStamp(held.end_time, now) +
-      ' ' + tzText() + ' · суурь үнэ ' + fmtPrice(held.anchor));
-    if (held.status === 'stale') {
-      nodes.push(el('p', 'tone-warn', 'Ханшийн мэдээлэл хоцорсон: сүүлийн хаалт ' + fmtStamp(held.as_of, now) + '-ийн хүрээ.' +
-        (pick(VOLCONE_WORDS.down, held.reason) ? ' ' + VOLCONE_WORDS.down[held.reason] : '')));
-    }
-    nodes.push(el('p', 'volcone-state', VOLCONE_WORDS.state[held.state]));
-    if (model.available) {
-      nodes.push(el('p', null, fmtCount(model.samples) + ' түүхэн жишээ · давхцахгүй ' + fmtCount(model.independent) + ' үе · ' +
-        volconeDate(model.window_start) + '-ээс'));
-      if (held.touches_closed === true) {
-        nodes.push(el('p', null, 'Энэ хугацаанд алтны зах зээлийн хаалттай цаг (амралтын өдөр, завсарлага) орно.'));
-      }
-      const plot = el('div', 'volcone-plot');
-      renderVolConePlot(plot, held, model);
-      nodes.push(plot);
-    } else {
-      nodes.push(el('p', 'tone-warn', volconeReason(model, held)));
-    }
-    nodes.push(volconeTable(held, model, record));
-    if (model.available) {
-      nodes.push(el('p', null, 'Төв (медиан) ' + fmtPrice(model.end.p50) + ': өмнөх хаалтуудын дунд утга, таамаг биш.'));
-      if (model.tail_weak) {
-        nodes.push(el('p', 'tone-warn', '95%-ийн зах сул: давхцахгүй ' + fmtCount(model.independent) + ' үе л бий.'));
-      }
-    }
-    for (const line of volconeRecordLines(held, model, record)) {
-      nodes.push(el('p', 'panel-note', line));
-    }
-    if (held.horizon === '4h') {
-      const hours = el('div', 'volcone-hours');
-      renderVolConeHours(hours, record);
-      if (hours.children.length) {
-        nodes.push(hours);
-      }
-    }
-    box.replaceChildren.apply(box, nodes);
-  }
-
-  /* From panelTick: the answer for the horizon chosen, while «Шууд самбар» shows and the feed is known; every
-     VOLCONE_EVERY_MS (and after an M15 close), at once when the answer held is of another horizon or feed. */
-  function pollVolCone() {
-    safe(renderVolCone);
-    const job = volcone.job;
-    if (state.leaving || !screenShown('live') || !state.source.name) {
-      return;
-    }
-    const want = volcone.horizon + '|' + state.source.name + '|' + state.source.symbol;
-    if (job.busy && job.want === want) {
-      return; // the answer for this choice is on its way
-    }
-    const held = job.data ? job.data.horizon + '|' + job.data.feed.source + '|' + job.data.feed.symbol : null;
-    const moved = job.busy || (held !== null && held !== want);
-    if (moved ? job.retryAt && Date.now() < job.retryAt : !panelDue(job, VOLCONE_EVERY_MS)) {
-      return;
-    }
-    job.want = want;
-    const horizon = volcone.horizon;
-    runPanelJob(job, '/api/vol-cone?horizon=' + encodeURIComponent(horizon), function (body) {
-      job.data = readVolCone(body, horizon);
-    }).then(renderVolCone);
-  }
-
-  function chooseVolConeHorizon(name) {
-    if (VOLCONE_HORIZONS.indexOf(name) === -1) {
-      return;
-    }
-    volcone.horizon = name;
-    writeStore(VOLCONE_STORE.horizon, name);
-    const job = volcone.job;
-    job.error = null;
-    job.retryAt = 0;
-    job.at = 0;
-    safe(renderVolCone);
-    safe(panelTick);
-  }
-
-  function chooseVolConeLookback(name) {
-    if (VOLCONE_LOOKBACKS.indexOf(name) === -1) {
-      return;
-    }
-    volcone.lookback = name;
-    writeStore(VOLCONE_STORE.lookback, name);
-    safe(renderVolCone);
   }
 
   // --------------------------------------------------------------------- boot

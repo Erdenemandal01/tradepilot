@@ -168,7 +168,7 @@ def test_chart_turns_do_not_admit_signals_or_obscure_trades(tmp_path):
 def test_close_in_place_and_data_correction_refresh_turns_before_next_candle(tmp_path):
     script = CHART + js_parts("applyList", "barOf", "barDiffers", "updateBar", "rememberBar") + """
       const live = {data:{at:1000}}, noop = () => {};
-      const chartBar = b => b, renderLegend = noop, updatePriceLabel = noop, syncEma = noop, syncRangeCone = noop;
+      const chartBar = b => b, renderLegend = noop, updatePriceLabel = noop, syncEma = noop;
       const updateFollowButton = noop, renderViewRange = noop, renderChartNote = noop;
       const time = chart.bars.at(-1).time, close = {...chart.bars.at(-1)};
       chart.series = {update:noop}; chart.last = {M1:time};

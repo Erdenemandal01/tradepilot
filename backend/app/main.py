@@ -40,10 +40,10 @@ from backend.app import journal as jr
 from backend.app import mt5check
 from backend.app.analysis import WINDOW_SECONDS, AnalysisService, level_window
 from backend.app.backup import BackupService, plan_from_settings
+from backend.app.candle_keeper import CandleKeeper
 from backend.app.chart import ChartCandles, ChartUnavailable
 from backend.app.config import Settings, get_settings
 from backend.app.core import quality as qual
-from backend.app.core import rangecone
 from backend.app.datasource import DataSource, DataSourceError, make_source
 from backend.app.forecast import Forecaster
 from backend.app.ledger import Feed as LedgerFeed, LedgerService
@@ -59,9 +59,6 @@ from backend.app.panels import BacktestView, SwingView, backtest_status, stats_b
 from backend.app.position_cutover import legacy_position
 from backend.app.runlog import BEAT_SECONDS, RunLog, gap_words
 from backend.app.timeframe_positions import TimeframePositions
-from backend.app.volcone_daily_service import VolConeDailyService
-from backend.app.volcone_now_service import VolConeNowService
-from backend.app.volcone_service import HORIZONS as VOLCONE_HORIZONS, VolConeService
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 STATIC_DIR = FRONTEND_DIR / "static"
@@ -135,8 +132,7 @@ def configure_logging() -> None:
     live feed runs. Safe to call again."""
     formatter = logging.Formatter(LOG_FORMAT, "%Y-%m-%d %H:%M:%S")
     formatter.converter = time.gmtime
-    # "tradepilot.*" and the two modules that log under their module name ("backend.app.timeframe_positions",
-    # "backend.app.projection_history").
+    # "tradepilot.*" and the one module that logs under its module name ("backend.app.timeframe_positions").
     for tree in ("tradepilot", "backend"):
         root = logging.getLogger(tree)
         if not any(getattr(handler, "name", None) == LOG_HANDLER for handler in root.handlers):
@@ -584,7 +580,6 @@ def create_app(
         chart, feed.now, settings.journal_path, (price_source.name, price_source.symbol),
         cost_usd=settings.outcome_cost_usd, news=news_filter, feed_status=lambda: feed.health()["feed"],
         model_path=settings.selective_model_path, selective_only=settings.selective_only, on_selected=feed.announce_selected,
-        fetch_history=getattr(price_source, "fetch_history", None),
     )
     # The «Зах зээлийн шинжилгээ» panel: worked out on its own thread from the chart's candle stores, never
     # inside the feed's loop; predictions are written and settled only while the live feed runs.
@@ -610,53 +605,19 @@ def create_app(
         fetch_history=price_source.fetch_history, fetch_range=price_source.fetch_range,
         live=lambda: feed.running,
     )
-    # «Хэлбэлзлийн хүрээ» (GET /api/vol-cone): its own thread and files beside the journal. A view only: it reads
-    # the feed's candles and never reaches the signal rule, the journal or the notifier.
-    cone_dir = Path(settings.journal_path).parent
-    volcone = VolConeService(
+    # The local store of the feed's M15 candles, filled on its own thread, in its own file beside the journal
+    # (backend/app/candle_keeper.py). The signal rule, the journal and the notifier never read it.
+    candle_keeper = CandleKeeper(
         feed.frame,
         feed.now,
-        feed_status=lambda: feed.health()["feed"],
         source=price_source,
-        store_path=cone_dir / "volcone_candles.db",
-        log_path=cone_dir / "cone_forecasts.db",
-        record_path=cone_dir / "volcone_record.json",
-        live=lambda: feed.running,
-    )
-    # «Урт хугацаа (spot өдрийн)» (GET /api/vol-cone-daily): the cone's model version 2 on the owner's daily file, its
-    # own thread, log and record beside the journal. A view only, like version 1's; it asks the source for nothing (its
-    # forward rows are settled from version 1's candle store, read only) and shows no band before its pre-registration
-    # is frozen.
-    volcone_daily = VolConeDailyService(
-        feed.frame,
-        feed.now,
-        feed_status=lambda: feed.health()["feed"],
-        feed=(price_source.name, price_source.symbol),
-        candles=volcone.store,
-        file_path=cone_dir / "xauusd_daily_spot.csv",
-        log_path=cone_dir / "volcone_daily.db",
-        record_path=cone_dir / "volcone_daily_record.json",
-        live=lambda: feed.running,
-    )
-    # «Одоогийн хэлбэлзэл» (GET /api/vol-cone-now): the cone's model version 3, the daily file's percentiles at the size
-    # of the feed's own last 74 trading days (version 1's candle store, read only), with its own thread, log and record
-    # beside the journal. A view only; it shows and writes nothing before its pre-registration is frozen and its walk
-    # recorded.
-    volcone_now = VolConeNowService(
-        feed.frame,
-        feed.now,
-        feed_status=lambda: feed.health()["feed"],
-        feed=(price_source.name, price_source.symbol),
-        candles=volcone.store,
-        file_path=cone_dir / "xauusd_daily_spot.csv",
-        log_path=cone_dir / "volcone_now.db",
-        record_path=cone_dir / "volcone_now_record.json",
+        path=Path(settings.journal_path).with_name("volcone_candles.db"),
         live=lambda: feed.running,
     )
     # What the page's two candle routes send: the chart's candles without gold's closed hours, standing still while
     # the market is closed (backend/app/marketchart.py). Everything above keeps reading the 24/7 candles of ``chart``.
-    # Older M15 candles to rebuild long candles from come out of the cone's store, read only.
-    market_chart = MarketChart(chart, price_source, feed.now, parts=store_reader(volcone.store))
+    # Older M15 candles to rebuild long candles from come out of the local candle store, read only.
+    market_chart = MarketChart(chart, price_source, feed.now, parts=store_reader(candle_keeper.store))
 
     def page_tick(tick: dict[str, Any]) -> dict[str, Any]:
         """A tick as it leaves for a page: with the market block, without bars of closed hours."""
@@ -713,9 +674,7 @@ def create_app(
                 worker.start()
         analysis_thread = None
         ledger_thread = None
-        volcone_thread = None
-        volcone_daily_thread = None
-        volcone_now_thread = None
+        candles_thread = None
         if feed_on:
             def run_feed_with_positions() -> None:
                 # Fix the cutover time before starting ingestion. On a temporary old-journal lock
@@ -765,13 +724,8 @@ def create_app(
             analysis_thread.start()
             ledger_thread = threading.Thread(target=ledger.run, args=(stop,), name="ledger", daemon=True)
             ledger_thread.start()
-            volcone_thread = threading.Thread(target=volcone.run, args=(stop,), name="volcone", daemon=True)
-            volcone_thread.start()
-            volcone_daily_thread = threading.Thread(
-                target=volcone_daily.run, args=(stop,), name="volcone-daily", daemon=True)
-            volcone_daily_thread.start()
-            volcone_now_thread = threading.Thread(target=volcone_now.run, args=(stop,), name="volcone-now", daemon=True)
-            volcone_now_thread.start()
+            candles_thread = threading.Thread(target=candle_keeper.run, args=(stop,), name="candle-store", daemon=True)
+            candles_thread.start()
         runlog_thread = None
         if feed_on:
             try:
@@ -810,7 +764,6 @@ def create_app(
             if runlog_thread is not None:
                 runlog_thread.join(timeout=2)
             runlog.close()
-            timeframe_positions.projection_history.close()
             chart.close(timeout=0.5)  # a stream thread stuck in a connect does not hold Ctrl-C up
             feed.close()
             if thread is not None:
@@ -821,21 +774,13 @@ def create_app(
             if ledger_thread is not None:
                 ledger_thread.join(timeout=2)  # a history load in flight ends by its own timeout (daemon thread)
             ledger.close()
-            # All three cones' threads read version 1's candle store. One that is still at work after its 2 s (a history
-            # call, or a store that another program holds: 10 s a try) keeps the lock its close() would queue for, so it
-            # is left alone: it is a daemon thread, and its connections end with the process.
-            readers_ended = True
-            for worker, reader in ((volcone_daily_thread, volcone_daily), (volcone_now_thread, volcone_now)):
-                if worker is not None:
-                    worker.join(timeout=2)
-                if worker is None or not worker.is_alive():
-                    reader.close()  # before version 1's, whose store it reads
-                else:
-                    readers_ended = False
-            if volcone_thread is not None:
-                volcone_thread.join(timeout=2)
-            if readers_ended and (volcone_thread is None or not volcone_thread.is_alive()):
-                volcone.close()
+            # A candle store thread that is still at work after its 2 s (a history call, or a store that another program
+            # holds: 10 s a try) keeps the lock its close() would queue for, so it is left alone: it is a daemon thread,
+            # and its connection ends with the process.
+            if candles_thread is not None:
+                candles_thread.join(timeout=2)
+            if candles_thread is None or not candles_thread.is_alive():
+                candle_keeper.close()
             if calendar_thread is not None:
                 calendar_thread.join(timeout=2)  # a request in flight ends by its own timeout (daemon thread)
             for worker in digest_threads:
@@ -869,9 +814,7 @@ def create_app(
     app.state.headlines = headlines
     app.state.analysis = analysis
     app.state.ledger = ledger
-    app.state.volcone = volcone
-    app.state.volcone_daily = volcone_daily
-    app.state.volcone_now = volcone_now
+    app.state.candle_keeper = candle_keeper
     app.state.timeframe_positions = timeframe_positions
     app.state.backup = backup
     app.state.runlog = runlog
@@ -1212,34 +1155,11 @@ def create_app(
             raise HTTPException(status_code=400, detail="unsupported analysis timeframe") from error
 
     @api.get("/range-cone")
-    def range_cone(tf: str = "H1", horizon: str | None = None) -> dict[str, Any]:
-        """Closing-price bands and historical target touches for the selected chart interval."""
-        if tf not in chart.timeframes():
-            raise HTTPException(status_code=422, detail="a timeframe this source can show")
-        if horizon is not None and (horizon != "4h" or tf not in rangecone.FOUR_HOUR_STEPS):
-            raise HTTPException(status_code=422, detail="4h is supported on minute charts only")
-        return timeframe_positions.range_cone(tf, four_hour=horizon == "4h")
-
-    @api.get("/vol-cone")
-    def vol_cone(horizon: str = "4h") -> dict[str, Any]:
-        """«Хэлбэлзлийн хүрээ»: every lookback's cone for one horizon with its measured records (docs/WEB.md
-        "The volatility cone"). It never changes a signal."""
-        if horizon not in VOLCONE_HORIZONS:
-            raise HTTPException(status_code=422, detail="horizon 4h, 24h or 7d")
-        return volcone.block(horizon)
-
-    @api.get("/vol-cone-daily")
-    def vol_cone_daily() -> dict[str, Any]:
-        """«Урт хугацаа (spot өдрийн)»: the bands of 1 and 5 trading days from the owner's daily file with their
-        measured records, both horizons in one answer (docs/WEB.md "The long-lookback cone"). It never changes a
-        signal."""
-        return volcone_daily.block()
-
-    @api.get("/vol-cone-now")
-    def vol_cone_now() -> dict[str, Any]:
-        """«Одоогийн хэлбэлзэл»: the band of 1 trading day whose width follows the last 74 trading days, with its
-        measured records (docs/WEB.md "The cone that follows the present"). It never changes a signal."""
-        return volcone_now.block()
+    def range_cone(tf: str) -> dict[str, Any]:
+        """«7 хоног»: closing-price bands of the next seven days and historical target touches, on daily candles."""
+        if tf != "D1" or tf not in chart.timeframes():
+            raise HTTPException(status_code=422, detail="D1 only, where this source can show it")
+        return timeframe_positions.range_cone()
 
     @api.get("/outcomes")
     def outcomes(

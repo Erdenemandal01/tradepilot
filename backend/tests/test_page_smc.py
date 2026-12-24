@@ -245,13 +245,13 @@ def test_the_toggle_row_sits_in_the_collapsible_studies_with_a_note_and_a_legend
     row = TREE.by_id("chart-layers")
     assert row["tag"] == "div" and "layer-row" in row["attrs"]["class"].split() and row["attrs"]["role"] == "group"
     assert "зөвхөн харах" in row["attrs"]["aria-label"]
-    # The six analysis toggles share the forecast and EMA fold. There is no second
+    # The six analysis toggles share the fold of EMA and «7 хоног». There is no second
     # disclosure to keep closed when entering fullscreen.
     group = row["parents"][-1]
     assert group["tag"] == "div" and "study-tools" in group["attrs"]["class"]
     fold = TREE.by_id("layers-fold")
     assert [p for p in row["parents"] if p["tag"] == "details"] == [fold]
-    assert fold in TREE.by_id("ema-toggle")["parents"] and fold in TREE.by_id("forecast-toggle")["parents"]
+    assert fold in TREE.by_id("ema-toggle")["parents"] and fold in TREE.by_id("week-toggle")["parents"]
     assert group not in TREE.by_id("ema-toggle")["parents"]
     buttons = [n for n in TREE.nodes if n["tag"] == "button" and row in n["parents"]]
     assert [(b["attrs"]["id"], b["attrs"]["data-layer"], " ".join(b["text"].split()), b["attrs"]["aria-pressed"]) for b in buttons] == [
@@ -722,11 +722,11 @@ def test_a_failing_step_of_the_zones_sync_never_leaves_the_old_intervals_layers_
 def test_the_wiring_follows_the_panels_answer_and_never_asks_or_touches_the_signal():
     init = js_part("initChart")
     assert "safe(initSmcLayers);" in init and init.index("safe(initAnalysisZones);") < init.index("safe(initSmcLayers);")
-    # The EMA lines and the forecast keep their places (the overlays' order is unchanged).
-    assert init.index("initVolume(LWC);") < init.index("initEmaSeries(LWC);") < init.index("safe(initRangeCone);")
+    # The volume bars and the EMA lines keep their places, before the zones (the overlays' order is unchanged).
+    assert init.index("initVolume(LWC);") < init.index("initEmaSeries(LWC);") < init.index("safe(initAnalysisZones);")
     assert "safe(syncLayers);" in js_part("initPanels") and "safe(syncEma);" in js_part("initPanels")
     assert "on('chart-layers', 'click', function (event) {" in APP and "toggleLayer(button.getAttribute('data-layer'));" in APP
-    assert "on('ema-toggle', 'click', toggleEma);" in APP and "on('forecast-toggle', 'click', toggleForecast);" in APP
+    assert "on('ema-toggle', 'click', toggleEma);" in APP and "on('week-toggle', 'click', toggleWeek);" in APP
     assert "layer: 'tradepilot.chart.layer.'," in APP
     assert "writeStore(STORE.layer + name, layerPref[name] ? '1' : '0');" in js_part("toggleLayer")
     # The layers follow every zones sync (a new answer, a load, an interval switch, a row click): one hook, no new request.
@@ -758,10 +758,10 @@ def test_the_layer_colours_are_their_own_and_readable():
     smc = js_part("SMC_COLOR").lower()
     ours = set(re.findall(r"#[0-9a-f]{6}", smc)) | set(re.findall(r"rgba\((\d+, \d+, \d+)", smc))
     taken = ""
-    for name in ("COLOR", "FORECAST_COLOR", "EMA_COLOR", "ZONE_COLOR"):
+    for name in ("COLOR", "renderWeekPlot", "EMA_COLOR", "ZONE_COLOR"):
         taken += js_part(name).lower()
     others = set(re.findall(r"#[0-9a-f]{6}", taken)) | set(re.findall(r"rgba?\((\d+, \d+, \d+)", taken))
-    # Apart from the candles (teal / rose), the zones, the pink forecast, EMA red / blue, the gold accent, the blue
+    # Apart from the candles (teal / rose), the zones, the week's pink path, EMA red / blue, the gold accent, the blue
     # focus lines, the entry zone's white and the swing lines' amber and orange (all in COLOR), and the CSS rose (--red).
     assert ours and not ours & others, ours & others
     for value in ("#ff9b9d", "255, 155, 157", "#a68aff", "#ffa0dd", "#e53935", "#4d7cff", "#8fb0ff", "#fbbf24", "#fb923c",
@@ -795,12 +795,13 @@ def test_order_blocks_and_breaks_look_apart_from_the_zones_candles_and_other_lin
             out[group] = dict(re.findall(r"(\w+): '([^']+)'", inner))
         return out
 
-    smc, color, zone, ema, forecast = (parts(n) for n in ("SMC_COLOR", "COLOR", "ZONE_COLOR", "EMA_COLOR", "FORECAST_COLOR"))
+    smc, color, zone, ema = (parts(n) for n in ("SMC_COLOR", "COLOR", "ZONE_COLOR", "EMA_COLOR"))
+    week_path = re.search(r"const style = \{stroke: '(#[0-9a-f]{6})'", js_part("renderWeekPlot")).group(1)  # type: ignore[union-attr]
     assert set(smc["bullish"]) == set(smc["bearish"]) == {"hatch", "faint", "line", "text"}
     # Solid colours a bullish / bearish mark (an OB's words, a BOS / CHoCH line and label) could be taken for.
     solid = {"up candle": color["up"], "down candle": color["down"], "zone words ↑": zone["bullish"]["text"],
              "zone words ↓": zone["bearish"]["text"], "EMA 50": ema["fast"], "EMA 100": ema["slow"],
-             "forecast": forecast["line"], "accent": color["accent"], "history": color["history"],
+             "week path": week_path, "accent": color["accent"], "history": color["history"],
              "amber": color["warn"].lower(), "orange": color["invalidate"].lower(),
              "entry zone": color["zone"], "CSS rose": "#ff9b9d", "FVG ↑": smc["fvgBullish"]["text"], "FVG ↓": smc["fvgBearish"]["text"],
              "liquidity": smc["liquidity"]}

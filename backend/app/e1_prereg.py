@@ -11,8 +11,8 @@
   frozen, or changed (a .sha256 exists but the check or the code fails); and whether the one evaluation ran
   (the guard ``<name>.evaluated`` that backend/scripts/evaluate_e1.py creates exclusively).
 
-The check lives here, not in backend/scripts (no app module imports a script), as ledger.check_prereg and
-volcone_log do. Nothing here writes a file. The server reads the folder of the checkout it runs from.
+The check lives here, not in backend/scripts (no app module imports a script), as ledger.check_prereg does.
+Nothing here writes a file. The server reads the folder of the checkout it runs from.
 """
 
 from __future__ import annotations

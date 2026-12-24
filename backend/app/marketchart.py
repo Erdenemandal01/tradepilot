@@ -6,7 +6,7 @@ The price source trades around the clock; gold does not (``core.sessions.calenda
 
 - candles of closed hours are left out, and one that spans a closure is rebuilt from the M15 candles that open in
   market hours (core/markethours.py). Those come from the chart's own M15 candles and, for older ones, from the
-  local candle store of the volatility cone (read only, nothing is downloaded for it);
+  local candle store (candle_store.py; read only, candle_keeper.py fills it);
 - while the market is closed and the last candles have their final values, both routes answer from memory: nothing is
   asked of the source, and the source being down changes nothing;
 - after a closure most of a short interval's 1,500 candles lie in closed hours. Market candles that leave the raw
@@ -46,7 +46,7 @@ PartsReader = Callable[[int, int], "pd.DataFrame | None"]
 
 
 def store_reader(store: Any) -> PartsReader:
-    """The M15 candles of the cone's store (volcone_store.CandleStore), through its public read methods only."""
+    """The M15 candles of the local store (candle_store.CandleStore), through its public read methods only."""
 
     def read(start: int, stop: int) -> pd.DataFrame | None:
         found = [

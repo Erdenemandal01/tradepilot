@@ -1,8 +1,8 @@
 """The announced signals come first on the chart (2026-12-16, the owner's choice after the system audit).
 
 An e-mailed BUY / SELL is always on the M15 chart with its entry zone, TP and SL, whatever the layers say. The
-experimental layers (the 5/5 study arrows with the paper account's boxes, «Эргэлт», the range cone) are off until the
-reader turns them on, and say in words that they are not announced signals.
+experimental layers (the 5/5 study arrows with the paper account's boxes, «Эргэлт») are off until the reader turns them
+on, and say in words that they are not announced signals.
 """
 
 from __future__ import annotations
@@ -20,11 +20,10 @@ def opening_tag(ident: str) -> str:
 def test_the_experimental_layers_are_off_until_the_reader_turns_them_on():
     assert "let positionsOn = readStore(STORE.positions) === '1';" in APP
     assert "turnsOn: readStore(STORE.turns) === '1'," in APP
-    assert "rangeCone.on = readStore(STORE.rangeCone) === '1';" in APP
-    for ident in ("positions-toggle", "turns-toggle", "range-cone-toggle"):
+    for ident in ("positions-toggle", "turns-toggle"):
         assert 'aria-pressed="false"' in opening_tag(ident), ident
     # The stored choice of a reader who turned a layer on is kept ('1'); nothing else turns one on.
-    for key in ("positions", "turns", "rangeCone"):
+    for key in ("positions", "turns"):
         assert APP.count(f"readStore(STORE.{key})") == 1, key
 
 
@@ -32,12 +31,8 @@ def test_the_layer_buttons_and_the_strip_say_they_are_not_announced_signals():
     positions = opening_tag("positions-toggle")
     assert "зарласан дохио биш" in positions and "сөрөг" in positions and "2026-12-13" in positions
     assert "Сонгомол горимд" in positions  # there the admitted plans are announced
-    # The cone's title is written at start-up (syncRangeCone), not only in the markup.
-    cone = js_part("syncRangeCone")
-    assert "button.title = 'Туршилт, дохио биш: ' + tf" in cone and "CONE_COVERED" not in APP and "«Хэлбэлзлийн хүрээ» самбараас" in cone
     assert "Long / Short" not in PAGE and ">5/5 ба симуляц<" in PAGE
     assert "зарласан дохио биш" in opening_tag("turns-toggle") and "батлагдаагүй" in opening_tag("turns-toggle")
-    assert "дохио биш" in opening_tag("range-cone-toggle")
     assert "5/5 шинжилгээ (дохио биш)" in PAGE
     # The legend of the announced signals is always there; the study's line only with the layer on.
     assert 'id="signal-overlay-legend" class="signal-overlay-legend">' in PAGE

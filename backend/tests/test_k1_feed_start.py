@@ -55,7 +55,7 @@ def feed_on(site: Any, monkeypatch: pytest.MonkeyPatch, **settings: Any) -> tupl
     feed, paper = Loop(), Loop()
     monkeypatch.setattr(state.feed, "run", feed)
     monkeypatch.setattr(state.timeframe_positions, "run", paper)
-    for service in (state.analysis, state.ledger, state.volcone):
+    for service in (state.analysis, state.ledger, state.candle_keeper):
         monkeypatch.setattr(service, "run", Loop())
     return s, feed, paper
 
@@ -98,7 +98,7 @@ def test_a_failed_cutover_still_starts_the_feed_logs_it_and_lists_an_alert(site,
     assert not paper.started.is_set()  # the paper account stays off for this run ...
     positions = s.app.state.timeframe_positions
     # ... and says so: «Лааны мэдээлэл авах боломжгүй» on the chart's strip, not a history that is being collected.
-    assert positions.block("M15")["status"] == positions.range_cone("H1")["reason"] == "unavailable"
+    assert positions.block("M15")["status"] == "unavailable"
     assert len(alerts) == 1 and alerts[0]["level"] == "warn" and error.__name__ in alerts[0]["text"]
     failed = [r for r in caplog.records if "the cutover failed" in r.getMessage()]
     assert len(failed) == 1 and failed[0].levelno == logging.ERROR and failed[0].exc_info[0] is error

@@ -24,7 +24,7 @@ Fill in every line. For every "Тийм" (yes) add one sentence on why.
 ## Тест ба урьдчилсан бүртгэл / Tests and pre-registration
 
 - [ ] Тестүүдийг ажиллуулсан / Tests run: `python -m pytest -q -n auto` → ... passed, ... skipped
-- [ ] `backend/app/core/` өөрчлөгдсөн бол: `data/binance_XAUUSDT_M15_history.csv` файлтай PC дээр ажиллуулсан, энэ файл байхгүйгээс болж алгассан тест 0 (CI-д энэ файл байхгүй, тэдгээр тестийг алгасдаг) / If `backend/app/core/` changed: run on a PC that has `data/binance_XAUUSDT_M15_history.csv`, with no test skipped for that file (CI does not have it and skips those tests, 12 on 2026-12-23; the command is in CLAUDE.md, "Pull requests")
+- [ ] `backend/app/core/` өөрчлөгдсөн бол: `data/binance_XAUUSDT_M15_history.csv` файлтай PC дээр ажиллуулсан, энэ файл байхгүйгээс болж алгассан тест 0 (CI-д энэ файл байхгүй, тэдгээр тестийг алгасдаг) / If `backend/app/core/` changed: run on a PC that has `data/binance_XAUUSDT_M15_history.csv`, with no test skipped for that file (CI does not have it and skips those tests, 10 since 2026-12-25; the command is in CLAUDE.md, "Pull requests")
 - [ ] CI-ийн `pytest` шалгалт ногоон / The CI check `pytest` is green
 - Урьдчилан бүртгэсэн файлыг өөрчлөх үү: `docs/prereg/` доторх файл, эсвэл `docs/prereg/*.sha256`-д нэр нь бичигдсэн код (жишээ нь `backend/app/core/e1rule.py`)? / Does it touch a pre-registered file (in `docs/prereg/`, or code named in a `docs/prereg/*.sha256` file)?
   Хариулт:

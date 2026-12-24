@@ -85,7 +85,7 @@ def test_the_hash_file_is_absent_or_names_the_md_and_the_json_in_any_line_ending
 
 
 def test_the_hash_file_is_read_in_the_encodings_windows_powershell_writes(tmp_path):
-    """As the S1 and cone readers: UTF-8 with a BOM (Out-File / Set-Content -Encoding UTF8 in PowerShell 5.1) and
+    """As the S1 reader: UTF-8 with a BOM (Out-File / Set-Content -Encoding UTF8 in PowerShell 5.1) and
     UTF-16 with a BOM (its ``>``) give the same answer as plain UTF-8; bytes that are no text are a mismatch."""
     folder = tmp_path / "prereg"
     folder.mkdir()

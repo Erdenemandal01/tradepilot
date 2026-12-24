@@ -1,4 +1,7 @@
-"""The durable M15 candle store of «Хэлбэлзлийн хүрээ» (data/volcone_candles.db): candles, verified ranges, a capped fill.
+"""The local M15 candle store (data/volcone_candles.db): candles, verified ranges, a capped fill.
+
+The page's chart rebuilds the long candles that span closed market hours from it (marketchart.store_reader). The file
+keeps the name it was first made under, so that a store with months of candles goes on.
 
 - ``candles``: every closed candle of a feed ever seen, live or from a history call. A stored candle is never
   overwritten; a later, different value of it is counted in ``meta.conflicts`` and logged once.
@@ -10,9 +13,9 @@
 
 Every query is filtered by (source, source_symbol, timeframe): two feeds in one file never mix. One connection, one
 lock, opened on first use. The constructor touches no file; reading never creates it; only ``add_live``,
-``add_history`` and ``note_call`` do (and the service calls them only while the live feed runs).
+``add_history`` and ``note_call`` do (and candle_keeper.py calls them only while the live feed runs).
 
-A view only: these candles feed the volatility cone and its settlement, never the signal rule.
+A view only: these candles feed the page's chart, never the signal rule.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ import logging
 import sqlite3
 import threading
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Callable
 
 import numpy as np
 import pandas as pd
@@ -29,7 +32,7 @@ import pandas as pd
 from backend.app.core import candles as cd
 from backend.app.core import sessions
 
-log = logging.getLogger("tradepilot.volcone")
+log = logging.getLogger("tradepilot.candles")
 
 SCHEMA_VERSION = 1
 CHUNK_SLOTS = 1344  # 14 days of M15 slots per history call (Binance: one request)
@@ -74,24 +77,6 @@ CREATE TABLE IF NOT EXISTS meta (
 
 _FEED = "source = ? AND source_symbol = ? AND timeframe = ?"
 _PRICES = ("open", "high", "low", "close")
-
-
-def _subtract(span: tuple[int, int], ranges: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
-    """The parts of ``span`` that no range covers, oldest first (``ranges`` sorted by start)."""
-    start, stop = span
-    parts = []
-    cursor = start
-    for lo, hi in ranges:
-        if hi <= cursor or lo >= stop:
-            continue
-        if lo > cursor:
-            parts.append((cursor, min(lo, stop)))
-        cursor = max(cursor, hi)
-        if cursor >= stop:
-            break
-    if cursor < stop:
-        parts.append((cursor, stop))
-    return parts
 
 
 def _newest_chunk(span: tuple[int, int]) -> tuple[int, int]:
@@ -189,7 +174,7 @@ class CandleStore:
             )
             if not self._conflict_logged:
                 self._conflict_logged = True
-                log.warning("volcone store: %d candle(s) of %s/%s came again with other prices; the first stored "
+                log.warning("candle store: %d candle(s) of %s/%s came again with other prices; the first stored "
                             "values are kept", conflicts, *self.feed)
         return inserted
 
@@ -340,15 +325,6 @@ class CandleStore:
         frame["closed"] = True
         return frame, start, stop
 
-    def newest(self) -> int | None:
-        """Open time of the newest stored candle of this feed (None: none)."""
-        with self._lock:
-            db = self._conn(create=False)
-            if db is None:
-                return None
-            value = db.execute(f"SELECT MAX(time) FROM candles WHERE {_FEED}", self._key).fetchone()[0]
-        return None if value is None else int(value)
-
     def _meta(self, db: sqlite3.Connection) -> dict[str, str]:
         return {r["key"]: r["value"] for r in db.execute(f"SELECT key, value FROM meta WHERE {_FEED}", self._key)}
 
@@ -356,78 +332,40 @@ class CandleStore:
         at = self._meta(db).get("exhausted_at")
         return at is not None and int(now) - int(at) < EXHAUSTED_RECHECK
 
-    def _limits(self, db: sqlite3.Connection, now: int) -> tuple[int, float | None, int | None, str | None]:
-        """(calls today, seconds since the last call, the newest wait, the last call's error)."""
+    def _limits(self, db: sqlite3.Connection, now: int) -> tuple[int, float | None, int | None]:
+        """(calls today, seconds since the last call, the newest wait)."""
         calls = db.execute(f"SELECT COUNT(*) FROM fetches WHERE {_FEED} AND day = ?",
                            (*self._key, int(now) // DAY)).fetchone()[0]
-        last = db.execute(f"SELECT asked_at, error FROM fetches WHERE {_FEED} ORDER BY id DESC LIMIT 1",
-                          self._key).fetchone()
+        last = db.execute(f"SELECT asked_at FROM fetches WHERE {_FEED} ORDER BY id DESC LIMIT 1", self._key).fetchone()
         wait = db.execute(f"SELECT MAX(wait_until) FROM fetches WHERE {_FEED}", self._key).fetchone()[0]
         since = None if last is None else float(now) - float(last["asked_at"])
-        return int(calls), since, (None if wait is None else int(wait)), (None if last is None else last["error"])
+        return int(calls), since, (None if wait is None else int(wait))
 
-    def _plan(self, db: sqlite3.Connection, now: int, need: Sequence[tuple[int, int]]) -> tuple[int, int] | None:
-        newest = db.execute(f"SELECT MAX(time) FROM candles WHERE {_FEED}", self._key).fetchone()[0]
-        if newest is None:
-            return None  # an empty store: the live frame comes first
-        edge = int(newest) + SLOT  # the live feed's own job beyond this
+    def _plan(self, db: sqlite3.Connection, now: int) -> tuple[int, int] | None:
         ranges = self._ranges(db)
-        parts = [part for span in need for part in _subtract((int(span[0]), min(int(span[1]), edge)), ranges)
-                 if part[1] > part[0]]
-        if parts:
-            return _newest_chunk(max(parts, key=lambda part: part[1]))
         gaps = [(a[1], b[0]) for a, b in zip(ranges[:-1], ranges[1:]) if b[0] > a[1]]
         if gaps:
             return _newest_chunk(gaps[-1])
         if not ranges:
-            return None
+            return None  # an empty store: the live frame comes first
         oldest = ranges[0][0]
         if oldest < int(now) - TARGET_DAYS * DAY or self._exhausted(db, now):
             return None
         return oldest - CHUNK_SLOTS * SLOT, oldest
 
-    def next_fill(self, now: int, need: Sequence[tuple[int, int]] = ()) -> tuple[int, int] | None:
+    def next_fill(self, now: int) -> tuple[int, int] | None:
         """The next range ``[start, stop)`` to ask the source for, or None (capped, too soon, waiting, nothing to do).
 
-        Order: the newest unverified part of a ``need`` range (the forward log's due rows), the newest unverified
-        stretch between two verified ranges, then the chunk before the oldest verified start (back to TARGET_DAYS,
-        unless the source is exhausted). At most CHUNK_SLOTS slots, from the newer end.
+        Order: the newest unverified stretch between two verified ranges, then the chunk before the oldest verified
+        start (back to TARGET_DAYS, unless the source is exhausted). At most CHUNK_SLOTS slots, from the newer end.
         """
         with self._lock:
             db = self._conn(create=False)
             if db is None:
                 return None
-            calls, since, wait, _ = self._limits(db, now)
+            calls, since, wait = self._limits(db, now)
             if calls >= MAX_CALLS_PER_DAY or (since is not None and since < CALL_SPACING):
                 return None
             if wait is not None and int(now) < wait:
                 return None
-            return self._plan(db, now, need)
-
-    def conflicts(self) -> int:
-        with self._lock:
-            db = self._conn(create=False)
-            return 0 if db is None else int(self._meta(db).get("conflicts", 0))
-
-    def status(self, now: int) -> dict[str, Any]:
-        """The fill's state for the page: idle, filling, capped, paused or unsupported."""
-        out: dict[str, Any] = {"state": "idle", "supported": True, "calls_today": 0, "cap_per_day": MAX_CALLS_PER_DAY,
-                               "exhausted": False, "wait_until": None}
-        with self._lock:
-            db = self._conn(create=False)
-            if db is None:
-                return out
-            calls, _, wait, error = self._limits(db, now)
-            out["calls_today"] = calls
-            out["exhausted"] = self._exhausted(db, now)
-            out["wait_until"] = wait if wait is not None and int(now) < wait else None
-            out["supported"] = error != "unsupported"
-            if not out["supported"]:
-                out["state"] = "unsupported"
-            elif calls >= MAX_CALLS_PER_DAY:
-                out["state"] = "capped"
-            elif out["wait_until"] is not None:
-                out["state"] = "paused"
-            elif self._plan(db, now, ()) is not None:
-                out["state"] = "filling"
-        return out
+            return self._plan(db, now)
