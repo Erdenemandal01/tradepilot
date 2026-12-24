@@ -1427,11 +1427,12 @@ and no place for a stop, and it says nothing about direction or about the way un
 `backend/app/volcone_now_prereg.py` (the interlock), `backend/app/volcone_now_service.py` (thread and answer),
 `backend/scripts/evaluate_volcone_now.py` (the owner's one run, docs/DEPLOY.md "The cone that follows the present").
 
-**Nothing is frozen yet.** `docs/prereg/2026-12-24-volcone-v3-now.md` and `.json` fix the claims, the model, the tests
-and the reading rules, and wait for the owner's reading. Until he writes `2026-12-24-volcone-v3-now.sha256` nothing of
-this model is computed or shown: the script refuses, the server works out no size, no band and no row and opens no
-record, the answer says `no_prereg`, and the page looks as it did before. No figure of the rule on a real price exists.
-After the freeze the one registered walk decides whether the band is ever shown.
+**The pre-registration.** `docs/prereg/2026-12-24-volcone-v3-now.md` and `.json` fix the claims, the model, the tests and
+the reading rules. The freeze is the owner's (`2026-12-24-volcone-v3-now.sha256`; done on 2026-12-24, 16:56:16 UTC,
+before any figure of the rule on a real price existed). Where that file is missing nothing of this model is computed or
+shown: the script refuses, the server works out no size, no band and no row and opens no record, the answer says
+`no_prereg`, and the page looks as it did before. With it the one registered walk decides whether the band is ever shown;
+until its record is there the answer says `no_record` and the page still looks as before.
 
 **The interlock** is version 2's ("The long-lookback cone" above: the same four reasons, the same key over the `.md` and
 the `.json`), for this text and three pinned files: `core/volcone_now.py`, `core/volcone_daily.py` and

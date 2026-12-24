@@ -646,8 +646,9 @@ panels").
   figure typed into the page (docs/WEB.md "The volatility cone"). The chart's older range cone
   («Дараагийн үнийн хүрээ», `/api/range-cone`) stays as it is until it is moved to this model.
 - «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» (2026-12-24), before the next card: one band for the close 1 trading day
-  later whose width follows the last 74 trading days; hidden until its pre-registration is frozen and its one back-test
-  has run, and only one line under the next card when that fails (docs/WEB.md "The cone that follows the present").
+  later whose width follows the last 74 trading days; hidden until its one back-test has run (its pre-registration was
+  frozen on 2026-12-24), and only one line under the next card when that fails (docs/WEB.md "The cone that follows the
+  present").
 - «Хэлбэлзлийн хүрээ · Урт хугацаа» (2026-12-23), last under the chart: bands for 1 and 5 trading days from the
   owner's daily spot file, a separate model and record (its pre-registration was frozen on 2026-12-24), empty until
   the file is imported (docs/WEB.md "The long-lookback cone").

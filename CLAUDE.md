@@ -113,7 +113,7 @@ Signals only. Full plan: docs/PLAN.md.
   --no-transfer] [--out data/volcone_now_record.json] [--report PATH] (the one registered walk: only after the freeze,
   only on the registered bytes, worked out twice, never again with other numbers; writes the record and
   docs/reports/<date>-volcone-now-backtest.md); --hashes and --counts (origins from row numbers and dates) work before
-  the freeze. Exit 2: refused, nothing written. Never run it unasked, and before the freeze work out no figure of this
+  the freeze. Exit 2: refused, nothing written. Never run it unasked, and outside that one run work out no figure of this
   rule on a real price, not even to look: tests and trials invent their prices.
 - Extra outcome measures offline («Илүү бодит нөхцөлөөр тооцвол», 2026-12-21): python -m backend.scripts.measure_realistic
   --db data/signals.db [--cost 0.30] [--feed SRC:SYM:TF] [--out FILE.md] (works on a copy made through a read-only
@@ -414,11 +414,12 @@ Signals only. Full plan: docs/PLAN.md.
   Its tests use invented prices only; the Mongolian wording needs his reading.
 - Cone that follows the present «Одоогийн хэлбэлзэл» (built 2026-12-24 from the reviewed text): model version 3, the
   card «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» before the long-lookback cone's on «Шууд самбар», GET /api/vol-cone-now,
-  its own thread. NOT frozen and never run: until the owner's .sha256 and the one walk nothing of it is computed or
-  shown, and no figure of it on a real price exists. Waiting for the owner: read
-  docs/prereg/2026-12-24-volcone-v3-now.md, freeze, deploy, the one run (docs/DEPLOY.md). Then the text decides: PASS
-  shows the band and starts the forward rows, NOT PASSED leaves one line under the long-lookback cone's card and ends
-  version 3. Its tests use invented prices only; the Mongolian wording needs his reading.
+  its own thread. Frozen by the owner's .sha256 at 2026-12-24 16:56:16 UTC: core/volcone_now.py, core/volcone_daily.py
+  and core/volcone.py must not be edited, nor the text or its .json. NOT run yet: until the one walk nothing of it is
+  computed or shown, and no figure of it on a real price exists. Still to do (docs/DEPLOY.md, steps 4 to 7, each on the
+  owner's word): merge, deploy, the one run. Then the text decides: PASS shows the band and starts the forward rows, NOT
+  PASSED leaves one line under the long-lookback cone's card and ends version 3. Its tests use invented prices only; the
+  Mongolian wording needs his reading.
 - Brought into the web app on 2026-11-24 at the owner's request: the signal journal
   (data/signals.db, backend/app/journal.py) with simulated outcomes («Симуляц», estimated cost
   TRADEPILOT_OUTCOME_COST_USD) and the old reference touch kept apart; /api/outcomes, /api/swing,

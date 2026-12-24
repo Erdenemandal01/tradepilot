@@ -471,9 +471,10 @@ version 3: one band for the close 1 trading day later, with the shape from your 
 last 74 trading days. It only measures and touches no signal, and the cards, files and logs of versions 1 and 2 stay as
 they are.
 
-**Where this stands: nothing is frozen and nothing has been run.** The text waits for your reading. Until steps 1 to 6
-are done nothing of this model is computed, stored or shown: the script refuses, the server works out no size and no
-band, and the page looks as before. The code can be merged and deployed before that.
+**Where this stands:** you approved the text on 2026-12-24, and steps 1 to 3 are done (`frozen 2026-12-24 16:56:16 UTC`);
+nothing has been run. Go on with step 4 or, once that file is merged, with step 5. Never edit the text, its `.json`, the
+`.sha256`, `core\volcone_now.py`, `core\volcone_daily.py` or `core\volcone.py` any more. Until step 6 is done the server
+works out no size and no band of this model, writes no row, and the page looks as before.
 
 In this order:
 
