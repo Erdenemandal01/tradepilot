@@ -116,7 +116,9 @@ trend, duplicate, and the news window in the mode set by
 (Phase 8, see "The grade" under "News"; B with the reason `disabled` while the digest is off).
 
 After a restart the last 192 closed candles are judged again for the log and
-the chart markers; nothing from that replay is announced or emailed. The
+the chart markers; nothing from that replay is announced or emailed, and since
+2026-12-23 an open page is silent for it too ("What the card says about the
+signal itself"). So a signal that closes during a short restart is silent. The
 replay checks each candle against the news windows known at its own close
 and keeps what the live news filter recorded for it (the audit log), so it
 never turns a blocked or held signal into a sent one.
@@ -375,7 +377,9 @@ decided_at, dispatched_at}`. On a sent signal `action` is `"would_block"`
 calendar unavailable, policy allow); on a blocked card `"blocked"` or `"held"`.
 
 `email` is `null` for a signal this server run did not announce (history
-replay, late), else `{status, reason, at}`: `status` `"pending"` while the
+replay, late): the page then makes no notice, sound or title flag ("What the
+card says about the signal itself"). It never turns from `null` into an object
+for the same signal. Else it is `{status, reason, at}`: `status` `"pending"` while the
 message is on its way to the mail server, `"sent"` only after the SMTP send
 returned without an error (`at` = that moment by the source's clock),
 `"failed"` with `reason` = the kind of failure (an exception's class name such
@@ -776,7 +780,8 @@ card's entry zone, TP and SL with them; the card's zone, TP and SL also on every
 request, 2026-12-16: the levels are prices), as long as the chart shows the feed's own instrument. A log row this run announced (`email` is an object, `not_configured`
 included) is a plain green / red «BUY» / «SELL»; a row it did not announce (`email` null: decided again from history at
 start-up, or late after a pause) is grey and smaller, the worded ones say «BUY (дахин)», with a legend line. The card
-of such a row (the newest one after a restart) draws grey lines «TP (дахин)» / «SL (дахин)». Every other interval says
+of such a row (the newest one after a restart) draws grey lines «TP (дахин)» / «SL (дахин)», and says in words whether
+an earlier run announced it (next section). Every other interval says
 «Дохионы интервал M15». A log signal from closed market hours sits on the last candle before them (2026-12-23).
 No 5/5 study arrow, of either side, is drawn on a log signal's candle (nor for the same
 decision). Full screen stays the clean view: the arrows, no lines or boxes. Signals older than the log are not drawn
@@ -802,6 +807,79 @@ from before is kept):
 Selective mode (`TRADEPILOT_SELECTIVE_ONLY=true`): the admitted plans are the announced signals. Their arrows and
 boxes are drawn whatever the toggle says, in plain words («BUY · Орох бүс …»), and the interval note names M1, M5,
 M15 and M30. Tests: backend/tests/test_page_announced_first.py.
+
+## What the card says about the signal itself (2026-12-23)
+
+From the outside review of 2026-12-23: did this run of the server announce the signal, how old is it, does it repeat a
+position that is still open. Words and display only: not one signal more or fewer is decided, announced, mailed,
+journalled or graded because of them. Selective mode is outside this. Two sources: the signal's own `email` key (the
+log of `/api/state` and the tick's card), and the journal's rows the page already loads for the marker groups
+(`/api/outcomes?period=7d&side=all&origin=all&realistic=false`), by feed, side and `signal_time`: their `origin`,
+`decided_at` and `outcome.state`. The page asks for those rows every 120 s and 5 s after each M15 close, but not while
+it is hidden (a background tab, a minimized window): there they stay as old as they were. A position lives at most 24
+hours, so 7 days hold every open one.
+
+**A signal this run did not announce (`email` null).** The page is silent for it: it only counts as seen (in memory and
+in `tradepilot.lastSignal`), without a browser notice, a sound or a title flag, from the log and from the tick's card
+alike. Before 2026-12-23 an open page announced such a row as a new signal when it was newer than the last one the page
+had seen. Only an explicit null is silent; a row without the key (an older server) counts as announced. A signal is never
+served with null first and with its object a moment later: the decision and its email status are written in one hold of
+the feed's lock (`live.py`, `_apply`), and every tick and snapshot is made under the same lock, so the first answer that
+shows an announced signal has the object. The consequence: a signal that closes while the server is down is silent, also
+when the server is back three seconds after the close (nothing that closed before the first answer is announced, "Flow").
+It is in the log, on the card while it is valid, and grey on the chart. The card then says which of four it is, by the
+signal's journal row:
+
+- `live`: «Энэ дохиог {HH:MM}-д зарласан. Сервер дараа нь дахин ассан.» ({HH:MM} = its `decided_at`; a restart
+  changes neither its origin nor that time);
+- `replay`: «Энэ дохиог зарласан тухай бүртгэл алга: түүхээс дахин тооцсон.» Not "it was not announced": an earlier
+  run that announced it but could not write its journal leaves the same row, and so does one in selective mode, which
+  had a server and a price;
+- `late`: «Энэ дохиог зарлаагүй: шийдэх үед хугацаа нь дууссан байсан.»;
+- no row, or the rows are not loaded: «Сервер дахин ассаны дараа түүхээс тооцсон дохио. Өмнө зарласан эсэх нь
+  тодорхойгүй.» There can really be no row: a replay that begins in the middle of a run of signals can decide one that
+  was a duplicate when it closed, and the journal does not write it ("Signal outcomes").
+
+**Its age.** The card's line under the side ends with it: «… 21:15-д хаагдсан лаа · 14 минутын өмнө», under a minute
+«саяхан». An announced signal whose journal row was decided more than 60 s after its candle closed (the PC slept, the
+source was silent) says «Хоцорч зарласан: лаа хаагдсанаас {n} минутын дараа.» It is an announced signal, so its origin in
+«Дохионы түүх» is «Зарласан»; «Хоцорсон» there is one that had already expired when it was decided and was not announced
+(the help says both). A browser notice shown more than 60 s after
+the close begins with «Хоцорсон дохио: лаа {n} минутын өмнө хаагдсан, {left} минут үлдсэн.», and with «Ханш орох бүсээс
+гарсан. Хөөж орохгүй.» when the card of the same signal says `outside_zone`. The e-mail (`notify.signal_message`, `now` =
+the feed's time as it announces; the limit is `notify.LATE_SECONDS`) has the same «Хоцорсон дохио» line right after its
+first line, and its «Хүчинтэй» line names the minutes left as it went out in place of the full length («…, илгээх үед 14
+минут үлдсэн», on time «…, 30 минут»); on time the mail is byte for byte what it was before. All minutes are rounded
+down; under one minute left it is «1 минут хүрэхгүй хугацаа үлдсэн». A mail can be read later than it was sent: the end
+of the validity, a clock time, still holds then.
+
+**A repeat.** Measured on 2026-12-23: 76 of 120 announced signals came while an earlier announced one of the same side was
+still open in the simulation, at most 9 at once (the new one included), never an opposite one. Counted are the rows with
+`origin` `live`, of the card's feed and side, with an earlier `signal_time` and `outcome.state` `open`; not
+`pending_entry`, `uncertain`, late or replay rows. One function counts for the card and the notice. With k of them (side
+SELL or BUY, m = k + 1) the card has a box of its own right under the validity bar, in both zone states, not in the red
+of a loss: «Ижил чиглэлийн давталт: өмнөх {k} {side} симуляцаар нээлттэй хэвээр.» and «Ижил хэмжээгээр бүгдийг авбал
+нийт эрсдэл нэг арилжааныхаас ойролцоогоор {m} дахин их болно.» (about: the SL distances differ). It does not say that
+the signals belong to one movement: by the chart's own swings (`leg_id`) 49 of 79 repeats did not. It is worked out again on every tick, so it follows an exit without a new card. It
+adds «(сүүлийн тооцоогоор)» while the rows cannot be called fresh: they came before the card's candle closed (the first
+seconds) or do not hold the signal's own row yet, the newest request failed, or the page has lost the server. Without
+rows a card with `run` > 1 says «Өмнөх {side} симуляцаар нээлттэй эсэхийг шалгаж байна.» while the first answer is on
+its way, and «Өмнөх {side} симуляцаар нээлттэй эсэхийг шалгаж чадсангүй.» when the last request failed and there are no
+rows or only ones older than that candle: a failed request never reads as "none open". An opposite open position, which
+should not happen, gets «Эсрэг чиглэлийн өмнөх {n} {side} симуляцаар нээлттэй хэвээр.».
+
+The notice adds one line (its title does not change): «Давталт: өмнөх {k} {side} нээлттэй (симуляц)», with rows that are
+not fresh «Давталт: өмнөх {k} {side} нээлттэй (симуляц, {HH:MM}-д тооцсон)». A hidden page asks for no rows, so there
+they can be hours old; when they are not fresh and show none open, or there are none, a signal with `run` > 1 says
+«Дараалсан {run} дахь {side}. Өмнөх {side} симуляцаар нээлттэй эсэх нь тодорхойгүй.»: the server's own number, as in the
+e-mail, and never a silence that reads as a first signal. The hidden live region says the repeat once per signal, not on
+every tick, also when the rows show it only after the card came. The chip «Дараалсан N дахь» (`run`) shows in both zone
+states. The e-mail carries no such count, because the server does not know
+it when it writes the mail; it keeps its «Дараалсан N дахь» line. Repeats are not hidden, muted or graded: that would be
+a change of the rule.
+
+Tests: backend/tests/test_signal_words_web.py (the server's answers, a restart under an open page),
+backend/tests/test_page_signal_words.py (the sentences), backend/tests/test_notify.py (the mail).
 
 ## Chart reversals (Эргэлт)
 
@@ -1375,7 +1453,8 @@ the same rules version and side was still valid at its time (the same test
 as the duplicate filter, on what was really recorded). `origin`: `live` (decided while the server ran and announced),
 `late` (decided while the server ran, already expired, not announced) or
 `replay` (found by the history replay after a start; it may or may not have
-been announced by an earlier run).
+been announced by an earlier run: one that was keeps that run's `live` row,
+unless that run could not write its journal).
 
 `origin=announced` keeps the `live` rows only: the signals this server
 announced on the page, by browser notification and by email, that is the
@@ -1709,7 +1788,8 @@ pending row after the open SELL `r1-SELL-1797836400` that holds the slot), 36 of
 
 Cost: each request reads the feed's whole journal and runs up to 12 bootstraps (3 origins with their sides and the
 taken rows); the page asks only while «Дохионы түүх» shows, once a minute and at once for another period or side. The
-page shows it as «Нэмэлт хэмжүүр» right under the cards ("The page's layout and panels").
+page shows it as «Нэмэлт хэмжүүр» right under the cards, and since 2026-12-23 its `by_origin.live.one_at_a_time` as
+the first figure of the panel «Дохионы үр дүн», «Нэг удаад нэг позиц авбал» ("The page's layout and panels").
 
 ### More realistic conditions (`realistic` in `GET /api/outcomes`, 2026-12-21)
 
@@ -3447,7 +3527,8 @@ of its `--source`, and its `u` (undo) removes only the last reading of that sour
   snapshot that failed: they are asked for on their own. While snapshots fail, a new signal is announced from the
   tick's own card (notification, sound, tab title), once; the snapshot that
   comes later does not announce it again. Nothing is announced that way
-  before the page has had its first snapshot.
+  before the page has had its first snapshot, nor when the card's `email` is null
+  (this run of the server did not announce it; 2026-12-23).
 - The tab title's flags have an end. A new signal's flag ("BUY XAUUSD · ...")
   is shown while the card is that signal and is dropped when the signal has
   expired by the clock, which runs without ticks too: a lost server cannot
@@ -3802,7 +3883,7 @@ with the words under the icons under 860 px) links the screens:
 | Hash | Screen | What it holds |
 | --- | --- | --- |
 | `#live` (default) | «Шууд самбар» | chart, signal card / swing tabs, «Зах зээлийн шинжилгээ», «Таамаг» (2026-12-20), «Дараагийн мэдээ», «Сүүлийн дохио», «Хэлбэлзлийн хүрээ» (2026-12-20), tiles |
-| `#history` | «Дохионы түүх» | the journal's simulated outcomes, «Нэмэлт хэмжүүр» and «Илүү бодит нөхцөлөөр тооцвол» (2026-12-21), the row dialog, the reference log fold |
+| `#history` | «Дохионы түүх» | «Нэг удаад нэг позиц авбал» (2026-12-23), the journal's simulated outcomes, «Нэмэлт хэмжүүр» and «Илүү бодит нөхцөлөөр тооцвол» (2026-12-21), the row dialog, the reference log fold |
 | `#research` | «Судалгаа» | backtest, E1, grades, the forecast's record, «Дохионы чанар» (S1, 2026-12-10), «Таамгийн бүртгэл» (2026-12-20) |
 | `#calendar` | «Календарь» | the economic calendar, the event dialog, the AI digest fold |
 | `#settings` | «Тохиргоо» | notifications and sound, MT5 Bid/Ask check, data status, alerts, test e-mail |
@@ -3834,7 +3915,9 @@ fallback) and «Туршилтын таамаг» (off by default, remembered, o
 projection from the most recent completed candle), with «EMA 50 / 100»
 beside it (off by default, remembered: two lines over the candles of any
 interval, a view only; "The page and the chart" below). The right column: «Одоогийн дохио»
-(what, why in one line, when it is checked again; the score, five conditions, H1
+(what, why in one line, when it is checked again; since 2026-12-23 how old the
+signal is, whether this run of the server announced it and whether it repeats an
+open position, "What the card says about the signal itself" above; the score, five conditions, H1
 score, RSI / ATR and the filter only in the closed «Үндэслэл» fold, remembered)
 and «Дараагийн swing», and under them «Зах зээлийн шинжилгээ» ("Market analysis" above, "The panel on the
 page"). Under the chart (in one column: after the analysis card) «Таамаг» across the chart's column
@@ -3854,7 +3937,16 @@ blocks / BOS / CHoCH bullish #33ccff and bearish #f040d0, gaps #90a4ae / #bcaaa4
 rgba(207, 216, 220, 0.06).
 
 «Дохионы түүх». Filters with visible names «Хугацаа», «Чиглэл», «Дохионы гарал»
-(«Зөвхөн зарласан» by default). The counts always come from the server's `stats`
+(«Зөвхөн зарласан» by default). «Хугацаа» starts on «Бүх хугацаа» since 2026-12-23
+(«7 хоног» before: a 95% interval needs 10 days with a closed trade, which 7 days
+never have); a period the reader pressed stays (`tradepilot.outcomes.periodChosen`;
+each press stores its own filter only). The page before stored its default «7 хоног»
+with any press of a side or an origin, so a `7d` under its old key
+(`tradepilot.outcomes.period`) does not count; any other period there does.
+The panel «Дохионы үр дүн», under «Ботын симуляц», has
+«Нэг удаад нэг позиц авбал» (below) first; under it, headed «Бүх дохиог
+авбал (давхацсан позиц орсон)», the cards that count every signal, overlapping
+ones included, with the same numbers as before. Their counts always come from the server's `stats`
 and `stats_by_origin` over every row of the filter, never from the rows on
 screen, each origin apart, never one blended win rate: with «Зөвхөн зарласан»
 one card «Зарласан» (the filter's own counts) and a line «Энд тоологдоогүй:
@@ -3893,13 +3985,22 @@ refresh that comes from another feed (the server restarted with another source
 or symbol) drops the rows loaded with «Цааш» and starts again from page 1,
 saying so.
 
+«Нэг удаад нэг позиц авбал» (2026-12-23; `#out-one`, above `#out-stats`, with the tag «Симуляц»): the announced
+signals, each taken only when the one before it has let the slot go, so positions that overlap are not counted as if
+they were apart. It is `by_origin.live.one_at_a_time` of the `/api/outcomes/record` answer that «Нэмэлт хэмжүүр» draws
+(one request, the same check `recordAnswer`), for the period and side on show; the page computes no statistic. In
+plain sight: the mean net R (large), its 95% interval or the reason there is none, n, where 0 stands in the interval in
+the words of «Нэмэлт хэмжүүр» («0-ийг агуулж байна, ашигтай эсэх нь тодорхойгүй»), the win rate with its n, and taken /
+skipped / not judged. With «Бүх гарал» it still shows the announced ones only and says so. Loading, a failure,
+«Хуучирсан» with «Дахин оролдох», no closed trade and a held slot are each said in words, as in «Нэмэлт хэмжүүр».
+
 «Нэмэлт хэмжүүр» (2026-12-21; `div#out-record.out-stats.out-record` right after `#out-stats`;
 `/api/outcomes/record`, "The extra measures" above). Its own request for the period and side on show (every origin
 in one answer, so «Дохионы гарал» only redraws it); the heading «Нэмэлт хэмжүүр», then one card per origin
 (`.origin-card` with `data-record-origin`, never `data-origin`, in the cards' grid and order: «Зөвхөн зарласан» shows
 live only; «Бүх гарал» live, replay, and late when it has rows), each headed by its origin and «N дохио», then the
-method note. Every line carries its own n; words carry every meaning (never a colour alone). The live card with the
-journal as of 2026-12-21 07:30 UTC («Бүх хугацаа», cost 0.30):
+method note. Every line carries its own n; words carry every meaning (never a colour alone). The announced signals'
+figures with the journal as of 2026-12-21 07:30 UTC («Бүх хугацаа», cost 0.30):
 
 - «Тэнцэх win rate 43.9% (ашигтай арилжаа дунджаар +1.31 R, алдагдалтай нь −1.02 R; n = 100 хаагдсан) · бодит win
   rate 45.0% нь үүнээс дээш» («…, тэнцсэн {e} нь дунджаар {B}» when there are breakevens; «… нь үүнтэй тэнцүү»;
@@ -3913,7 +4014,8 @@ journal as of 2026-12-21 07:30 UTC («Бүх хугацаа», cost 0.30):
   алга»);
 - «Нэг удаад нэг позиц: авсан 37 · алгассан 64 · шүүгээгүй 1 · хаагдсан 36 (ашигтай 16 · алдагдалтай 20) · win rate
   44.4% · дундаж цэвэр R +0.01 (n = 36), 95% интервал −0.36 … +0.44 R (14 өдөр) · сүүлд авсан дохио нээлттэй: түүнээс
-  хойших дохиог хараахан шүүгээгүй» («· шүүгээгүй N» only when not 0; «· хаагдсан арилжаа алга» without a closed
+  хойших дохиог хараахан шүүгээгүй»: since 2026-12-23 this line is on the cards of the other origins only, the announced
+  signals' result is the headline above («· шүүгээгүй N» only when not 0; «· хаагдсан арилжаа алга» without a closed
   trade; the held row «нээлттэй», «орохыг хүлээж буй», «тодорхойгүй», «гарсан цаг нь журналд алга» or «төлөв нь
   тодорхойгүй»);
 - per side of the filter (`origin-card-line record-side`, `data-side`), n first: «BUY (38 хаагдсан): тэнцэх win rate
@@ -3931,7 +4033,9 @@ journal as of 2026-12-21 07:30 UTC («Бүх хугацаа», cost 0.30):
 The cards' «Энэ юу гэсэн үг вэ?» gains four items after «Хаагдсан»: «Тэнцэх win rate», «95% интервал» (approximate, not
 a pre-registered test, 0 inside: not known to be profitable), «Цуврал» (the rule in words; a run can be split across
 origins; the card chip «Дараалсан N дахь» is the server's own counter and can differ) and «Нэг удаад нэг позиц»
-(pending, open or not yet proved rows hold the slot; a position opened before the filter's start is not counted). The
+(pending, open or not yet proved rows hold the slot; a position opened before the filter's start is not counted).
+Since 2026-12-23 the items follow the new order: «Нэг удаад нэг позиц» comes before «Win rate», with «Бүх дохиог
+авбал» after it (every signal taken, so a movement with several signals counts several times). The
 answer is checked before it is drawn (`recordAnswer`): the label, the period and side asked for, this feed's source and
 symbol (another feed's answer is refused; the job waits for the first snapshot's feed), whole-number `resamples`, `seed` and `min_days` and `confidence` 0.95, and every origin's
 blocks adding up with their own n (the break-even counts and the reason they imply, the interval's n, days and bounds,
@@ -4008,8 +4112,9 @@ watchdog (no timer of their own, nothing while the page is hidden), each with a
 sequence number so that a late answer to an earlier choice never overwrites the
 newest: the history's page 1 (every 60 s and 5 s after each M15 close, while it
 shows), «Нэмэлт хэмжүүр» (`/api/outcomes/record?period=…&side=…`; while «Дохионы түүх» shows and once the feed is
-known: every 60 s and at once for another period or side), the marker groups (`/api/outcomes?period=7d&side=all&origin=all&realistic=false`, every
-120 s), «Сүүлийн дохио» and today's count (every 60 s), `/api/swing` (every 120 s,
+known: every 60 s and at once for another period or side), the marker groups, whose rows also give the card and the notice their words
+(`/api/outcomes?period=7d&side=all&origin=all&realistic=false`, every
+120 s and 5 s after each M15 close), «Сүүлийн дохио» and today's count (every 60 s), `/api/swing` (every 120 s,
 after each M15 close and when the card's signal changes), `/api/news` (every 60 s
 and when the snapshot's news summary changes), `/api/stats`, E1 and «Дохионы чанар» (`/api/quality`;
 every 120 s while «Судалгаа» shows), `/api/backtest` (once, then every 30 min), `/api/analysis` (while «Шууд

@@ -134,6 +134,14 @@ Signals only. Full plan: docs/PLAN.md.
   is off by default and says so in words («5/5», «Симуляц», «дохио биш»); in selective mode the admitted plans are
   the announced ones. The card's zone, TP and SL show on every interval (the owner's request).
   docs/WEB.md "The announced signals come first on the chart".
+- Signal words (2026-12-23, docs/WEB.md "What the card says about the signal itself"): display only. The page never
+  announces a signal whose `email` is null (this run of the server did not announce it; a missing key is loud), and
+  the server never serves null first and the object later (one hold of the feed's lock): keep both. The card says
+  whether an earlier run announced it, its age, and how many earlier announced signals of its side are still open
+  («давталт», from the journal's rows; a failed request is never "none open"). A signal announced more than 60 s
+  after its close says so on the card, in the notice and in the e-mail (notify.signal_message, now=; on time the mail
+  is byte for byte as before). The panel «Дохионы үр дүн» starts on «Бүх хугацаа» with «Нэг удаад нэг позиц авбал» first;
+  the cards that count every signal come second. Tests: backend/tests/test_signal_words_web.py, test_page_signal_words.py.
 - Market hours (2026-12-17, the owner's choice): the live filter and the 5/5 paper / selective entries use
   core.sessions.calendar_closed: gold's New York hours with US summer time plus CME's holiday schedule (Christmas, New
   Year, Good Friday closed; early closes on Christmas Eve and US holidays; docs/WEB.md "Market hours"); the tick names
