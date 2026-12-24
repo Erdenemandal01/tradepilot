@@ -1169,10 +1169,10 @@ commands, docs/DEPLOY.md "The long-lookback cone").
 
 **The pre-registration and its interlock.** `docs/prereg/2026-12-23-volcone-v2-daily.md` and `.json` fix the claims,
 the data, the model and the reading rules. The freeze is the owner's: he writes `2026-12-23-volcone-v2-daily.sha256`
-(two hash lines and a `frozen <UTC time>` line). A band is a percentile of the file, so before the freeze nobody may
-see one: without a key the server works out no band, reads no record and writes no row (the answer holds the reason
-and the daily file's dates and counts), and the back-test script computes nothing. `volcone_daily_prereg.state()`
-gives the key (one SHA-256 over the hashes of the `.md` and the `.json`; every forward row and the record carry it)
+(two hash lines and a `frozen <UTC time>` line; done on 2026-12-24, 07:58:06 UTC). A band is a percentile of the file,
+so before the freeze nobody may see one: without a key the server works out no band, reads no record and writes no row
+(the answer holds the reason and the daily file's dates and counts), and the back-test script computes nothing.
+`volcone_daily_prereg.state()` gives the key (one SHA-256 over the hashes of the `.md` and the `.json`; every forward row and the record carry it)
 only while everything holds, else the first of these reasons:
 
 | Reason | When |
@@ -1198,8 +1198,9 @@ next free number 3, and a new pre-registration.
   New York date (it turns at 18:00) from Monday to Friday without a full holiday closure, so a `1d` band made on a
   Friday lasts 72 hours. No 4-hour band: a daily close cannot say anything about it.
 - The anchor is the feed's last closed M15 candle, and only while the market is open on a trading day (the one-hour
-  daily break counts as open, the last hour before a weekend or holiday ends does not). No band on weekends and
-  holidays: the file has no price of them.
+  daily break counts as open, the last hour before a weekend or holiday ends does not). After the early halt of a US
+  holiday there is no band until 17:00 New York; from then on there is one when the evening session opens at 18:00, and
+  none when a weekend or a full closure follows. No band on weekends and holidays: the file has no price of them.
 - No look-ahead: a row dated D is used from D + 2 days 00:00 UTC on, and the file's newest row never (it may be an
   unfinished day).
 - A lookback is unavailable with its reason, never made from a shorter window: `history_too_short` (the file does not
@@ -1320,7 +1321,7 @@ The status and its reason, the first line that applies:
 | `unavailable` | `no_file` | there is no daily file |
 | `unavailable` | `invalid_file` | the loader refuses it or it cannot be opened (`data.reason` says which) |
 | `warming_up` / `unavailable` | null / `feed_down`, `no_candles` | the feed has never given a closed candle: it is starting / it is down, or runs without one |
-| `market_closed` | null | the market is closed (a weekend or a full holiday closure, its last hour included) |
+| `market_closed` | null | the market is closed (a weekend or a full holiday closure, its last hour included; the early halt of a US holiday) |
 | `unavailable` | `file_expired` | the last used row is more than 100 days old |
 | `warming_up` / `unavailable` | null / `feed_late`, `feed_down`, `feed_not_running` | the market has opened and its first candle has not closed yet: the feed is `ok` or starting / it is not |
 | `warming_up` | null | the bands are not worked out yet |
@@ -1385,7 +1386,7 @@ says «Бүх түүх».
   evaluation is on its way; rows of another version or pre-registration, not counted. The walk's counts by year sit in
   the fold «Түүхэн шалгалт жил бүрээр», newest first, under the sentence that one year's share is no conclusion.
 - The fixed notes: «Хүрээ нь зорилт биш, дохио биш, зөвлөгөө биш.» with what 68% means (the changes in percent that lay
-  inside, never old closes) and that the card's own record will show, after the freeze, how many really did; that the
+  inside, never old closes) and that the card's own record shows how many really did; that the
   band does not follow the present volatility (too narrow in a stormy phase, too wide in a quiet one) and is another model
   than the panel above it, with another record; «Энэ юу гэсэн үг вэ?» explains the terms, from the pre-registration and
   spot on, gives the day on which a band made on a Friday or a Saturday morning ends, and says that at least one of the

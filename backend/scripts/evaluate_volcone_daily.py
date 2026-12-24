@@ -91,7 +91,7 @@ def frozen_key(now: float) -> tuple[str, float]:
         return key, at
     if reason == "frozen_later":  # local time written as UTC, for instance
         raise Refused(reason, f"the time of the freeze in {pr.NAME}.sha256"
-                              + (f" ({_stamp(at)} UTC)" if at is not None else "") + " lies in the future")  # fmt: skip
+                              + (f" ({_moment(at)} UTC)" if at is not None else "") + " lies in the future")  # fmt: skip
     found = e1_prereg.check(pr.FOLDER, pr.NAME)
     if reason == "code_changed":
         words = "; ".join(pr.code_problems(found["json"]))
@@ -312,6 +312,11 @@ RATE_FROM = 20  # below this many windows a share says nothing: the count only
 
 def _stamp(seconds: float) -> str:
     return datetime.fromtimestamp(int(seconds), tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+def _moment(seconds: float) -> str:
+    """With its seconds: for the refusals that hold two moments side by side."""
+    return datetime.fromtimestamp(int(seconds), tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _share(hit: int, n: int) -> str:
@@ -597,8 +602,8 @@ def run(args: argparse.Namespace, now: float) -> int:
     if stored is not None and stored["prereg_sha256"] == key and stored.get("frozen_at") != int(frozen_at):
         # The key is over the text and the .json only, so an edited line would move the end of the transfer test unseen.
         was = stored.get("frozen_at")
-        raise Refused("other_freeze", f"{out} was made with the freeze at {_stamp(was) + ' UTC' if isinstance(was, int) else was}"
-                                      f", {pr.NAME}.sha256 now says {_stamp(frozen_at)} UTC: put the line back, or move that "
+        raise Refused("other_freeze", f"{out} was made with the freeze at {_moment(was) + ' UTC' if isinstance(was, int) else was}"
+                                      f", {pr.NAME}.sha256 now says {_moment(frozen_at)} UTC: put the line back, or move that "
                                       "record away yourself")  # fmt: skip
     candles = candles_of(args, frozen_at)
     counted = origins_by_dates(file.daily)

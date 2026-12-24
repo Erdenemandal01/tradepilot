@@ -1,0 +1,8 @@
+# SHA-256 per file, LF form (evaluate_volcone_daily --hashes); frozen on the owner's approval, given in the chat after a
+# summary of the text in Mongolian. The time below is the approval's. This file was written after one more comparison of
+# the text with the code; both are what they were at the approval (commit 3044c1a).
+# Code at freeze (LF form, pinned by the .json): backend/app/core/volcone_daily.py 0d138e508742ac5b8ebb0544301d1e4e2e30f53b8f6aee82c3a5ad834b030db4
+# backend/app/core/volcone.py 6e391a38bd2888ecdae8aa8243e508c0bbe860d0e1dd1cdfbe73d9c823e56044
+295064aeef482fb6a74b0b41e00e19abb9fe6e28966a19ab2950faf3895829e9  2026-12-23-volcone-v2-daily.md
+ab643a661566cac54721a5f02040aee055f26e2927c4717c77cdc8764eae3d42  2026-12-23-volcone-v2-daily.json
+frozen 2026-12-24 07:58:06 UTC

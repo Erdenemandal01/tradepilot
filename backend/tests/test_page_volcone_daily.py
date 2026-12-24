@@ -345,8 +345,9 @@ def test_the_fixed_words_say_what_the_band_is_and_is_not():
     assert rule.strip().startswith("Хүрээ нь зорилт биш, дохио биш, зөвлөгөө биш.") and "Ирээдүйд мөн тийм байна гэсэн амлалт биш" in rule
     # What lay inside are the changes in percent, not the closes themselves: the prices of 50 years ago lie far below any band.
     assert "100 үеийн 68-д нь ханшийн хувийн өөрчлөлт энэ хүрээний доод, дээд хувийн хооронд байсан" in rule and "100 хаалтын" not in rule
-    # In sight in every state, so it points to no record as if one were there (none is before the freeze).
-    assert "бодитоор хэд нь багтсаныг урьдчилсан бүртгэл батлагдсаны дараа энэ картын бүртгэлийн хүснэгт харуулна." in rule
+    # In sight in every state, so it points to no record as if one were there (none is before the back-test has run).
+    # Changed on purpose (2026-12-24): the owner has frozen the pre-registration, so the words "after it is approved" are gone.
+    assert "бодитоор хэд нь багтсаныг энэ картын бүртгэлийн хүснэгт харуулна." in rule
     assert "дээрх бүртгэл" not in rule
     assert "Ханш хүрээний захад хүрнэ гэсэн үг биш; хүрээнээс гарч ч болно." in rule
     outside = text[:text.index('<details id="volcone-daily-help"')]

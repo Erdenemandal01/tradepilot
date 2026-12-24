@@ -384,10 +384,11 @@ Signals only. Full plan: docs/PLAN.md.
 - Long-lookback cone «Урт хугацаа (spot өдрийн)» (built 2026-12-23 from the reviewed spec): the card «Хэлбэлзлийн
   хүрээ · Урт хугацаа», last on «Шууд самбар», GET /api/vol-cone-daily, its own thread. Model version 2: percentiles of
   the log returns of daily spot closes since 1974-12-31 (or of the last 10 years), no band on weekends and holidays;
-  one frozen evaluation per series at 300 (1d) or 150 (5d) scored rows from 52 weeks. As of 2026-12-23 nothing is
-  frozen, imported or run, so the card shows no band. Waiting for the owner (docs/DEPLOY.md, in this order): approve
-  docs/prereg/2026-12-23-volcone-v2-daily.md and write its .sha256, deploy, import the registered export, run
-  evaluate_volcone_daily once; then a new export about once a month (the page asks after 45 days, no band after 100).
+  one frozen evaluation per series at 300 (1d) or 150 (5d) scored rows from 52 weeks. Frozen by the owner's .sha256 at
+  2026-12-24 07:58:06 UTC: core/volcone_daily.py and core/volcone.py must not be edited, nor the text or its .json. Still
+  to do (docs/DEPLOY.md, steps 5 to 8, each on the owner's word): deploy, import the registered export, run
+  evaluate_volcone_daily once; until the import the card shows no band. Then a new export about once a month (the page
+  asks after 45 days, no band and no forward row after 100).
   Its tests use invented prices only; the Mongolian wording needs his reading.
 - Brought into the web app on 2026-11-24 at the owner's request: the signal journal
   (data/signals.db, backend/app/journal.py) with simulated outcomes («Симуляц», estimated cost
