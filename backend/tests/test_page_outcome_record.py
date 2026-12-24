@@ -18,8 +18,8 @@ from backend.tests.test_page_text import APP, PAGE, TREE, history_script, js_par
 RECORD_PARTS = (
     "RECORD_URL", "recordUrl", "RECORD_BE_REASONS", "RECORD_MEAN_REASONS", "RECORD_POSITIONS", "RECORD_SIDE_WORDS",
     "RECORD_HELD_WORDS", "recordIntervalOk", "recordBlockOk", "recordAnswer", "recordBreakEvenText", "recordZeroWords",
-    "recordIntervalText", "recordShortInterval", "recordRunsText", "recordOneText", "recordSideText", "recordMethodText",
-    "recordCard", "outRecordNodes", "renderOutRecord",
+    "recordIntervalText", "recordShortInterval", "recordRunsText", "recordHeldText", "recordOneText", "recordSideText", "recordMethodText",
+    "recordCard", "outRecordNodes", "outOneNodes", "renderOutOne", "renderOutRecord",
 )  # fmt: skip
 
 
@@ -128,7 +128,7 @@ def test_the_record_block_sits_right_under_the_cards_with_its_help_and_says_dohi
     assert lines[at + 1] == '<div id="out-record" class="out-stats out-record"><div class="empty">Ачаалж байна</div></div>'
     assert lines[at + 2] == '<details id="out-help" class="help-details">'
     help_text = TREE.by_id("out-help")["text"]
-    terms = ["Хаагдсан", "Тэнцэх win rate", "95% интервал", "Цуврал", "Нэг удаад нэг позиц", "Оролтгүй дууссан"]
+    terms = ["Нэг удаад нэг позиц", "Хаагдсан", "Тэнцэх win rate", "95% интервал", "Цуврал", "Оролтгүй дууссан"]
     assert [help_text.index(term + ":") for term in terms] == sorted(help_text.index(term + ":") for term in terms)
     for words in ("нийт дүн тэг гарах win rate", "UTC өдрөөр бүлэглэж", "урьдчилан бүртгэсэн шалгалт биш",
                   "Цувралыг шийдэгдэх үед журналд байсан мөрөөр тогтоох тул дараа нь өөрчлөгдөхгүй",
@@ -231,10 +231,8 @@ def test_the_cards_say_the_servers_numbers_with_their_n_in_words_in_node(tmp_pat
         " үүнээс дээш",
         "Дундаж цэвэр R +0.03 (n = 100), 95% интервал −0.36 … +0.45 R (UTC өдрөөр бүлэглэсэн bootstrap, 14 өдөр): 0-ийг агуулж байна,"
         " ашигтай эсэх нь тодорхойгүй",
+        # Changed on purpose (2026-12-23): its one-at-a-time line is the headline of «Дохионы үр дүн» (test_page_signal_words).
         "Цуврал: 100 хаагдсан дохио 27 цувралд (цувралд дунджаар 3.7 дохио, хамгийн урт нь 10)",
-        "Нэг удаад нэг позиц: авсан 37 · алгассан 64 · шүүгээгүй 1 · хаагдсан 36 (ашигтай 16 · алдагдалтай 20) · win rate 44.4% · дундаж"
-        " цэвэр R +0.01 (n = 36), 95% интервал −0.36 … +0.44 R (14 өдөр) · сүүлд авсан дохио нээлттэй: түүнээс хойших дохиог хараахан"
-        " шүүгээгүй",
         "BUY (38 хаагдсан): тэнцэх win rate 43.9%, бодит 42.1% (доош) · дундаж цэвэр R −0.04, 95% интервал тооцоогүй: 8 өдөр, 10"
         " хэрэгтэй · 11 цуврал",
         "SELL (62 хаагдсан): тэнцэх win rate 43.8%, бодит 46.8% (дээш) · дундаж цэвэр R +0.07, 95% интервал −0.45 … +0.67 R (11 өдөр)"
@@ -253,6 +251,8 @@ def test_the_cards_say_the_servers_numbers_with_their_n_in_words_in_node(tmp_pat
     assert late[1] == "Дундаж цэвэр R −0.63 (n = 6), 95% интервал тооцоогүй: 3 өдөр, 10 хэрэгтэй"
     assert late[4] == ("BUY (3 хаагдсан): тэнцэх win rate тооцох боломжгүй (ашигтай арилжаа алга) · дундаж цэвэр R −1.05, 95% интервал"
                        " тооцоогүй: 2 өдөр, 10 хэрэгтэй · 2 цуврал")
+    assert late[3] == ("Нэг удаад нэг позиц: авсан 11 · алгассан 1 · хаагдсан 5 (ашигтай 1 · алдагдалтай 4) · win rate 20.0% · дундаж"
+                       " цэвэр R −0.55 (n = 5), 95% интервал тооцоогүй: 3 өдөр, 10 хэрэгтэй")
     method = ("Гарал бүрийг тусад нь, дээрх шүүлтүүрээр (хугацаа, чиглэл) тооцсон; нэг нийлбэр гаргахгүй. 95% интервал: хаагдсан"
               " арилжааг UTC өдрөөр бүлэглэж 10,000 удаа дахин сонгосон bootstrap (seed 20261210, S1-ийн үнэлгээтэй ижил арга); өдрийн"
               " тоо 10 хүрэхгүй бол өгөхгүй. Интервал ойролцоо (өдөр цөөн үед нарийн гарах хандлагатай) бөгөөд урьдчилан бүртгэсэн"
@@ -262,9 +262,7 @@ def test_the_cards_say_the_servers_numbers_with_their_n_in_words_in_node(tmp_pat
     # «Зөвхөн зарласан»: the announced signals only; a side filter: that side's line only.
     assert got["announced"]["origins"] == ["live"] and got["announced"]["lines"][0] == live
     b = got["buy"]
-    assert b["sides"] == [[["BUY", "origin-card-line record-side"]]] * 3 and b["lines"][0][4] == live[4]
-    assert b["lines"][0][3] == ("Нэг удаад нэг позиц: авсан 38 · алгассан 0 · хаагдсан 38 (ашигтай 16 · алдагдалтай 22) · win rate"
-                                " 42.1% · дундаж цэвэр R −0.04 (n = 38), 95% интервал тооцоогүй: 8 өдөр, 10 хэрэгтэй")
+    assert b["sides"] == [[["BUY", "origin-card-line record-side"]]] * 3 and b["lines"][0][3] == live[3]
     # No win in an origin, and a pending row holding the slot with a row behind it.
     w = got["noWin"]["lines"][2]
     assert w[0] == "Тэнцэх win rate: тооцох боломжгүй, ашигтай арилжаа алга (n = 3 хаагдсан)"

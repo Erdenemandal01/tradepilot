@@ -162,6 +162,108 @@ def test_a_decision_that_was_not_sent_has_no_email(decision):
         notify.signal_message(decision, "XAUUSD", "M15", "binance", 8)
 
 
+# --- a signal announced late (2026-12-23) -----------------------------------------------
+#
+# The two mails below were printed by the code before ``now`` existed: they are fixed text, not built by a helper.
+
+PLAIN_SUBJECT = "[TradePilot] XAUUSD BUY · ? зэрэглэл · 4000.00"
+PLAIN_MAIL = """\
+XAUUSD · M15 · BUY · ? зэрэглэл
+Орох бүс (binance ханшаар): 3999.00 – 4001.00 (жишиг 4000.00)
+SL: орсон үнээс −6.00 (binance 3994.00)
+TP: орсон үнээс +8.00 (binance 4008.00)
+Хүчинтэй: 05:30 хүртэл (UTC+8), 30 минут
+Оноо: +4/5 · H1 оноо: +2 · RSI 61.3 · ATR 4.00
+Төлөв: туршилтын дүрэм. Phase 4 backtest-ийн хураангуй одоо уншигдсангүй (data/backtest_summary.json); дүнг самбараас шалгана уу.
+Мэдээний шүүлтүүр: унтраалттай (off).
+AI нэгтгэл: унтраалттай. AI зөвхөн зэрэглэл тогтооно.
+Түвшнүүд binance-ийн ханшаар. SL, TP-г MT5 дээр орсон үнээсээ зайгаар нь тавина.
+Санхүүгийн зөвлөгөө биш. Систем захиалга илгээдэггүй."""
+FULL_SUBJECT = "[TradePilot] XAUUSD SELL · A зэрэглэл · 4000.00"
+FULL_MAIL = """\
+XAUUSD · M15 · SELL · A зэрэглэл
+Орох бүс (binance ханшаар): 3999.00 – 4001.00 (жишиг 4000.00)
+SL: орсон үнээс +6.00 (binance 4006.00)
+TP: орсон үнээс −8.00 (binance 3992.00)
+Хүчинтэй: 06:00 хүртэл (UTC+8), 30 минут
+Оноо: -4/5 · H1 оноо: -2 · RSI 61.3 · ATR 4.00
+Дараалсан 2 дахь SELL
+Зэрэглэл A: AI мэдээний чиглэл дохиотой нийцсэн.
+Төлөв: туршилтын дүрэм. Phase 4 backtest хийгдсэн: шалгуур бичигдсэнээрээ туршсан зардлуудад (0.13 / 0.30 / 0.60 USD) хангагдсан, гэвч 95%-ийн интервал бүр 0-ийг агуулна: давуу тал батлагдаагүй.
+Мэдээний шүүлтүүр: shadow горим (бүртгэдэг, хаадаггүй). Календарь: бэлэн.
+AI нэгтгэл: бэлэн; алтны чиглэл буурах тал руу. AI зөвхөн зэрэглэл тогтооно.
+Түвшнүүд binance-ийн ханшаар. SL, TP-г MT5 дээр орсон үнээсээ зайгаар нь тавина.
+Санхүүгийн зөвлөгөө биш. Систем захиалга илгээдэггүй."""
+
+
+def plain_mail(**now: float | None) -> tuple[str, str]:
+    """A BUY whose candle closed at START, with nothing optional."""
+    return notify.signal_message(sent(BUY), "XAUUSD", "M15", "binance", 8, **now)
+
+
+def full_mail(**now: float | None) -> tuple[str, str]:
+    """The second SELL of a run (its candle closed at START + 2 * M15), with every optional line but the news note."""
+    second = sent(SELL, run_after=sent(SELL), at=START + 2 * M15)
+    return notify.signal_message(
+        second, "XAUUSD", "M15", "binance", 8,
+        {"state": "done", "costs": [0.13, 0.3, 0.6], "gate_met": "all", "intervals_include_zero": "all"},
+        {"mode": "shadow", "calendar": "ready"},
+        grade={"grade": "A", "reason": "agrees"}, digest={"status": "ready", "gold_bias": "bearish"}, **now,
+    )  # fmt: skip
+
+
+def test_without_now_every_byte_of_the_mail_is_as_before():
+    assert plain_mail() == plain_mail(now=None) == (PLAIN_SUBJECT, PLAIN_MAIL)
+    assert full_mail() == full_mail(now=None) == (FULL_SUBJECT, FULL_MAIL)
+
+
+@pytest.mark.parametrize("age", [-2.0, 0, 3, 59, 59.999, 60, 60.0])
+def test_on_time_every_byte_of_the_mail_is_as_before(age):
+    # Up to 60 seconds after the close, that moment included (a clock a little behind the close as well).
+    assert plain_mail(now=START + age) == (PLAIN_SUBJECT, PLAIN_MAIL)
+    assert full_mail(now=START + 2 * M15 + age) == (FULL_SUBJECT, FULL_MAIL)
+
+
+@pytest.mark.parametrize(
+    ("age", "ago", "left"),
+    [
+        (60.001, 1, "28 минут үлдсэн"),
+        (61, 1, "28 минут үлдсэн"),
+        (119.9, 1, "28 минут үлдсэн"),
+        (120, 2, "28 минут үлдсэн"),
+        (121, 2, "27 минут үлдсэн"),
+        (14 * 60 + 30, 14, "15 минут үлдсэн"),
+        (15 * 60, 15, "15 минут үлдсэн"),
+        (29 * 60, 29, "1 минут үлдсэн"),
+        (29 * 60 + 0.5, 29, "1 минут хүрэхгүй хугацаа үлдсэн"),
+        (29 * 60 + 59.9, 29, "1 минут хүрэхгүй хугацаа үлдсэн"),
+    ],
+)
+def test_a_late_mail_says_how_old_the_candle_is_and_how_long_is_left(age, ago, left):
+    # Both rounded down: never younger words than the candle's whole minutes, never more time than there is.
+    for (subject, body), old_subject, old, until in (
+        (plain_mail(now=START + age), PLAIN_SUBJECT, PLAIN_MAIL, "05:30"),
+        (full_mail(now=START + 2 * M15 + age), FULL_SUBJECT, FULL_MAIL, "06:00"),
+    ):
+        first, *rest = old.split("\n")
+        fixed = f"Хүчинтэй: {until} хүртэл (UTC+8), 30 минут"
+        assert rest.count(fixed) == 1
+        expected = [first, f"Хоцорсон дохио: лаа {ago} минутын өмнө хаагдсан, {left}."]
+        # The minutes left hold as the mail goes out, and it is read later: the validity line says so.
+        expected += [f"Хүчинтэй: {until} хүртэл (UTC+8), илгээх үед {left}" if text == fixed else text for text in rest]
+        # The one new line right after the first, the validity's length replaced; everything else byte for byte.
+        assert body.split("\n") == expected
+        assert subject == old_subject
+
+
+def test_a_mail_made_as_the_signal_runs_out_never_counts_below_zero():
+    # The feed announces only a signal that is still valid; the clock can pass its end while the mail is written.
+    for age in (2 * M15, 2 * M15 + 5):
+        body = plain_mail(now=START + age)[1]
+        assert "Хоцорсон дохио: лаа 30 минутын өмнө хаагдсан, 1 минут хүрэхгүй хугацаа үлдсэн." in body.split("\n")
+        assert "-" not in line(body.split("\n"), "Хүчинтэй:")
+
+
 # --- alerts ---------------------------------------------------------------------------
 
 

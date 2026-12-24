@@ -34,6 +34,7 @@
   const SNAPSHOT_PAUSE_MS = 5000; // after a failed /api/state: asked again this much later
   const SNAPSHOT_FAILS_SHOWN = 3; // this many failed in a row: the page says so
   const ALERT_FLAG_MS = 60000; // how long "the feed is back" stays in the tab title
+  const LATE_AFTER_S = 60; // announced or shown later than this after the candle's close: said so (notify.LATE_SECONDS)
   const TAIL_BARS = 3; // newest candles asked for while the chart's own stream is silent (not on M15)
   const TAIL_EVERY_MS = 1500;
   const TAIL_FAILS_SHOWN = 3;
@@ -102,7 +103,8 @@
     swingLines: 'tradepilot.swing.lines', // '1': the swing levels are drawn on the chart
     analysisWindow: 'tradepilot.analysis.window', // «Зах зээлийн шинжилгээ»: the targets' window, '30m' | '1h' | '4h'
     ledgerHorizon: 'tradepilot.ledger.horizon', // «Таамгийн бүртгэл»: '15m' | '1h' | '4h' | '24h'
-    outPeriod: 'tradepilot.outcomes.period',
+    outPeriod: 'tradepilot.outcomes.periodChosen', // a period the reader pressed (since 2026-12-24)
+    outPeriodOld: 'tradepilot.outcomes.period', // the page before wrote its default here too: read only (storedPeriod)
     outSide: 'tradepilot.outcomes.side',
     outOrigin: 'tradepilot.outcomes.origin', // 'announced' | 'all'
     newsAll: 'tradepilot.news.all', // '1': the calendar card lists every currency, not USD only
@@ -262,6 +264,7 @@
     cardChipShown: null,
     cardUpdate: null,
     cardSaid: null,
+    repeatSaid: null, // what assistive technology was told of a signal's repeat: {time, count, failure} (repeatToTell)
     notesKey: null,
     reasonsKey: null,
     logKey: null,
@@ -709,6 +712,11 @@
       return head;
     }
     return head + ' · ' + fmtStamp(closeTime, now) + '-д хаагдсан лаа';
+  }
+
+  /* How long ago a signal's candle closed, in whole minutes rounded down. */
+  function ageWords(seconds) {
+    return seconds >= 60 ? Math.floor(seconds / 60) + ' минутын өмнө' : 'саяхан';
   }
 
   function nextCheckText(nextCheck, now) {
@@ -1744,6 +1752,75 @@
     return null;
   }
 
+  /*
+   * The sentence on earlier signals that are still open in the simulation ('' when there is nothing to say): a repeat
+   * with its count, or, for a signal the server counts as one of a run, that the count could not be had. A failed or
+   * missing answer is never «none open».
+   */
+  function repeatSentence(row, about) {
+    if (!about.open) {
+      return row.run > 1
+        ? 'Өмнөх ' + row.side + ' симуляцаар нээлттэй эсэхийг ' + (about.failed ? 'шалгаж чадсангүй.' : 'шалгаж байна.')
+        : '';
+    }
+    return about.open.same === 0 ? '' : 'Ижил чиглэлийн давталт: өмнөх ' + about.open.same + ' ' + row.side +
+      ' симуляцаар нээлттэй хэвээр' + (about.fresh ? '' : ' (сүүлийн тооцоогоор)') + '.';
+  }
+
+  /*
+   * What assistive technology is still to be told of a repeat ('' for nothing): the count once per signal, as soon as
+   * the rows show one, also when they come after the card; that the count could not be had once as well, which does not
+   * keep the count from being told later. «шалгаж байна» is not told: the answer follows.
+   */
+  function repeatToTell(card) {
+    const about = signalJournal(card);
+    const words = about.open || about.failed ? repeatSentence(card, about) : '';
+    const last = view.repeatSaid;
+    const told = last && last.time === card.time ? last : { time: card.time, count: false, failure: false };
+    if (!words || told.count || (!about.open && told.failure)) {
+      return '';
+    }
+    told[about.open ? 'count' : 'failure'] = true;
+    view.repeatSaid = told;
+    return words;
+  }
+
+  /*
+   * What the card says of its announcement, by the signal's own journal row: that this run of the server did not announce
+   * it (`email` null, docs/WEB.md), and that it was announced late. An older server sends no `email`: nothing is said.
+   * A replayed row does not prove that nobody was told (an earlier run that could not write its journal leaves the same
+   * row), nor that the server was down (one in selective mode does too): only that no announcement is on record.
+   */
+  function announcedLines(card, own, now) {
+    const origin = own ? own.origin : null;
+    const lines = [];
+    if (card.email === null) {
+      lines.push(
+        origin === 'live' ? 'Энэ дохиог ' + (isNum(own.decided_at) ? fmtStamp(own.decided_at, now) + '-д ' : '') +
+            'зарласан. Сервер дараа нь дахин ассан.' :
+          origin === 'replay' ? 'Энэ дохиог зарласан тухай бүртгэл алга: түүхээс дахин тооцсон.' :
+            origin === 'late' ? 'Энэ дохиог зарлаагүй: шийдэх үед хугацаа нь дууссан байсан.' :
+              'Сервер дахин ассаны дараа түүхээс тооцсон дохио. Өмнө зарласан эсэх нь тодорхойгүй.'
+      );
+    }
+    if (origin === 'live' && own.decided_at - own.signal_time > LATE_AFTER_S) {
+      lines.push('Хоцорч зарласан: лаа хаагдсанаас ' + Math.floor((own.decided_at - own.signal_time) / 60) + ' минутын дараа.');
+    }
+    return lines;
+  }
+
+  /* «Дараалсан 3 дахь SELL»: the server's own count of a run; null for the first of one. */
+  function runChip(card) {
+    return isNum(card.run) && card.run > 1
+      ? chipNode(
+        'Дараалсан ' + card.run + ' дахь ' + card.side,
+        '',
+        null,
+        'Ижил чиглэлийн дохио дараалан ' + card.run + ' дахь удаагаа гарч байна.'
+      )
+      : null;
+  }
+
   function buildSignal(card) {
     const buy = card.side === 'BUY';
     const dir = buy ? 1 : -1;
@@ -1761,6 +1838,8 @@
     if (isNum(card.score)) {
       nodes.push(el('div', 'card-why', signalWhy(card)));
     }
+    const told = [el('div', 'card-told'), el('div', 'card-told')]; // announcedLines, filled in by update()
+    nodes.push.apply(nodes, told);
 
     const fill = el('div', outside ? 'bar-fill is-warn' : 'bar-fill');
     const bar = el('div', 'bar');
@@ -1774,6 +1853,10 @@
     validityHead.append(el('span', null, 'Хүчинтэй хугацаа'), untilNode);
     const validity = el('div', 'validity');
     validity.append(validityHead, bar);
+    // A repeat of an open position, under the bar in both zone states; its words follow the newest rows (update()).
+    const repeatLines = [el('div', 'box-strong'), el('div', 'box-text'), el('div', 'box-text')];
+    const repeat = boxNode(repeatLines, 'repeat-box');
+    const run = runChip(card);
 
     let chip;
     const priceNode = el('span');
@@ -1785,8 +1868,11 @@
       where.append(priceNode);
       const chips = el('div', 'chips');
       chips.appendChild(gradeChip(card)); // the stored grade, outside the zone as well
+      if (run) {
+        chips.appendChild(run);
+      }
       nodes.push(
-        validity,
+        validity, repeat,
         chips,
         boxNode([
           el('div', 'box-strong', 'Ханш орох бүсээс гарсан. Хөөж орохгүй.'),
@@ -1797,7 +1883,7 @@
       );
     } else {
       chip = chipNode('', 'up', 'clock');
-      nodes.push(validity);
+      nodes.push(validity, repeat);
 
       const chips = el('div', 'chips');
       chips.appendChild(gradeChip(card));
@@ -1808,15 +1894,8 @@
       if (mail) {
         chips.appendChild(mail);
       }
-      if (isNum(card.run) && card.run > 1) {
-        chips.appendChild(
-          chipNode(
-            'Дараалсан ' + card.run + ' дахь ' + sideName,
-            '',
-            null,
-            'Ижил чиглэлийн дохио дараалан ' + card.run + ' дахь удаагаа гарч байна.'
-          )
-        );
+      if (run) {
+        chips.appendChild(run);
       }
       nodes.push(chips);
 
@@ -1865,7 +1944,25 @@
         fill.style.width = share.toFixed(1) + '%';
         bar.setAttribute('aria-valuenow', String(Math.round(share)));
         bar.setAttribute('aria-valuetext', words);
-        setText(sub, candleLine(card.time, tick.now));
+        setText(sub, candleLine(card.time, tick.now) + (state.lost ? '' : ' · ' + ageWords(tick.now - card.time)));
+        const about = signalJournal(card);
+        announcedLines(card, about.own, tick.now).concat('', '').slice(0, 2).forEach(function (line, i) {
+          setText(told[i], line);
+          show(told[i], line !== '');
+        });
+        const same = about.open ? about.open.same : 0;
+        const opposite = about.open ? about.open.opposite : 0; // should not happen: a plain sentence of its own
+        [
+          repeatSentence(card, about),
+          same > 0 ? 'Ижил хэмжээгээр бүгдийг авбал нийт эрсдэл нэг арилжааныхаас ойролцоогоор ' + (same + 1) +
+            ' дахин их болно.' : '',
+          opposite > 0 ? 'Эсрэг чиглэлийн өмнөх ' + opposite + ' ' + (buy ? 'SELL' : 'BUY') + ' симуляцаар нээлттэй хэвээр' +
+            (about.fresh ? '' : ' (сүүлийн тооцоогоор)') + '.' : '',
+        ].forEach(function (line, i) {
+          setText(repeatLines[i], line);
+          show(repeatLines[i], line !== '');
+        });
+        show(repeat, repeatLines.some(function (line) { return !line.hidden; }));
         const shown = shownPrice(tick);
         const shut = !marketState().open;
         const last = shut || shown.held;
@@ -2156,11 +2253,16 @@
       view.cardChipShown = null;
       view.cardUpdate = built.update;
 
-      // Told to assistive technology only when the kind, the state or the side changes.
+      // Told to assistive technology only when the kind, the state or the side changes, or another signal comes; that
+      // it repeats an open position once per signal (not again when the price leaves the zone).
       if (card) {
-        const said = [card.kind, card.state, card.side].join('|');
-        if (view.cardSaid !== null && view.cardSaid !== said && built.said) {
-          announce('Одоогийн дохио: ' + built.said);
+        const signal = card.kind === 'signal';
+        const said = [card.kind, card.state, card.side, signal ? card.time : ''].join('|');
+        if (view.cardSaid === null && signal) {
+          view.repeatSaid = { time: card.time, count: true, failure: true }; // on screen as the page loaded: read there
+        } else if (view.cardSaid !== null && view.cardSaid !== said && built.said) {
+          const repeat = signal ? repeatToTell(card) : '';
+          announce('Одоогийн дохио: ' + built.said + (repeat ? ' ' + repeat : ''));
         }
         view.cardSaid = said;
       }
@@ -2183,6 +2285,10 @@
 
     if (tick && view.cardUpdate) {
       view.cardUpdate(tick);
+    }
+    const repeat = card && card.kind === 'signal' ? repeatToTell(card) : ''; // the rows came after the card
+    if (repeat) {
+      announce(repeat);
     }
     renderCardNotes();
   }
@@ -6496,6 +6602,16 @@
     return allowed.indexOf(kept) !== -1 ? kept : fallback;
   }
 
+  /*
+   * The period of «Дохионы түүх»: the one the reader pressed, else all time (2026-12-23: an interval needs 10 days with a
+   * closed trade, which 7 days never have). The page before stored all three filters at any press, its own default
+   * «7 хоног» with them: under its key a '7d' may be nobody's choice and does not count; any other period was pressed.
+   */
+  function storedPeriod() {
+    const before = storedChoice(STORE.outPeriodOld, PERIODS, 'all');
+    return storedChoice(STORE.outPeriod, PERIODS, before === '7d' ? 'all' : before);
+  }
+
   const panels = {
     candle: null, // open time of the newest closed M15 candle the ticks showed
     candleWall: 0, // Date.now() when it changed
@@ -6545,7 +6661,7 @@
       tileEvent: null, // the event the «Дараагийн мэдээ» tile shows (its «Дэлгэрэнгүй» opens its dialog)
       all: readStore(STORE.newsAll) === '1',
     },
-    period: storedChoice(STORE.outPeriod, PERIODS, '7d'),
+    period: storedPeriod(),
     side: storedChoice(STORE.outSide, SIDES, 'all'),
     origin: storedChoice(STORE.outOrigin, ORIGINS, 'announced'),
     tab: storedChoice(STORE.tab, ['swing', 'signal'], 'signal'),
@@ -7045,6 +7161,49 @@
   }
 
   /*
+   * What the journal's rows (panels.legs.recent) say about one signal, by its side and time: its own row (`own`), and how
+   * many earlier announced signals are still open in the simulation, of its side (`same`) and of the other (`opposite`).
+   * Only rows of this page's feed; one still waiting to enter, an uncertain one, a late and a replayed one are no open
+   * position. null: no rows of this feed. The card and the browser notice both count here.
+   */
+  function journalAbout(recent, side, time) {
+    if (!recent || rowFeedProblem({}, recent.feed)) {
+      return null;
+    }
+    const found = { own: null, same: 0, opposite: 0 };
+    for (const row of recent.rows) {
+      if (!row || (row.side !== 'BUY' && row.side !== 'SELL') || rowFeedProblem(row, recent.feed)) {
+        continue;
+      }
+      if (row.side === side && row.signal_time === time) {
+        found.own = row;
+      } else if (row.origin === 'live' && row.signal_time < time && row.outcome && row.outcome.state === 'open') {
+        found[row.side === side ? 'same' : 'opposite'] += 1;
+      }
+    }
+    return found;
+  }
+
+  /*
+   * The same for a signal the page shows, with what those rows are worth now. open: the counts, or null when there are no
+   * rows, or only ones from before the signal's candle closed and the newest request failed. fresh: they are from after
+   * that close; the journal writes the signal's own row and works the open outcomes out again in one step, so without
+   * that row the outcomes are still the ones from before. at: when the rows came (the server's clock).
+   */
+  function signalJournal(row) {
+    const job = panels.legs;
+    const found = journalAbout(job.recent, row.side, row.time);
+    const after = isNum(job.okServer) && job.okServer >= row.time;
+    return {
+      own: found ? found.own : null,
+      open: found && (after || !job.error) ? found : null,
+      failed: Boolean(job.error),
+      fresh: Boolean(found && found.own) && after && !job.error && !state.lost,
+      at: job.okServer,
+    };
+  }
+
+  /*
    * Which panels are asked for follows the screen on show (the router, screens.current): the history's
    * outcomes while «Дохионы түүх» shows, the grades while «Судалгаа» shows. The swing view, the news,
    * the marker legs, the backtest (the rules tile on «Шууд самбар») and both streams run on every screen.
@@ -7111,7 +7270,9 @@
     // «Дохионы түүх» gets the block and each row's own.
     const legs = panels.legs;
     if (panelDue(legs, PANEL_EVERY_MS.legs)) {
-      runPanelJob(legs, outcomesUrl('7d', 'all', 'all') + NO_REALISTIC, takeLegs);
+      runPanelJob(legs, outcomesUrl('7d', 'all', 'all') + NO_REALISTIC, takeLegs).then(function () {
+        safe(renderCard); // what the rows say about its signal, or that they could not be had
+      });
     }
     pollPositionStudy();
     pollRangeCone();
@@ -7338,7 +7499,7 @@
   const EXIT_WORDS = { tp: 'TP', sl: 'SL', time: '24 цаг өнгөрсөн' };
   // The row's origin as a small badge: [word, tag class, explanation].
   const ORIGIN_BADGES = {
-    live: ['Зарласан', 'tag-info', 'Сервер ажиллаж байхад хаагдсан лаан дээр гарч, тэр даруй зарлагдсан (хуудас, хөтчийн мэдэгдэл, и-мэйл).'],
+    live: ['Зарласан', 'tag-info', 'Сервер ажиллаж байхад шийдэж, хүчинтэй хугацаанд нь зарласан (хуудас, хөтчийн мэдэгдэл, и-мэйл).'],
     late: ['Хоцорсон', 'tag-warn', 'Сервер шийдэх үед хүчинтэй хугацаа нь аль хэдийн дууссан: зарлаагүй.'],
     replay: ['Дахин тооцсон', 'tag-neutral', 'Сервер асах үед түүхээс дахин тооцсон: энэ удаа зарлаагүй, өмнөх ажиллалтад зарлагдсан байж магадгүй.'],
   };
@@ -7533,7 +7694,7 @@
     const nodes = [];
     const total = el('div', 'out-total');
     total.append(el('strong', 'out-total-value', countOf(stats.total)), ' дохио энэ шүүлтүүрт · доорх тоо бүх хуудсыг хамарна');
-    nodes.push(total);
+    nodes.push(total, el('h3', 'label', 'Бүх дохиог авбал (давхацсан позиц орсон)'));
     const cards = el('div', 'origin-cards');
     if (announced) {
       cards.appendChild(originCard('live', stats, sides && sides.live, shown)); // the announced signals only
@@ -7966,11 +8127,15 @@
     } else {
       text += ' · хаагдсан арилжаа алга';
     }
-    if (one.held_by) {
-      text += ' · сүүлд авсан дохио ' + (pick(RECORD_HELD_WORDS, one.held_by.state) || 'төлөв нь тодорхойгүй') +
-        (one.not_judged > 0 ? ': түүнээс хойших дохиог хараахан шүүгээгүй' : '');
-    }
-    return text;
+    return text + recordHeldText(one);
+  }
+
+  /* « · сүүлд авсан дохио нээлттэй: …»: the signal that still holds the one slot; '' when it is free. */
+  function recordHeldText(one) {
+    return one.held_by
+      ? ' · сүүлд авсан дохио ' + (pick(RECORD_HELD_WORDS, one.held_by.state) || 'төлөв нь тодорхойгүй') +
+        (one.not_judged > 0 ? ': түүнээс хойших дохиог хараахан шүүгээгүй' : '')
+      : '';
   }
 
   /* «SELL (62 хаагдсан): тэнцэх win rate 43.8%, бодит 46.8% (дээш) · дундаж цэвэр R +0.07, 95% интервал … · 16 цуврал» */
@@ -8011,9 +8176,11 @@
       head,
       el('div', 'origin-card-line', recordBreakEvenText(block.break_even)),
       el('div', 'origin-card-line', recordIntervalText(block.mean_net_r, method)),
-      el('div', 'origin-card-line', recordRunsText(block.runs)),
-      el('div', 'origin-card-line', recordOneText(block.one_at_a_time, method))
+      el('div', 'origin-card-line', recordRunsText(block.runs))
     );
+    if (origin !== 'live') { // the announced signals' line is the headline «Нэг удаад нэг позиц авбал» (outOneNodes)
+      card.append(el('div', 'origin-card-line', recordOneText(block.one_at_a_time, method)));
+    }
     for (const side of ['BUY', 'SELL']) {
       if (shown.indexOf(side) !== -1) {
         const line = el('div', 'origin-card-line record-side', recordSideText(side, block.by_side[side], method));
@@ -8039,8 +8206,49 @@
   }
 
   /*
-   * «Нэмэлт хэмжүүр» under the cards: loading, the error line with «Дахин оролдох», or the answer (with «Хуучирсан» over
-   * it after a failed refresh). An answer counts only for the period and side on show.
+   * «Нэг удаад нэг позиц авбал», the first figure of «Дохионы үр дүн» (2026-12-23): the announced signals only, each taken when
+   * the one before it has let the slot go, so overlapping positions are not counted as if they were apart. The mean net R
+   * with its interval and where 0 stands in it, in words; no colour says a verdict.
+   */
+  function outOneNodes(data) {
+    const one = data.by_origin.live.one_at_a_time;
+    const mean = one.mean_net_r;
+    const closed = ' (n = ' + countOf(one.stats.n_closed) + ' хаагдсан)';
+    const lines = [];
+    if (mean.reason === 'no_closed') {
+      lines.push(el('div', 'out-one-line', 'Хаагдсан арилжаа алга'));
+    } else {
+      const lead = el('div', 'out-one-lead');
+      lead.append('Дундаж цэвэр R ', el('strong', 'out-one-value', fmtSigned(mean.mean, 2)), closed);
+      lines.push(
+        lead,
+        el('div', 'out-one-line', recordShortInterval(mean, data.method) + (mean.reason === null ? ': ' + recordZeroWords(mean) : '')),
+        el('div', 'out-one-line', 'Win rate ' + fmtPct(one.stats.win_rate) + closed)
+      );
+    }
+    lines.push(
+      el('div', 'out-one-line', 'Авсан ' + countOf(one.taken) + ' · алгассан ' + countOf(one.skipped) +
+        (one.not_judged > 0 ? ' · шүүгээгүй ' + countOf(one.not_judged) : '') + recordHeldText(one)),
+      el('div', 'panel-note', 'Зөвхөн зарласан дохио. Өмнө авсан дохио хаагдах (эсвэл оролтгүй дуусах) хүртэл шинэ дохио авахгүй гэж тооцсон.' +
+        (panels.origin === 'announced' ? '' : ' Бусад гарлынхыг доорх «Нэмэлт хэмжүүр»-ээс тус тусад нь харна.'))
+    );
+    return lines;
+  }
+
+  /* The headline from the record's answer (renderOutRecord): loading, the error line, or the figure, marked when stale. */
+  function renderOutOne(job, data) {
+    $('out-one').classList.toggle('is-stale', Boolean(data && job.error));
+    const nodes = job.error
+      ? [data ? staleNode(job, 'Энэ дүнг шинэчилж чадсангүй; доорх нь өмнөх хариу.')
+        : panelErrorNode(job, '«Нэг удаад нэг позиц»-ын дүнг авч чадсангүй.')]
+      : data ? [] : [el('div', 'empty', 'Ачаалж байна')];
+    const body = $('out-one-body');
+    body.replaceChildren.apply(body, nodes.concat(data ? outOneNodes(data) : []));
+  }
+
+  /*
+   * «Нэмэлт хэмжүүр» under the cards and the headline over them: loading, the error line with «Дахин оролдох», or the
+   * answer (with «Хуучирсан» over it after a failed refresh). An answer counts only for the period and side on show.
    */
   function renderOutRecord() {
     const host = $('out-record');
@@ -8055,6 +8263,9 @@
       return;
     }
     job.viewKey = key;
+    safe(function () {
+      renderOutOne(job, data);
+    });
     host.classList.toggle('is-stale', Boolean(data && job.error));
     if (!data) {
       host.replaceChildren(job.error ? panelErrorNode(job, 'Нэмэлт хэмжүүрийг авч чадсангүй.') : el('div', 'empty', 'Ачаалж байна'));
@@ -9611,12 +9822,19 @@
       return;
     }
     const recordGone = period !== panels.period || side !== panels.side; // the record holds every origin: kept for those
+    // Only the filter that changed is the reader's choice: a default he never touched is not stored with it.
+    if (period !== panels.period) {
+      writeStore(STORE.outPeriod, period);
+    }
+    if (side !== panels.side) {
+      writeStore(STORE.outSide, side);
+    }
+    if (origin !== panels.origin) {
+      writeStore(STORE.outOrigin, origin);
+    }
     panels.period = period;
     panels.side = side;
     panels.origin = origin;
-    writeStore(STORE.outPeriod, period);
-    writeStore(STORE.outSide, side);
-    writeStore(STORE.outOrigin, origin);
     renderOutFilters();
     const out = panels.out;
     out.data = null; // the old filter's numbers must not stand under the new buttons
@@ -17335,13 +17553,17 @@
     }
   }
 
-  /* One signal, seen in the log of a snapshot or on the card of a tick: announced once, and only while it can be acted on. */
+  /*
+   * One signal, seen in the log of a snapshot or on the card of a tick: announced once, and only while it can be acted on.
+   * `email` null: this run of the server did not announce it (decided again from history after a restart, or too late), so
+   * neither does the page: it only counts as seen. A row without the key (an older server, a selected plan) is loud.
+   */
   function noteSignal(row, now) {
     const stored = Number(readStore(STORE.signal));
     const shownElsewhere = Number.isFinite(stored) && stored >= row.time;
     notif.lastSignal = row.time;
     writeStore(STORE.signal, row.time);
-    if ((row.side === 'BUY' || row.side === 'SELL') && isNum(row.expires_at) && isNum(now) && row.expires_at > now) {
+    if (row.email !== null && (row.side === 'BUY' || row.side === 'SELL') && isNum(row.expires_at) && isNum(now) && row.expires_at > now) {
       signalNotice(row, now, !shownElsewhere);
     }
   }
@@ -17442,6 +17664,28 @@
     return parts.join(' · ');
   }
 
+  /* How long a signal is still valid, in whole minutes rounded down (the e-mail says the same: notify.left_words). */
+  function leftWords(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    return minutes >= 1 ? minutes + ' минут үлдсэн' : '1 минут хүрэхгүй хугацаа үлдсэн';
+  }
+
+  /*
+   * The notice's line on earlier signals of its side ('' for none). Nothing is asked for while the page is hidden, so the
+   * rows can be hours old here: a count from such rows says from when it is, and when they show none open (or there are
+   * none) a signal the server counts as one of a run says that number, and that the rest is not known.
+   */
+  function noticeRepeat(row, now) {
+    const about = signalJournal(row);
+    if (about.open && about.open.same > 0) {
+      return 'Давталт: өмнөх ' + about.open.same + ' ' + row.side + ' нээлттэй (симуляц' +
+        (about.fresh ? '' : ', ' + fmtStamp(about.at, now) + '-д тооцсон') + ')';
+    }
+    return !about.fresh && row.run > 1
+      ? 'Дараалсан ' + row.run + ' дахь ' + row.side + '. Өмнөх ' + row.side + ' симуляцаар нээлттэй эсэх нь тодорхойгүй.'
+      : '';
+  }
+
   function signalNotice(row, now, withPopup) {
     const dir = row.side === 'BUY' ? 1 : -1;
     if (row.selected === true) {
@@ -17457,13 +17701,21 @@
     // The grade the server stored for this signal; none is made up here.
     const grade = gradeTitle(row);
     const title = state.symbol + ' ' + row.side + ' · ' + (gradeLetter(row) || DASH) + ' зэрэглэл';
+    // First what the reader must know before the levels: it comes late, the price has left the zone, it is a repeat.
+    const card = state.tick && state.tick.card;
+    const outside = card && card.kind === 'signal' && card.time === row.time && card.side === row.side && card.state === 'outside_zone';
     const body = [
+      now - row.time > LATE_AFTER_S
+        ? 'Хоцорсон дохио: лаа ' + Math.floor((now - row.time) / 60) + ' минутын өмнө хаагдсан, ' + leftWords(row.expires_at - now) + '.'
+        : '',
+      outside ? 'Ханш орох бүсээс гарсан. Хөөж орохгүй.' : '',
+      noticeRepeat(row, now),
       'Орох бүс: ' + fmtPrice(row.zone_low) + ' ' + EN_DASH + ' ' + fmtPrice(row.zone_high),
       'SL ' + fmtSigned(-dir * row.sl_distance) + ' · TP ' + fmtSigned(dir * row.tp_distance) + ' (орсон үнээс)',
       fmtClock(row.expires_at) + ' хүртэл хүчинтэй',
       'Зэрэглэл ' + (grade || DASH),
       statusLine(),
-    ].join('\n');
+    ].filter(Boolean).join('\n');
     if (withPopup) {
       pushNotice(title, body, 'tradepilot-signal-' + row.time, (row.expires_at - now) * 1000);
     }
