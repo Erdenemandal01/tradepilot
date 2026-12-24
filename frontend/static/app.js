@@ -7279,6 +7279,7 @@
     pollWeek();
     pollVolCone();
     pollDayCone();
+    pollNowCone();
     // «Шууд самбар»: the three newest announced signals and today's count, asked for on every screen
     // (small answers: limit) so the screen is current the moment it shows.
     const recent = panels.recent;
@@ -18186,6 +18187,606 @@
         }
       });
     });
+  }
+
+  // ----- «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» (GET /api/vol-cone-now, docs/WEB.md "The cone that follows the present")
+
+  /*
+   * The cone's model version 3: one band for the close one trading day later, its shape from the daily file and its width
+   * from this feed's last 74 trading days. Its own model, records and log, never added to the cards of versions 1 and 2.
+   * Before its text is frozen and its one back-test has run the page shows nothing of it. When that back-test failed, or
+   * its own log has taken the band off, one line under version 2's card says so (#volcone-now-line) and no band is ever
+   * drawn. The card shows figures only together with a band. Every number is the server's; the model's constants that the
+   * words name are checked against the core by test_page_volcone_now. A view only: it never feeds the signal rule, a card,
+   * a notification or the chart.
+   */
+  const NOWCONE_EVERY_MS = 60000;
+  const NOWCONE_STATUSES = ['ready', 'stale', 'market_closed', 'warming_up', 'unavailable', 'not_passed', 'taken_off'];
+  const NOWCONE_NEED = 75; // day prices behind a width
+  const NOWCONE_RATIO = [2 / 3, 3 / 2]; // small below the first, large above the second
+  const NOWCONE_LIMITS = { '68': [0.58, 0.78], '95': [0.9, 1] }; // the figures of 2026 and of the feed's test are bad outside
+  const NOWCONE_STOP = { n: 60, '68': 30, '95': 51 }; // a full block with that many or fewer inside takes the band off
+  const NOWCONE_RIVALS = ['all', '10y', 'late'];
+  const NOWCONE_SIZES = { small: 'Хөдөлгөөн бага үед', middle: 'Хөдөлгөөн дунд үед', large: 'Хөдөлгөөн их үед' };
+  const NOWCONE_WORDS = {
+    // Why there is no band, where dayConeState has no words of its own for it.
+    why: {
+      history_too_short: 'Өдрийн түүхийн файл дахь түүх хэт богино тул хүрээ тооцоогүй.',
+      log_unavailable: 'Шууд бүртгэлийг уншиж чадсангүй. Хүрээг хассан эсэхийг мэдэхгүй тул харуулахгүй.',
+      invalid_record: 'Түүхэн шалгалтын бүртгэлийг уншиж чадсангүй. Тиймээс хүрээг харуулахгүй.',
+      other_model: 'Түүхэн шалгалтын бүртгэл өөр загварынх: ашиглаагүй. Тиймээс хүрээг харуулахгүй.',
+      other_file: 'Түүхэн шалгалтыг өөр файл дээр хийсэн: ашиглаагүй. Тиймээс хүрээг харуулахгүй.',
+      other_prereg: 'Түүхэн шалгалтын бүртгэл өөр урьдчилсан бүртгэлийнх: ашиглаагүй. Тиймээс хүрээг харуулахгүй.',
+    },
+    // Why the feed gives no width (size.reason), from the answer's own size.
+    size: {
+      not_verified: function (size) {
+        return 'Өргөнийг тооцох ' + fmtDateTime(size.t0) + '-ийн үнэ серверийн бүртгэлд хараахан бүрэн ороогүй тул хүрээ гаргаагүй. Бүртгэл нөхөгдмөгц гарна.';
+      },
+      no_candle: function (size, next) {
+        return fmtDateTime(size.t0) + '-д эх үүсвэрт хаалтын үнэ байгаагүй тул өргөнийг тооцоогүй.' + (next ? ' Дараагийн тооцоо: ' + next + '.' : '');
+      },
+      too_few_days: function (size) {
+        return 'Өргөнийг тооцоход 75 арилжааны өдрийн үнэ хэрэгтэй: 75 өдрөөс ' + size.have + ' нь цугларсан.';
+      },
+      days_missing: function () {
+        return 'Сүүлийн 75 өдрийн үнийн дунд 3-аас олон арилжааны өдөр дутуу тул өргөнийг тооцоогүй.';
+      },
+      implausible_move: function () {
+        return 'Өдрийн үнүүдийн дунд нэг өдөрт 25%-иас их зөрсөн үнэ байгаа тул өргөнийг тооцоогүй: үнэ буруу байж магадгүй.';
+      },
+      no_movement: function () {
+        return 'Сүүлийн 74 өдөрт үнэ огт хөдлөөгүй гэж бүртгэгдсэн тул өргөнийг тооцоогүй.';
+      },
+    },
+    // The four conditions of the one back-test (verdict.failed).
+    failed: {
+      average: 'бүх өдрийн дундаж хувь тогтоосон хязгаарт байгаа нь батлагдаагүй',
+      sizes: 'хөдөлгөөн бага, дунд, их үеийн аль нэгд хувь нь хязгаараас гарсан',
+      years: 'хангалттай олон жилд хувь нь хязгаарт байгаагүй',
+      rivals: 'өмнөх хүрээнүүдээс, эсвэл хуучирсан хэмжээтэй өөрөөсөө илүү нь батлагдаагүй',
+    },
+    side: { narrow: 'хэт нарийн', wide: 'хэт өргөн' },
+  };
+  const nowCone = {
+    key: '',
+    // want: the feed of the request on its way (pollNowCone).
+    job: { data: null, seq: 0, busy: false, at: 0, error: null, retryAt: 0, fail: 0, okServer: null, want: '' },
+  };
+
+  function nowConeLive(body) {
+    return body.status === 'ready' || body.status === 'stale';
+  }
+
+  /* T0: 04:00 UTC of a day. */
+  function nowConeIsT0(value) {
+    return volconeInt(value) && value % 86400 === 14400;
+  }
+
+  /* The present size: null, a value with its word (the one its ratio gives), or a reason. */
+  function nowConeSizeOk(size) {
+    if (size === null) {
+      return true;
+    }
+    if (!dayConeObject(size) || typeof size.available !== 'boolean' || !nowConeIsT0(size.t0) || !nowConeIsT0(size.next_t0) ||
+        size.next_t0 <= size.t0 || size.need !== NOWCONE_NEED || !volconeInt(size.have) || size.have > size.need) {
+      return false;
+    }
+    if (!size.available) {
+      return dayConeText(size.reason) && size.value === null && size.ratio === null && size.word === null;
+    }
+    return size.reason === null && size.have === size.need && isNum(size.value) && size.value > 0 &&
+      (size.ratio === null ? size.word === null : isNum(size.ratio) && size.ratio > 0 &&
+        size.word === (size.ratio < NOWCONE_RATIO[0] ? 'small' : size.ratio > NOWCONE_RATIO[1] ? 'large' : 'usual'));
+  }
+
+  /* The verdict of the accepted record: null without one, else the known names of what failed, none on a pass. */
+  function nowConeVerdictOk(verdict, accepted) {
+    if (!accepted) {
+      return verdict === null;
+    }
+    return dayConeObject(verdict) && Array.isArray(verdict.failed) && verdict.passed === (verdict.failed.length === 0) &&
+      verdict.failed.every(function (name, i) { return pick(NOWCONE_WORDS.failed, name) && verdict.failed.indexOf(name) === i; });
+  }
+
+  /* Why the band is gone for good: a block the stop rule reads as failed, or the gate's evaluation. */
+  function nowConeOffOk(off) {
+    return dayConeObject(off) && volconeHitsOk(off) && off.n > 0 && volconeInt(off.at) && dayConeText(off.source) &&
+      dayConeText(off.symbol) && (off.by === 'gate' || (off.by === 'stop' && off.n === NOWCONE_STOP.n &&
+        (off.inside68 <= NOWCONE_STOP['68'] || off.inside95 <= NOWCONE_STOP['95'])));
+  }
+
+  /* The answer's own fields. The key, the accepted record, its verdict, what took the band off and the status belong
+     together: a band only with a key, a record that passed, a size and nothing that took it off. */
+  function nowConeHeadOk(body) {
+    const live = nowConeLive(body);
+    const prereg = body.prereg;
+    const file = body.record_file;
+    const gate = body.gate;
+    if (body.model_version !== 3 || body.model !== 'volcone-now' || !dayConeText(body.calendar) ||
+        !(body.status === 'stale' || body.status === 'unavailable' ? dayConeText(body.reason) : body.reason === null) ||
+        !(body.opens_at === null || (body.status === 'market_closed' && volconeInt(body.opens_at))) ||
+        !dayConeOr(body.next_origin, volconeInt) || !dayConeObject(gate) || !volconeInt(gate.min_scored) || gate.min_scored === 0 ||
+        !volconeInt(gate.min_weeks) || gate.min_weeks === 0) {
+      return false;
+    }
+    if (!dayConeObject(prereg) || !dayConeText(prereg.file) || !dayConeOr(prereg.reason, dayConeText) ||
+        !(prereg.sha256 === null || (typeof prereg.sha256 === 'string' && /^[0-9a-f]{64}$/.test(prereg.sha256) && prereg.reason === null)) ||
+        !dayConeObject(file) || typeof file.available !== 'boolean' || (file.available && prereg.sha256 === null) ||
+        !dayConeOr(file.reason, dayConeText) || !dayConeOr(file.generated_at, volconeInt) || !dayConeOr(file.data_sha256, dayConeText) ||
+        !dayConeOr(file.data_last_date, dayConeText)) {
+      return false;
+    }
+    if (!nowConeVerdictOk(body.verdict, file.available) || !nowConeSizeOk(body.size) || (body.size !== null && !file.available) ||
+        !dayConeOr(body.off, nowConeOffOk) || (body.status === 'not_passed') !== (file.available && !body.verdict.passed)) {
+      return false;
+    }
+    if (pick(NOWCONE_WORDS.size, body.reason) && (body.size === null || body.size.reason !== body.reason)) {
+      return false; // the words for it are made from the size
+    }
+    if (body.status === 'taken_off') {
+      return file.available && body.off !== null;
+    }
+    return !live || (file.available && body.off === null && body.size !== null && body.size.available);
+  }
+
+  /* A band: its start on the day of the size, two points, five prices in order. Without one every field of it is empty. */
+  function nowConeBandOk(body) {
+    if (!nowConeLive(body)) {
+      return ['as_of', 'anchor', 'end_time', 'end', 'first_date', 'last_date', 'broke'].every(function (key) { return body[key] === null; }) &&
+        Array.isArray(body.points) && body.points.length === 0 && body.samples === 0;
+    }
+    return volconeInt(body.as_of) && body.as_of % 900 === 0 && body.size.t0 <= body.as_of && body.as_of < body.size.next_t0 &&
+      isNum(body.anchor) && body.anchor > 0 && typeof body.broke === 'boolean' && volconeInt(body.samples) && body.samples > 0 &&
+      dayConeIsDate(body.first_date) && dayConeIsDate(body.last_date) && body.first_date < body.last_date &&
+      dayConePointsOk(body, { sessions: 1, end_time: body.end_time }, { points: body.points, end: body.end });
+  }
+
+  /* The counts of the walk, or of its part of 2026. */
+  function nowConePartOk(part) {
+    return volconeTallyOk(part) && part.n > 0 && volconeInt(part.since) && volconeInt(part.last) && part.since <= part.last;
+  }
+
+  function nowConeWalkOk(walk) {
+    const sizes = Object.keys(NOWCONE_SIZES);
+    return nowConePartOk(walk) && Array.isArray(walk.interval68) && Array.isArray(walk.interval95) && dayConeYearsOk(walk.by_year, walk) &&
+      walk.blocks === Object.keys(walk.by_year).length && dayConeObject(walk.years) && volconeInt(walk.years.held) &&
+      volconeInt(walk.years.judged) && walk.years.held <= walk.years.judged && walk.years.judged <= walk.blocks &&
+      dayConeHas(walk.sizes, sizes) && sizes.every(function (name) { return volconeHitsOk(walk.sizes[name]); }) &&
+      ['n', 'inside68', 'inside95'].every(function (key) {
+        return sizes.reduce(function (sum, name) { return sum + walk.sizes[name][key]; }, 0) === walk[key];
+      }) &&
+      dayConeHas(walk.rivals, NOWCONE_RIVALS) && NOWCONE_RIVALS.every(function (name) {
+        const rival = walk.rivals[name];
+        const pair = rival.interval; // of a ratio: its ends may lie above 1
+        return volconeInt(rival.n) && rival.n > 0 && isNum(rival.ratio) && rival.ratio > 0 && Array.isArray(pair) && pair.length === 2 &&
+          pair.every(isNum) && pair[0] > 0 && pair[0] <= pair[1];
+      });
+  }
+
+  /* The four records: the walk and its 2026 are there with the accepted record only, the feed's test never without it. */
+  function nowConeRecordOk(body) {
+    const record = body.record;
+    const accepted = body.record_file.available;
+    return dayConeHas(record, ['walk', 'recent', 'transfer', 'forward']) &&
+      ['walk', 'recent'].every(function (name) {
+        const part = record[name];
+        return part.available === accepted && (!accepted ? dayConeOr(part.reason, dayConeText)
+          : part.reason === null && (name === 'walk' ? nowConeWalkOk(part) : nowConePartOk(part)));
+      }) &&
+      dayConeRecordOk(record.transfer, 'transfer', body.gate) && dayConeRecordOk(record.forward, 'forward', body.gate) &&
+      (accepted || (!record.transfer.available && !record.forward.available));
+  }
+
+  /* Whether some counts are bad, and to which side (core.volcone_now.off_side). */
+  function nowConeSide(part) {
+    const share = function (band) { return part['inside' + band] / part.n; };
+    if (part.n === 0) {
+      return null;
+    }
+    return share('68') < NOWCONE_LIMITS['68'][0] || share('95') < NOWCONE_LIMITS['95'][0] ? 'narrow'
+      : share('68') > NOWCONE_LIMITS['68'][1] ? 'wide' : null;
+  }
+
+  /* A warning is the one its counts give. With a band it may be missing only once the forward log has its evaluation. */
+  function nowConeWarningsOk(body) {
+    const forward = body.record.forward;
+    const needed = nowConeLive(body) && forward.available && forward.evaluation === null;
+    return dayConeObject(body.warnings) && ['recent', 'transfer'].every(function (name) {
+      const part = body.record[name];
+      const due = part.available ? nowConeSide(part) : null;
+      return body.warnings[name] === due || (body.warnings[name] === null && !needed);
+    });
+  }
+
+  /* A GET /api/vol-cone-now answer checked before anything is drawn from it (its shape: VolConeNowService.block); anything
+     else throws (a failure, never empty). A reason the page does not know is not a failure: it gets neutral words. */
+  function readNowCone(body) {
+    const refuse = function (why) {
+      throw new Error('now cone: ' + why);
+    };
+    if (!dayConeObject(body) || !dayConeObject(body.feed)) {
+      refuse('not the expected answer');
+    }
+    if (body.feed.source !== state.source.name || body.feed.symbol !== state.source.symbol || body.feed.timeframe !== 'M15') {
+      refuse('another feed');
+    }
+    if (NOWCONE_STATUSES.indexOf(body.status) === -1) {
+      refuse('unknown status');
+    }
+    if (!nowConeHeadOk(body)) {
+      refuse('head');
+    }
+    if (!dayConeFileOk(body.data, nowConeLive(body))) {
+      refuse('daily file');
+    }
+    if (!nowConeBandOk(body)) {
+      refuse('band');
+    }
+    if (!nowConeRecordOk(body)) {
+      refuse('record');
+    }
+    if (!nowConeWarningsOk(body)) {
+      refuse('warnings');
+    }
+    return body;
+  }
+
+  /* Where an answer speaks: on the card, in the line under version 2's card, or nowhere ('': the text is not frozen, its
+     one back-test has not run, or the server has not looked yet). */
+  function nowConePlace(body) {
+    if (body.status === 'not_passed' || body.status === 'taken_off') {
+      return 'line';
+    }
+    return body.reason === 'no_prereg' || body.reason === 'no_record' || (body.status === 'warming_up' && body.prereg.sha256 === null)
+      ? '' : 'card';
+  }
+
+  /* When the next width is worked out; '' for an old answer whose next T0 has passed (its feed has been away since). */
+  function nowConeNext(body) {
+    return body.size.next_t0 === body.next_origin ? dayConeWhen(body.next_origin) : '';
+  }
+
+  /* Why there is no band. */
+  function nowConeWhy(body) {
+    const size = pick(NOWCONE_WORDS.size, body.reason);
+    return size ? size(body.size, nowConeNext(body)) : pick(NOWCONE_WORDS.why, body.reason) || dayConeState(body);
+  }
+
+  /* How large the moves are now, and beside the usual size when the server could compare the two. */
+  function nowConeSizeWords(size) {
+    const words = 'Сүүлийн 74 арилжааны өдөрт (15 орчим долоо хоног) алт өдөрт дунджаар ' + (100 * size.value).toFixed(2) +
+      '% хөдөлсөн, дээш, доошийг ялгалгүй. Ойрын өдрүүд илүү нөлөөтэй.';
+    if (size.word === null) {
+      return words;
+    }
+    return words + ' Энэ нь 1975 оноос хойшхи ердийн ' + (size.word === 'large' ? 'хэмжээнээс ' + size.ratio.toFixed(1) + ' дахин их.'
+      : size.word === 'small' ? 'хэмжээнээс бага: ердийнхийн ' + (100 * size.ratio).toFixed(0) + '% орчим.' : 'хэмжээтэй ойролцоо.');
+  }
+
+  /* Why the band was taken off for good. The counts may be another feed's: it is off on every feed, and they say whose. */
+  function nowConeOffWords(off) {
+    const inside = '68%-ийн хүрээнд ' + fmtCount(off.inside68) + ', 95%-ийн хүрээнд ' + fmtCount(off.inside95) + ' нь багтсан. ';
+    const other = off.source !== state.source.name || off.symbol !== state.source.symbol;
+    return 'Энэ хүрээг ' + fmtDate(off.at) + '-нд бүрмөсөн хассан: ' + (off.by === 'stop'
+      ? off.n + ' хаалтаас ' + inside + 'Үлдээхийн тулд 30-аас болон 51-ээс олон байх ёстой байсан.'
+      : 'бодит цагийн бүртгэлийн ' + fmtCount(off.n) + ' хаалтаас ' + inside + 'Дүгнэлт: хүрээ хэт нарийн.') +
+      (other ? ' Энэ тоо өөр эх үүсвэрийнх: ' + (pick(SOURCE_NAMES, off.source) || off.source) + ' ' + off.symbol + '.' : '');
+  }
+
+  /* The line under version 2's card: what became of this model, under its own name, then the size of the moves now. */
+  function nowConeLine(body) {
+    const first = el('p');
+    first.append(el('strong', null, 'Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл.'), ' ' + (body.status === 'taken_off'
+      ? nowConeOffWords(body.off)
+      : 'Одоогийн хэлбэлзлийг дагадаг шинэ хүрээг түүхэн үнэ дээр нэг удаа шалгасан. Шаардлага хангаагүй: ' +
+        body.verdict.failed.map(function (name) { return NOWCONE_WORDS.failed[name]; }).join('; ') +
+        '. Тиймээс харуулахгүй, тоог нь өөрчилж дахин шалгахгүй.'));
+    return body.size === null || !body.size.available ? [first]
+      : [first, el('p', null, nowConeSizeWords(body.size) + ' Тооцсон: ' + dayConeWhen(body.size.t0) + '.')];
+  }
+
+  function nowConeYear(seconds) {
+    return dayConeRowDate(seconds).slice(0, 4);
+  }
+
+  /* The sentences above the band: an old band, bad figures of 2026 or of the feed's test, a close outside since T0, an old
+     file. Without a band: why there is none. */
+  function nowConeNotes(body) {
+    if (!nowConeLive(body)) {
+      return [el('div', 'empty', nowConeWhy(body))];
+    }
+    const lines = body.status === 'stale' ? [dayConeState(body)] : [];
+    const list = [['recent', nowConeYear(body.record.recent.last) + ' онд'], ['transfer', 'манай эх үүсвэрийн үнээр шалгахад']];
+    for (const item of list) {
+      const side = body.warnings[item[0]];
+      if (side !== null) {
+        const part = body.record[item[0]];
+        const share = function (hit) {
+          return part.n < VOLCONE_MIN_PCT_N ? hit + ' / ' + part.n : (100 * hit / part.n).toFixed(1) + '%';
+        };
+        lines.push('Анхаар: ' + item[1] + ' 68%-ийн хүрээнд хаалтын ' + share(part.inside68) + ', 95%-ийн хүрээнд ' + share(part.inside95) +
+          ' нь багтсан (' + fmtCount(part.n) + ' өдөр): хүрээ ' + NOWCONE_WORDS.side[side] + ' байсан.');
+      }
+    }
+    if (body.broke) {
+      const at = fmtStamp(body.size.t0, body.as_of); // with its date when the band starts on another day than T0
+      const next = nowConeNext(body);
+      lines.push(at + ' цагаас хойш ханш ' + at + '-ийн үнээс тооцсон 95%-ийн хүрээнээс гарсан. Энэ хөдөлгөөн өргөнд хараахан ороогүй тул ' +
+        'одоо харагдаж байгаа хүрээ хэтэрхий нарийн байж магадгүй.' + (next ? ' Дараагийн тооцоо: ' + next + '.' : ''));
+    }
+    if (body.data.old) {
+      lines.push('Өдрийн түүхийн файл ' + fmtCount(body.data.age_days) + ' өдөр хуучин: дахин татаж оруулах цаг болсон.');
+    }
+    return lines.map(function (line) { return el('p', 'tone-warn', line); });
+  }
+
+  /* The prices of version 2's 1-day band of the whole history, from the answer its card holds: only of the same start. */
+  function nowConeOlder(body) {
+    const old = dayCone.job.data;
+    if (!old || old.as_of !== body.as_of || old.feed.source !== body.feed.source || old.feed.symbol !== body.feed.symbol) {
+      return null;
+    }
+    return old.horizons['1d'].models.all.end;
+  }
+
+  /*
+   * One upright bar for the close one trading day later: the 95% band faint, the 68% band strong, the start a dot, and
+   * version 2's 95% band a thin dashed line round it. Nothing joins the start and the bar: what the price does in between
+   * is not known here. One hue, words instead of arrows and no middle: the model says nothing about a direction.
+   */
+  function renderNowConePlot(host, body, older) {
+    const top = 14;
+    const bottom = 168;
+    const start = 64;
+    const at = 172; // the middle of the bar
+    const end = body.end;
+    const range = function (a, b) { return fmtPrice(a) + '–' + fmtPrice(b); };
+    const day = WEEKDAYS[shifted(body.end_time).getUTCDay()];
+    const label = day + ' ' + fmtDay(body.end_time) + ': 68% ' + range(end.p16, end.p84) + ', 95% ' + range(end.p025, end.p975) + '.' +
+      (older ? ' Бүх түүхийн 95%-ийн хүрээ: ' + range(older.p025, older.p975) + '.' : '');
+    const svg = volconeSvg('svg', { viewBox: '0 0 360 206', role: 'img', focusable: 'false' });
+    svg.setAttribute('aria-label', 'Нэг арилжааны өдрийн дараах хаалтын хүрээ, суурь үнэ ' + fmtPrice(body.anchor) + '. ' + label);
+    let lo = Math.min(body.anchor, end.p025, older ? older.p025 : end.p025);
+    let hi = Math.max(body.anchor, end.p975, older ? older.p975 : end.p975);
+    const pad = (hi - lo) * 0.04 || body.anchor * 0.001;
+    lo -= pad;
+    hi += pad;
+    const y = function (price) { return top + (bottom - top) * (hi - price) / (hi - lo); };
+    const text = function (x, height, words, more) {
+      svg.appendChild(volconeSvg('text', Object.assign({ x: x, y: height.toFixed(1), fill: COLOR.muted, 'font-size': 11 }, more), words));
+    };
+    const box = function (width, low, high, more) {
+      const height = Math.max(1, y(low) - y(high));
+      svg.appendChild(volconeSvg('rect', Object.assign({ x: at - width / 2, y: y(high).toFixed(1), width: width, height: height.toFixed(1) }, more)));
+    };
+    svg.appendChild(volconeSvg('circle', { cx: start, cy: y(body.anchor).toFixed(1), r: 4, fill: COLOR.accent }));
+    text(start, y(body.anchor) - 9, fmtPrice(body.anchor), { 'text-anchor': 'middle' });
+    box(28, end.p025, end.p975, { fill: COLOR.accent, 'fill-opacity': '0.22', stroke: COLOR.accent, 'stroke-width': 1, 'data-band': '95' });
+    box(28, end.p16, end.p84, { fill: COLOR.accent, 'fill-opacity': '0.55', 'data-band': '68' });
+    if (older) {
+      box(42, older.p025, older.p975, { fill: 'none', stroke: COLOR.zone, 'stroke-width': 1, 'stroke-dasharray': '4 3', 'data-band': 'older' });
+    }
+    for (const mark of [[start, 'Суурь', body.as_of], [at, day, body.end_time]]) {
+      text(mark[0], 186, mark[1], { 'text-anchor': 'middle' });
+      text(mark[0], 200, fmtDay(mark[2]), { 'text-anchor': 'middle', fill: COLOR.dim });
+    }
+    // The words beside the bar, top to bottom, pushed apart where its edges are close and kept inside the picture.
+    const names = [['p975', '95% дээд '], ['p84', '68% дээд '], ['p16', '68% доод '], ['p025', '95% доод ']];
+    const ys = names.map(function (name) { return y(end[name[0]]) + 4; });
+    for (let i = 1; i < ys.length; i += 1) {
+      ys[i] = Math.max(ys[i], ys[i - 1] + 13);
+    }
+    for (let i = ys.length - 1, floor = bottom + 4; i >= 0; i -= 1, floor -= 13) {
+      ys[i] = Math.min(ys[i], floor);
+    }
+    names.forEach(function (name, i) { text(at + 29, ys[i], name[1] + fmtPrice(end[name[0]]), { 'data-label': name[0] }); });
+    host.replaceChildren(svg);
+  }
+
+  /*
+   * One cell of the record table: closed inside (with its rate and interval) and, under it, inside all the way, each with
+   * its own number of cases. The running forward log is counts only until its one evaluation, as version 2's.
+   */
+  function nowConeCell(part, band, running) {
+    const td = cell('');
+    const count = function (hit, n) {
+      return running && n > 0 ? fmtCount(hit) + ' / ' + fmtCount(n) : volconeCount(hit, n);
+    };
+    td.appendChild(el('div', null, count(part['inside' + band], part.n)));
+    if (part.n >= VOLCONE_MIN_PCT_N && Array.isArray(part['interval' + band])) {
+      td.appendChild(dayConeInterval(part['interval' + band], part['inside' + band], part.n, VOLCONE_BANDS[band][2]));
+    }
+    if (part.n > 0) {
+      td.appendChild(el('div', 'nowcone-stayed', 'бүх хугацаанд дотор: ' +
+        (part.n_path > 0 ? count(part['stayed' + band], part.n_path) : 'бүх лаа нь бүтэн мөр алга')));
+    }
+    return td;
+  }
+
+  /* The record table's rows: the walk, its 2026, the test on this feed, the forward log's evaluation once it is there, and the log. */
+  function nowConeRecordRows(record) {
+    const walk = record.walk;
+    const e = record.forward.available ? record.forward.evaluation : null;
+    const list = [
+      ['Түүхэн шалгалт (' + nowConeYear(walk.since) + '–' + nowConeYear(walk.last) + ' он)', walk],
+      [nowConeYear(record.recent.last) + ' он (дүгнэлтэд ороогүй)', record.recent],
+      [sourceFull() + ' дээр шалгасан (туршилтын, дүгнэлтгүй)', record.transfer],
+    ];
+    if (e) {
+      list.push(['Шууд бүртгэлийн дүгнэлт (' + fmtDate(e.evaluated_at) + ', ' + fmtCount(e.weeks) + ' долоо хоног)', e]);
+    }
+    list.push(['Шууд бүртгэл', record.forward]);
+    return list.map(function (item) {
+      const tr = el('tr');
+      const part = item[1];
+      tr.appendChild(dayConeHeadCell(item[0]));
+      if (part.available === false) {
+        const why = cell('', pick(DAYCONE_WORDS.record, part.reason) || 'Бүртгэл одоогоор алга.');
+        why.colSpan = 2;
+        tr.appendChild(why);
+      } else {
+        tr.append.apply(tr, Object.keys(VOLCONE_BANDS).map(function (band) {
+          return part === e ? dayConeCell(e, band, 'evaluation') : nowConeCell(part, band, part === record.forward);
+        }));
+      }
+      return tr;
+    });
+  }
+
+  /* The lines under the record table: each record's period, and where the forward log stands on its way to its evaluation. */
+  function nowConeRecordLines(body) {
+    const walk = body.record.walk;
+    const transfer = body.record.transfer;
+    const forward = body.record.forward;
+    const made = body.record_file.generated_at;
+    const lines = ['Түүхэн шалгалт: ' + dayConeRowDate(walk.since) + '–' + dayConeRowDate(walk.last) + ', ' + fmtCount(walk.blocks) + ' жил' +
+      (made === null ? '' : '; ' + fmtDateTime(made) + '-нд нэг удаа тооцсон') + '. ' + fmtCount(walk.years.judged) + ' жилээс ' +
+      fmtCount(walk.years.held) + ' жилд нь 68%-ийн хүрээнд хаалтын 58–78% нь багтсан.'];
+    if (transfer.available && transfer.last !== null) {
+      const left = dayConeOpenRows(transfer);
+      lines.push(sourceFull() + ' дээр шалгасан хугацаа: ' + fmtDate(transfer.since) + '–' + fmtDate(transfer.last) + (left ? '; ' + left : '') + '.');
+    }
+    if (!forward.available) {
+      return lines;
+    }
+    const open = dayConeOpenRows(forward);
+    const e = forward.evaluation;
+    lines.push((forward.since === null ? 'Шууд бүртгэл: мөр хараахан алга.'
+      : 'Шууд бүртгэл: ' + fmtDateTime(forward.since) + '-ээс' + (open ? '; ' + open : '') + '.') +
+      (body.next_origin === null ? '' : ' Дараагийн бичлэг: ' + dayConeWhen(body.next_origin) + '.'));
+    if (e) {
+      const waiting = dayConeOpenRows(e);
+      lines.push('Дүгнэлтийг ' + fmtDate(e.last_as_of) + ' хүртэл эхэлсэн ' + fmtCount(e.n) + ' үнэлэгдсэн мөрөөр нэг удаа гаргасан' +
+        (waiting ? ' (тэр үед ' + waiting + ')' : '') + '. Энэ дүгнэлт зөвхөн бүртгэлийн хугацаанд хамаарна.');
+    } else if (forward.gate_met) {
+      lines.push('Урьдчилан тогтоосон босгод хүрсэн (' + fmtCount(forward.n) + ' үнэлэгдсэн, ' + fmtCount(forward.blocks) +
+        ' долоо хоног): дүгнэлтийг сервер дараагийн шинэчлэлээр нэг удаа гаргана.');
+    } else {
+      lines.push('Шууд бүртгэлээс дүгнэлт хийхэд эрт: ' + fmtCount(forward.n) + ' / ' + fmtCount(body.gate.min_scored) + ' үнэлэгдсэн, ' +
+        fmtCount(forward.blocks) + ' / ' + fmtCount(body.gate.min_weeks) + ' долоо хоног. Босгод хүрэх хүртэл зөвхөн тоог харуулна.');
+    }
+    const others = forward.other_versions + forward.other_prereg;
+    if (others > 0) {
+      lines.push('Өөр хувилбар эсвэл өөр урьдчилсан бүртгэлийн ' + fmtCount(others) + ' мөр энд тоологдоогүй.');
+    }
+    return lines;
+  }
+
+  function nowConeFill(id, nodes) {
+    const host = $(id);
+    host.replaceChildren.apply(host, nodes);
+  }
+
+  /* Everything that is shown with a band and only with one. */
+  function renderNowConeBand(body, older) {
+    const size = body.size;
+    const file = body.data;
+    const next = nowConeNext(body);
+    const walk = body.record.walk;
+    const note = function (line) { return el('p', 'panel-note', line); };
+    setText($('volcone-now-size'), nowConeSizeWords(size));
+    renderNowConePlot($('volcone-now-plot'), body, older);
+    setText($('volcone-now-older'), older ? 'Тасархай шугам: бүх түүхийн 95%-ийн хүрээ (одоогийн хэлбэлзлийг тооцдоггүй).' : '');
+    show($('volcone-now-older'), Boolean(older));
+    nowConeFill('volcone-now-edges', Object.keys(VOLCONE_BANDS).map(function (band) {
+      const tr = el('tr');
+      tr.appendChild(dayConeHeadCell(band + '%'));
+      for (const edge of VOLCONE_BANDS[band].slice(0, 2)) {
+        tr.appendChild(cell('num', dayConePrice(body.end[edge], body.anchor)));
+      }
+      return tr;
+    }));
+    nowConeFill('volcone-now-lines', [
+      'Суурь үнэ: ' + sourceFull() + ' M15 хаалт ' + dayConeWhen(body.as_of) + ' · ' + fmtPrice(body.anchor) + '. Төгсөх (1 арилжааны өдрийн дараа): ' +
+        dayConeWhen(body.end_time) + ' ' + tzText() + '.',
+      'Өргөн: ' + sourceFull() + ', ' + fmtDateTime(size.t0) + '-д тооцсон' + (next ? '; дараагийн тооцоо: ' + next : '') + '. Хэлбэр: ' +
+        (pick(DAYCONE_WORDS.source, file.source) || file.source) + ', ' + file.symbol + ' spot, өдрийн хаалт, ' + dayConeDate(body.first_date) + ' – ' +
+        dayConeDate(body.last_date) + ', ' + fmtCount(body.samples) + ' өөрчлөлт.',
+    ].map(note));
+    setText($('volcone-now-when'), 'Өргөнийг арилжааны өдөр бүр ' + (state.offset === 8 ? 'Улаанбаатарын' : tzText()) + ' цагаар ' +
+      fmtClock(size.t0) + '-д нэг удаа тооцно. Том хөдөлгөөнийг урьдчилж мэдэхгүй: хүрээ дараа нь л өргөсөж, шуурга намжсаны дараа хэдэн ' +
+      'долоо хоног хэтэрхий өргөн байж болно.');
+    nowConeFill('volcone-now-rows', nowConeRecordRows(body.record));
+    nowConeFill('volcone-now-record-lines', nowConeRecordLines(body).map(note));
+    const parts = Object.keys(NOWCONE_SIZES).map(function (name) { return [NOWCONE_SIZES[name], walk.sizes[name]]; })
+      .concat(Object.keys(walk.by_year).sort().reverse().map(function (year) { return [year, walk.by_year[year]]; }));
+    nowConeFill('volcone-now-part-rows', parts.map(function (part) {
+      const tr = el('tr');
+      tr.append(dayConeHeadCell(part[0]), cell('num', volconeCount(part[1].inside68, part[1].n)), cell('num', volconeCount(part[1].inside95, part[1].n)));
+      return tr;
+    }));
+  }
+
+  /*
+   * The card and the line from nowCone.job. Redrawn only when what they say has changed (version 2's band of the same
+   * start is part of it; the time of the last good answer only while a failure shows it). A drawing that broke off is
+   * tried again. The regions that take the keyboard and the folds stay the same nodes.
+   */
+  function renderNowCone() {
+    const card = $('volcone-now');
+    const line = $('volcone-now-line');
+    if (!card || !line) {
+      return;
+    }
+    const job = nowCone.job;
+    // Nothing of an answer of another feed is drawn.
+    const held = job.data && job.data.feed.source === state.source.name && job.data.feed.symbol === state.source.symbol ? job.data : null;
+    const band = held !== null && nowConeLive(held);
+    const older = band ? nowConeOlder(held) : null;
+    const key = JSON.stringify([held, older, job.error, job.error ? [job.okServer, dayIndex(estimatedNow())] : null, state.offset,
+      state.source.name, state.source.symbol]);
+    if (key === nowCone.key) {
+      return;
+    }
+    nowCone.key = '';
+    const place = held ? nowConePlace(held) : job.error ? 'card' : '';
+    const nodes = [];
+    if (place && job.error) {
+      nodes.push(held ? staleNode(job, 'Одоогийн хэлбэлзлийн мэдээлэл шинэчлэгдсэнгүй.')
+        : panelErrorNode(job, 'Одоогийн хэлбэлзлийн хүрээг авч чадсангүй.'));
+    }
+    if (place && held) {
+      nodes.push.apply(nodes, place === 'line' ? nowConeLine(held) : nowConeNotes(held));
+    }
+    // A part that is put away is emptied too: no number of an earlier answer stays in the page.
+    nowConeFill('volcone-now-note', place === 'card' ? nodes : []);
+    show($('volcone-now-note'), place === 'card' && nodes.length > 0);
+    nowConeFill('volcone-now-line', place === 'line' ? nodes : []);
+    $('volcone-now-body').classList.toggle('is-stale', band && Boolean(job.error || held.status === 'stale'));
+    if (band) {
+      renderNowConeBand(held, older);
+    } else {
+      ['size', 'plot', 'older', 'edges', 'lines', 'when', 'rows', 'record-lines', 'part-rows'].forEach(function (id) {
+        dayConeClear('volcone-now-' + id);
+      });
+    }
+    show($('volcone-now-band'), band);
+    show(card, place === 'card');
+    show(line, place === 'line');
+    nowCone.key = key; // only now: a drawing that threw is not taken for done
+  }
+
+  /* From panelTick, as pollDayCone: while «Шууд самбар» shows and the feed is known, every NOWCONE_EVERY_MS (and after an
+     M15 close), at once when the answer held is of another feed. */
+  function pollNowCone() {
+    safe(renderNowCone);
+    const job = nowCone.job;
+    if (state.leaving || !screenShown('live') || !state.source.name) {
+      return;
+    }
+    const want = state.source.name + '|' + state.source.symbol;
+    if (job.busy && job.want === want) {
+      return; // the answer for this feed is on its way
+    }
+    const moved = job.busy || (job.data !== null && job.data.feed.source + '|' + job.data.feed.symbol !== want);
+    if (moved ? job.retryAt && Date.now() < job.retryAt : !panelDue(job, NOWCONE_EVERY_MS)) {
+      return;
+    }
+    job.want = want;
+    runPanelJob(job, '/api/vol-cone-now', function (body) {
+      job.data = readNowCone(body);
+    }).then(renderNowCone);
   }
 
   // ----- «Хэлбэлзлийн хүрээ · Урт хугацаа» (GET /api/vol-cone-daily, docs/WEB.md "The long-lookback cone")

@@ -291,7 +291,7 @@ def test_the_card_sits_right_after_version_1s_with_its_two_switches():
     assert TREE.by_id("volcone-daily-title")["text"].strip() == "Хэлбэлзлийн хүрээ · Урт хугацаа"
     lower = section["parents"][-1]
     children = [n for n in TREE.nodes if n["parents"] and n["parents"][-1] is lower]
-    assert lower["attrs"].get("class") == "live-lower" and [n["attrs"].get("id") for n in children[-2:]] == ["volcone", "volcone-daily"]
+    assert lower["attrs"].get("class") == "live-lower" and [n["attrs"].get("id") for n in children[-3:]] == ["volcone", "volcone-now", "volcone-daily"]
     for ident, attr, label, options in (
         ("volcone-daily-horizon", "data-horizon", "Хугацаа", [("1d", "1 арилжааны өдөр", "true"), ("5d", "5 арилжааны өдөр", "false")]),
         ("volcone-daily-lookback", "data-lookback", "Түүх", [("all", "Бүх түүх", "true"), ("10y", "Сүүлийн 10 жил", "false")]),
