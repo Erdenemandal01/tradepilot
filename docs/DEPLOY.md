@@ -219,8 +219,9 @@ right; the older program cannot read the migrated file.
 
 The records in `data\` cannot be downloaded again: the signal journal (with the E1 and S1 experiments),
 the chart paper account, the level predictions, the news audit and digests, the hand-typed MT5 readings,
-and since 2026-12-20 the prediction ledger (`prediction_ledger.db`) and the cone's forward log
-(`cone_forecasts.db`): a row that is lost can never be written again.
+since 2026-12-20 the prediction ledger (`prediction_ledger.db`) and the cone's forward log
+(`cone_forecasts.db`), and since 2026-12-23 the long-lookback cone's (`volcone_daily.db`): a row that is
+lost can never be written again.
 `.gitignore` keeps them out of git, so `git clean -fdx`, a deleted folder or a disk fault would end them.
 
 **The server makes the backups itself** when `TRADEPILOT_BACKUP_DIR` names a folder (empty: off). One
@@ -233,7 +234,8 @@ it writes `<folder>\<YYYYMMDDTHHMMSSZ>\` (UTC) with:
 - `manifest.json`: each file with its source, size, SHA-256, check and schema version, and `"ok"`.
 
 Not copied: `.env` (keep your password somewhere else; `set_password` writes a new one), the price
-histories (downloaded again), the logs, the journal's migration copies, anything in a subfolder.
+histories (downloaded again), your hand-made export of daily prices (`xauusd_daily_spot.csv`: keep a copy
+yourself, "The long-lookback cone" below), the logs, the journal's migration copies, anything in a subfolder.
 Kept: the newest backup of each of the last 14 days and 8 weeks (`TRADEPILOT_BACKUP_KEEP_DAILY`,
 `TRADEPILOT_BACKUP_KEEP_WEEKLY`); nothing else in the folder is touched. A day's backup is about 4 MB.
 The cone's files sit at the top of `data\` and are copied too: the forward log, the back-test record
@@ -324,6 +326,138 @@ New files in `data\`, all in the daily backups: `volcone_candles.db`, `cone_fore
 row), `volcone_record.json` (from the script) and `prediction_ledger.db` (with the first ledger row;
 `TRADEPILOT_PREDICTION_LEDGER_PATH`). Do not edit or delete them by hand: the tables refuse changes, and a lost
 forward row or ledger row can never be written again.
+
+## The long-lookback cone (2026-12-23)
+
+This version brings «Урт хугацаа (spot өдрийн)» (docs/WEB.md "The long-lookback cone"): bands for 1 and 5 trading days
+from your own file of daily spot prices. It only measures and touches no signal. A band is a percentile of that file, so
+until you freeze the pre-registration nobody sees one: the card says why, the server writes no row, the back-test script
+computes nothing. The code can run before the freeze.
+
+The file is Investing.com's data and this repository is public. Never commit it, attach it to a pull request or paste
+rows of it anywhere. Keep the registered export (the one the pre-registration names by its SHA-256) in a private folder
+outside both checkouts as well: the backups do not copy it, and the back-test runs on exactly those bytes.
+
+After the merge, in this order:
+
+1. **Read and approve the text**: `docs\prereg\2026-12-23-volcone-v2-daily.md` (its numbers are repeated in the `.json`).
+   It fixes what is claimed, the data, the model, the reading rules and what was looked at before. A change to the text
+   is made now; after the freeze a change needs a new model version (the next free number, 3) and a new text.
+2. **Print the hash lines**, in the `tradepilot` folder with the merged `main` checked out:
+
+       .venv\Scripts\python.exe -m backend.scripts.evaluate_volcone_daily --hashes
+
+   It reads no price file and works before the freeze. It prints a `#` line, one line `<sha256>  <file>` each for the
+   `.md` and the `.json`, and the freeze line as a comment with the present UTC time. It refuses (exit code 2) with
+   `code_changed` when the `.json` does not describe the code beside it (a freeze would then open nothing), or with
+   `prereg_unreadable`.
+3. **The freeze: write `docs\prereg\2026-12-23-volcone-v2-daily.sha256`** as plain text (UTF-8, or UTF-16 with a BOM):
+   the two hash lines, and one line without a `#`
+
+       frozen <YYYY-MM-DD hh:mm:ss> UTC
+
+   with the moment of your approval **in UTC, not local time** (Ulaanbaatar is 8 hours ahead: 20:00 there is 12:00 UTC).
+   Take it from the comment that `--hashes` printed. Local time written as UTC lies in the future: everything then stays
+   closed with `frozen_later` until that moment. Give the seconds too: a time without them, and a date alone (it counts as
+   00:00 UTC of that day), are accepted as well, but they name another moment than your approval. Any other line that is
+   not a `#` comment, a missing `frozen` line or a time in any other form closes it with `prereg_changed`. The time also
+   ends the transfer test (step 7), so never edit
+   the line after the back-test has run.
+4. **Commit that file and merge it** through a pull request like any other change ("Which commit the live server runs"
+   above). The price file is not part of it. If the check "tests / pytest" fails in `test_evaluate_volcone_daily.py` with
+   `frozen_later`, the time in the `frozen` line is local time: correct it to UTC in the same pull request, before the
+   merge.
+5. **Deploy** that `main` commit to `..\tradepilot-release` in the order stop, check out, start ("Page changes need a
+   restart" above). The server and the scripts read the pre-registration of the checkout they run from. A checkout under
+   a running server closes this cone with `code_changed` whenever it changes the pinned code, until the restart.
+6. **Import the registered file.** The server runs the release checkout on the data folder of `tradepilot`, so name the
+   target with `--to`: without it the script writes into the `data\` of its own checkout, which the server does not
+   read. In `..\tradepilot-release`, first with `--check` (everything but the writing), then without it:
+
+       ..\tradepilot\.venv\Scripts\python.exe -m backend.scripts.import_xauusd_daily "<the export.csv>" --to ..\tradepilot\data\xauusd_daily_spot.csv --check
+       ..\tradepilot\.venv\Scripts\python.exe -m backend.scripts.import_xauusd_daily "<the export.csv>" --to ..\tradepilot\data\xauusd_daily_spot.csv
+
+   It prints dates, counts and codes, never a price. "(the registered file)" must stand behind the `sha256`. Exit code 0:
+   installed, already in place, or (`--check`) would be installed; 2: refused, nothing changed (the table below). The
+   server takes the file within seconds, no restart. Do not open and save the export in Excel first: one changed byte
+   and it is no longer the registered file.
+7. **Run the back-test once**, when version 1's candle store is filled (`/api/vol-cone` → `history.fill.state` "idle" and
+   `exhausted` true) and before the first monthly re-export, in `..\tradepilot-release`, with the server running or not:
+
+       ..\tradepilot\.venv\Scripts\python.exe -m backend.scripts.evaluate_volcone_daily --file ..\tradepilot\data\xauusd_daily_spot.csv --store ..\tradepilot\data\volcone_candles.db --out ..\tradepilot\data\volcone_daily_record.json --report ..\tradepilot\docs\reports\<date>-volcone-daily-backtest.md
+
+   (one line; `--source binance --symbol XAUUSDT` are the defaults.) It works everything out twice, in two processes,
+   and writes only when both agree: `data\volcone_daily_record.json`, which the server picks up without a restart, and a
+   report in Mongolian (without `--report` it lands in the release checkout). Both hold counts, shares, dates and
+   hashes, no price. Commit the report from a branch of the `tradepilot` folder. A repeat must give the same walk, else
+   it is refused and the stored record stays; there is no second walk on a later export.
+8. **Check** `/api/vol-cone-daily` (after logging in): `prereg.sha256` set and `prereg.reason` null; `data.reason` null,
+   `data.sha256` the registered file's; `status` "ready" ("market_closed" on a weekend or holiday);
+   `record_file.available` true; in each model's `record`, `walk.available` and `forward.available` true. The forward
+   rows begin at the next origin, `horizons.1d.next_origin` and `horizons.5d.next_origin`: 04:00 UTC (12:00 in
+   Ulaanbaatar) of every trading day, and of every fifth one. Rows exist only for origins at which the server runs with
+   the feed ok; one that was missed is never written later.
+
+**When the import refuses** (exit code 2, `REFUSED (<code>)`, nothing was changed). The marked ones (\*) go through with
+`--accept-changes`, after you have looked at the dates it prints; the others never do.
+
+| Code | What it means | What to do |
+| --- | --- | --- |
+| `not_registered` \* | nothing is in place yet and this is not the registered file | import the registered export first, then a newer one over it |
+| `rows_lost` \* | days that the file in place used are missing from the export | usually an older or shorter export: export again from 1970 on |
+| `rows_inserted` \* | days appeared between the ones the file in place used | look at the dates: the vendor changed its history |
+| `closes_changed` \* | more than 5 used closes differ from the file in place (up to 5 are taken and their dates printed) | look at the dates: the vendor corrected its history, or it is another instrument |
+| `in_place_refused` \* | the file in place is itself damaged, so nothing can be compared | import a good export with `--accept-changes`: the registered one first, then the newest |
+| `no_export` | the export cannot be read | check the path, close the program that has it open |
+| `too_large`, `not_text`, `header`, `date_format`, `number_format`, `too_few_rows`, `order` | it is not the site's own English CSV (over 5,000,000 bytes, an Excel file, another language, dates not MM/DD/YYYY, a decimal comma, a cut file, not newest first) | export again in English and do not save it from another program |
+| `future_date` | its newest row lies after tomorrow (UTC) | check this PC's clock |
+| `ohlc`, `price`, `weekend_row`, `gap`, `implausible_return` | a price outside its day's high and low, a zero, a Saturday row or an old Sunday row, more than 7 days between two rows, a close too far from the one before it | export again; if it stays, do not use this file |
+| `start_missing` | there is no row for 1974-12-31 | export from 1970 on |
+| `not_a_csv_name`, `is_a_folder`, `no_folder` | `--to` does not name a `.csv` file in an existing folder | correct `--to` |
+| `tracked_place` | git tracks that place, does not ignore it, or cannot be asked | use the `data\` folder: the prices must not be published |
+| `in_place_unreadable`, `in_place_too_large` | the file in place cannot be read, or is over 5,000,000 bytes and so surely another file | check `--to` |
+| `locked`, `write_failed` | another program has the target open or it is write-protected; or the disk refused | close that program, try again |
+
+**The back-test's other options and refusals.**
+
+- `--hashes`: step 2. `--structure`: the dates and counts of a daily file (`--file PATH`), nothing worked out from a
+  price; it says whether it is the registered file, or refuses with one of the loader's codes above. Both work before
+  the freeze and write nothing.
+- `--no-transfer`: leaves out the exploratory part on the feed's stored candles; the walk is the same. A later run with
+  the store adds that part.
+- Exit code 0: done. 1: the record is in place, but the report could not be written (run it again, the walk will be the
+  same). 2: refused, `REFUSED (<code>)`, nothing was written.
+- `no_prereg`, `prereg_changed`, `code_changed`: not frozen, or not what was frozen, in the checkout the script runs from.
+- `frozen_later`: the time in the `.sha256` lies in the future, most often local time written as UTC. Wait for it, or
+  correct the line before anything has run (commit, merge, deploy again).
+- `no_file`, `other_file`: the daily file cannot be read, or is not the registered one. After a monthly re-export the one
+  in place is not: name your own copy of the registered export with `--file`.
+- `no_candles`, `no_windows`: the candle store cannot be read or holds no candle of that feed; or it holds no window that
+  ended before the freeze (a new or half-filled store). Let version 1's fill finish, or pass `--no-transfer`.
+- `other_freeze`: a record made under the same text is there, but the `frozen` line now says another time than when it
+  was made. Put the line back.
+- `walks_differ`, `walk_crashed`: the two calculations do not agree, or one crashed. Run it again; this PC has given such
+  faults.
+- `another_walk`, `not_this_record`: the stored record holds another result, or `--out` names some other file. Neither is
+  overwritten: find out why before you move it away.
+- `other_origins`, `changed_meanwhile`, `no_folder`, `not_a_report_name`, `write_failed`: the dates do not give the
+  registered number of origins; the text or the file changed during the run; `--out` or `--report` names a folder that is
+  not there; `--report` does not end in `.md`; the disk refused.
+
+**Once a month, a new export.** Export the whole daily history again (from 1970 on, in English) and import it as in step
+6, `--check` first. The page asks for one when the last used day is more than 45 days old; above 100 days there is no band
+and no forward row (`file_expired`) until a new file is in. The script compares the days both files use, prints what
+changed, and keeps the file before it as `data\xauusd_daily_spot.previous.csv` (one only: the next import replaces it).
+The bands take the new file at once, each forward row names the file it came from, and the back-test is not repeated.
+
+**Backups and restoring.** The daily backup copies `data\volcone_daily.db` (the forward log; it is there from its first
+row on) and `data\volcone_daily_record.json`. It does **not** copy `xauusd_daily_spot.csv` or
+`xauusd_daily_spot.previous.csv`: it takes only databases and JSON files, and no setting names these two. That loses no
+record, since every forward row holds its own prices and the file's SHA-256, but a copy of each export is yours to keep.
+To restore ("Restoring" above): take `volcone_daily.db`, `volcone_daily_record.json` and version 1's
+`volcone_candles.db` from the same backup folder, then import the registered export and after it the newest one. Without
+a file in place the script takes only the registered one. Do not edit or delete the forward log: the table refuses
+changes, and a lost row can never be written again.
 
 ## Turning the AI digest on (Phase 8)
 

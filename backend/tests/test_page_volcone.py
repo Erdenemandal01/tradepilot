@@ -229,7 +229,7 @@ def test_the_panel_sits_on_live_with_its_two_switches():
     lower = section["parents"][-1]
     assert lower["attrs"].get("class") == "live-lower"
     children = [n for n in TREE.nodes if n["parents"] and n["parents"][-1] is lower]
-    assert children[-1] is section and children[-2]["attrs"].get("id") == "recent"
+    assert children[-2] is section and [n["attrs"].get("id") for n in (children[-3], children[-1])] == ["recent", "volcone-daily"]
     for ident, attr, label_id, label, options in (
         ("volcone-horizon", "data-horizon", "volcone-horizon-label", "Хугацаа",
          [("4h", "4 цаг", "true"), ("24h", "24 цаг", "false"), ("7d", "7 хоног", "false")]),
@@ -583,6 +583,16 @@ def test_a_failed_refresh_keeps_the_old_cone_under_stale_words_in_node(tmp_path)
     assert got["warm"]["empties"] == ["Лааны түүхийг ачаалж байна. Хуучин лааг татаж байна: одоогоор 374.8 өдөр."]
     # A held answer of another feed is never drawn.
     assert got["feed"]["empties"] == ["Эх үүсвэр солигдсон: шинэ эх үүсвэрийн хүрээг хүлээж байна."] and got["feed"]["plots"] == 0
+
+
+def test_the_time_of_the_last_good_answer_gets_its_date_when_the_day_turns_in_node(tmp_path):
+    got = run(tmp_path, "volcone_midnight.js", (
+        f"  answers = [{json.dumps(answer())}]; await load('4h');\n"
+        "  answers = [new TypeError('fetch failed')]; volcone.job.at = 0; await load('4h'); out.today = view().text;\n"
+        "  estimatedNow = function () { return NOW_S + 86400; }; renderVolCone(); out.tomorrow = view().text; out.words = staleWords(volcone.job);\n"
+    ))
+    assert got["today"].startswith("Хуучирсан · сүүлд амжилттай 12:00. ")
+    assert re.fullmatch(r"Хуучирсан · сүүлд амжилттай \d\d\.\d\d 12:00", got["words"]) and got["tomorrow"].startswith(got["words"] + ". ")
 
 
 def test_the_lookback_switch_asks_nothing_and_the_horizon_switch_asks_at_once_in_node(tmp_path):

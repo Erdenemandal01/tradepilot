@@ -1,0 +1,149 @@
+{
+  "name": "2026-12-23-volcone-v2-daily",
+  "title": "«Урт хугацаа (spot өдрийн)»: the volatility cone from daily spot XAU/USD closes, model version 2",
+  "written": "2026-12-23, before any quantile, volatility, coverage or outcome figure of the daily file was computed; what was seen of it is in the .md, section 7",
+  "freeze": "the owner approves, then 2026-12-23-volcone-v2-daily.sha256 is written (LF-form SHA-256 lines of the .md and this .json, a frozen <UTC time> line); without it, or when a file, the pinned code or the calendar is not what was frozen, no back-test is computed, no forward row is written and no band of this model is shown",
+  "view_only": "not a signal, not a target, not advice; never feeds C0, S1, E1, the journal, e-mails, notifications or the chart",
+  "model_version": 2,
+  "beside": "model version 1 (2026-12-20-volcone-v1) stays frozen and running; the next changed model, of either, is version 3",
+  "constants": {
+    "MODEL_VERSION": 2,
+    "MODEL_NAME": "volcone-daily",
+    "DATA_LABEL": {
+      "source": "investing.com",
+      "symbol": "XAU/USD",
+      "timeframe": "D1"
+    },
+    "DAY": 86400,
+    "FIRST_DATE": 1825,
+    "QUANTILES": {
+      "p025": 0.025,
+      "p16": 0.16,
+      "p50": 0.5,
+      "p84": 0.84,
+      "p975": 0.975
+    },
+    "BANDS": {
+      "68": [
+        "p16",
+        "p84"
+      ],
+      "95": [
+        "p025",
+        "p975"
+      ]
+    },
+    "NOMINAL": {
+      "68": 0.68,
+      "95": 0.95
+    },
+    "HORIZONS": {
+      "1d": 1,
+      "5d": 5
+    },
+    "LOOKBACK_DAYS": {
+      "all": null,
+      "10y": 3652
+    },
+    "MIN_SAMPLES": 1000,
+    "MIN_SEPARATE": 200,
+    "USE_LAG_DAYS": 2,
+    "SUNDAY_ROW_DAYS": 7,
+    "MAX_ABS_RETURN": 0.25,
+    "MAX_GAP_DAYS": 7,
+    "FILE_OLD_DAYS": 45,
+    "FILE_MAX_AGE_DAYS": 100,
+    "ORIGIN_SECOND": 14400,
+    "GRID_DAY": 20437,
+    "MAX_LATE": 60,
+    "GIVE_UP_DAYS": 30,
+    "GIVE_UP_LOOKS": 17280,
+    "GATE": {
+      "1d": [
+        300,
+        52
+      ],
+      "5d": [
+        150,
+        52
+      ]
+    },
+    "BOOT_DRAWS": 2000,
+    "BOOT_SEED": 20261223,
+    "REGISTERED_SHA256": "e82f02f15accdea4fcd01b35a75b47b1117146487cf4a810d1bf594d8edcd0eb",
+    "EXPECTED_ORIGINS": {
+      "1d": {
+        "all": 12386,
+        "10y": 10871
+      },
+      "5d": {
+        "all": 2476,
+        "10y": 2174
+      }
+    },
+    "RECORD_KIND": "volcone_daily_backtest",
+    "RECORD_VERSION": 1
+  },
+  "code": {
+    "backend/app/core/volcone_daily.py": "0d138e508742ac5b8ebb0544301d1e4e2e30f53b8f6aee82c3a5ad834b030db4",
+    "backend/app/core/volcone.py": "6e391a38bd2888ecdae8aa8243e508c0bbe860d0e1dd1cdfbe73d9c823e56044",
+    "calendar_sha256": "a0bccd6dbf1638e960a96bd35c9e5e93b8fe2e85889e741cb619d54de99cb89c",
+    "calendar_years": [
+      2025,
+      2030
+    ]
+  },
+  "calendar": "New York hours with US summer time and CME's gold holiday schedule (Christmas, New Year and Good Friday closed; early closes on Christmas Eve and US holidays); MOT Capital's own calendar not confirmed",
+  "first_close": {
+    "date": "1974-12-31",
+    "principle": "no official price governs the quote, private US persons may hold and trade gold, an organised dollar market trades it"
+  },
+  "registered_file": {
+    "bytes": 873230,
+    "sha256": "e82f02f15accdea4fcd01b35a75b47b1117146487cf4a810d1bf594d8edcd0eb",
+    "rows": 14631,
+    "first_row": "1970-01-05",
+    "last_row": "2026-12-23",
+    "rows_used": 13387,
+    "first_used": "1974-12-31",
+    "last_used": "2026-12-22"
+  },
+  "tests": {
+    "A_registered_walk": {
+      "file": "the registered bytes only",
+      "block": "calendar year of the origin",
+      "expected_origins": "EXPECTED_ORIGINS",
+      "repeat": "one fixed calculation, worked out twice in two processes and written only when both agree; a later repeat must give the same counts, a different result is refused",
+      "verdicts": "eight, all reported, from one price path"
+    },
+    "A2_transfer": {
+      "status": "exploratory, no verdict",
+      "from": "2025-12-15 04:00 UTC",
+      "until": "windows that ended before the freeze",
+      "candles": "the stored M15 candles of the server's feed",
+      "block": "UTC week"
+    },
+    "B_forward": {
+      "origins": "04:00 UTC of every trading day (1d) and of every fifth trading day from GRID_DAY (5d)",
+      "file": "data/volcone_daily.db",
+      "block": "UTC week",
+      "gate": "GATE rows and weeks, evaluated once on every row scored by then, and frozen"
+    }
+  },
+  "settlement": {
+    "rule": "version 1's rule (verified range from the anchor candle to the end, last close at or before the end, edges inside) with this model's end time",
+    "unscorable": [
+      "no_candles",
+      "not_verified"
+    ],
+    "not_verified": "the range is still not verified GIVE_UP_DAYS after the end and one run of the server has looked at the row GIVE_UP_LOOKS times"
+  },
+  "verdicts": {
+    "ok": "the nominal rate is inside the 95% interval (no difference detected)",
+    "narrow": "the interval lies below it",
+    "wide": "the interval lies above it"
+  },
+  "verdict_of_B_means": "the logged period only: a band with the right long-run rate often reads narrow or wide over one to three years, because volatility comes in phases",
+  "separate": "windows that share no day; not a number of independent samples",
+  "not_done": "no pooling, no best lookback, no parameter change after a result, no second walk on a later export, no use of the file's closing hour"
+}
