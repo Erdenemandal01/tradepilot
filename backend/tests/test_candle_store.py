@@ -1,6 +1,6 @@
-"""backend/app/volcone_store.py: the durable M15 candle store of the volatility cone (spec section 7).
+"""backend/app/candle_store.py: the local M15 candle store (data/volcone_candles.db).
 
-Every file is in tmp_path.
+Every price is invented and every file is in tmp_path.
 """
 
 from __future__ import annotations
@@ -12,16 +12,45 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from backend.app import volcone_store as vs
-from backend.tests.test_volcone import START, candles_from_closes, drop_closed, utc, walk_frame
+from backend.app import candle_store as cs
+from backend.app.core import sessions
 
 FEED = ("binance", "XAUUSDT")
 DAY = 86400
-CHUNK = vs.CHUNK_SLOTS * 900
+CHUNK = cs.CHUNK_SLOTS * 900
+START = sessions.days_from_civil(2025, 1, 6) * DAY  # a Monday, 00:00 UTC
 
 
-def store_at(tmp_path: Path, feed=FEED) -> vs.CandleStore:
-    return vs.CandleStore(tmp_path / "volcone_candles.db", feed)
+def utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> int:
+    return sessions.days_from_civil(year, month, day) * DAY + hour * 3600 + minute * 60
+
+
+def walk_frame(days: float, *, start: int = START, seed: int = 1, price: float = 3000.0) -> pd.DataFrame:
+    """A 24/7 random walk of closed M15 candles, with small wicks."""
+    n = int(round(days * 96))
+    rng = np.random.default_rng(seed)
+    closes = price * np.exp(np.cumsum(rng.normal(0.0, 0.001, n)))
+    opens = np.concatenate([[closes[0]], closes[:-1]])
+    extra = np.abs(rng.normal(0.0, 0.0003, n)) * closes
+    return pd.DataFrame({
+        "time": start + 900 * np.arange(n, dtype=np.int64),
+        "open": opens,
+        "high": np.maximum(opens, closes) + extra,
+        "low": np.minimum(opens, closes) - extra,
+        "close": closes,
+        "volume": np.nan,
+        "closed": True,
+    })  # fmt: skip
+
+
+def drop_closed(frame: pd.DataFrame) -> pd.DataFrame:
+    """The frame as a feed with closed-market gaps would give it: no candle for a calendar-closed quarter hour."""
+    keep = [not sessions.calendar_closed(int(t)) for t in frame["time"]]
+    return frame[keep].reset_index(drop=True)
+
+
+def store_at(tmp_path: Path, feed=FEED) -> cs.CandleStore:
+    return cs.CandleStore(tmp_path / "volcone_candles.db", feed)
 
 
 def with_forming(frame: pd.DataFrame) -> pd.DataFrame:
@@ -33,9 +62,8 @@ def with_forming(frame: pd.DataFrame) -> pd.DataFrame:
 def test_the_constructor_and_reading_never_create_the_file(tmp_path):
     store = store_at(tmp_path)
     assert store.run(START) is None
-    assert store.next_fill(START + 10 * DAY, [(START, START + DAY)]) is None
-    assert store.status(START)["state"] == "idle" and store.status(START)["calls_today"] == 0
-    assert store.ranges() == [] and store.newest() is None and store.conflicts() == 0
+    assert store.next_fill(START + 10 * DAY) is None
+    assert store.ranges() == []
     store.close()
     assert not (tmp_path / "volcone_candles.db").exists()
     assert list(tmp_path.iterdir()) == []
@@ -46,7 +74,7 @@ def test_schema_version_and_named_columns(tmp_path):
     store.add_live(walk_frame(1), START + DAY)
     store.close()
     db = sqlite3.connect(tmp_path / "volcone_candles.db")
-    assert db.execute("PRAGMA user_version").fetchone()[0] == vs.SCHEMA_VERSION == 1
+    assert db.execute("PRAGMA user_version").fetchone()[0] == cs.SCHEMA_VERSION == 1
     columns = {name: [r[1] for r in db.execute(f"PRAGMA table_info({name})")]
                for name in ("candles", "verified", "fetches", "meta")}
     db.close()
@@ -56,7 +84,7 @@ def test_schema_version_and_named_columns(tmp_path):
     assert columns["fetches"] == ["id", "source", "source_symbol", "timeframe", "asked_at", "day", "start", "stop",
                                   "rows", "error", "wait_until"]
     assert columns["meta"] == ["source", "source_symbol", "timeframe", "key", "value"]
-    source = Path(vs.__file__).read_text(encoding="utf-8")
+    source = Path(cs.__file__).read_text(encoding="utf-8")
     inserts = re.findall(r"INSERT INTO (\w+) ?(\(?)", source)
     assert inserts and all(paren == "(" for _, paren in inserts)  # every INSERT names its columns
     assert "INSERT OR" not in source and "UPDATE candles" not in source
@@ -67,7 +95,7 @@ def test_only_closed_candles_are_stored(tmp_path):
     frame = walk_frame(1)
     store.add_live(with_forming(frame), START + DAY)
     newest = int(frame["time"].iloc[-1])
-    assert store.newest() == newest - 900
+    assert int(store.run(START)[0]["time"].iloc[-1]) == newest - 900
     assert store.ranges() == [(START, newest)]
     store.add_history(with_forming(walk_frame(1, start=START - DAY)), (START - DAY, START), START + DAY)
     stored, start, stop = store.run(START - 3600)
@@ -84,9 +112,9 @@ def test_a_stored_candle_is_never_overwritten(tmp_path):
     assert store.add_history(changed, (START, START + DAY), START + DAY + 10) == 0
     stored = store.run(START)[0]
     assert np.array_equal(stored["close"].to_numpy(), frame["close"].to_numpy())
-    assert store.conflicts() == len(frame)
     store.close()
     db = sqlite3.connect(tmp_path / "volcone_candles.db")
+    assert db.execute("SELECT key, value FROM meta").fetchall() == [("conflicts", str(len(frame)))]
     assert {r[0] for r in db.execute("SELECT origin FROM candles")} == {"live"}
     db.close()
 
@@ -95,13 +123,14 @@ def test_feeds_are_kept_apart_in_one_file(tmp_path):
     binance = store_at(tmp_path)
     other = store_at(tmp_path, ("csv", "XAUUSD"))
     binance.add_live(walk_frame(1), START + DAY)
-    assert other.run(START) is None and other.newest() is None and other.ranges() == []
+    assert other.run(START) is None and other.ranges() == []
     assert other.next_fill(START + DAY) is None  # an empty store of its own
     other.add_live(walk_frame(1, start=START + 5 * DAY, price=2000.0), START + 6 * DAY)
     assert binance.run(START + 5 * DAY) is None
     assert float(other.run(START + 5 * DAY)[0]["close"].iloc[0]) < 2500 < float(binance.run(START)[0]["close"].iloc[0])
     binance.note_call(START + DAY, (START - CHUNK, START), 0, None)
-    assert other.status(START + DAY)["calls_today"] == 0 and binance.status(START + DAY)["calls_today"] == 1
+    assert binance.next_fill(START + DAY) is None  # CALL_SPACING after its own last call
+    assert other.next_fill(START + DAY) is not None
 
 
 def test_live_runs_are_verified_and_cross_only_calendar_closed_gaps(tmp_path):
@@ -147,7 +176,7 @@ def test_an_empty_tail_answer_verifies_nothing(tmp_path):
     assert store.run(START + 2 * DAY) is None
 
 
-def test_next_fill_serves_due_rows_first_then_inner_gaps_then_older_chunks(tmp_path):
+def test_next_fill_serves_inner_gaps_then_older_chunks(tmp_path):
     store = store_at(tmp_path)
     now = START + 40 * DAY
     d = lambda days: START + int(days * DAY)  # noqa: E731
@@ -155,14 +184,7 @@ def test_next_fill_serves_due_rows_first_then_inner_gaps_then_older_chunks(tmp_p
     store.add_history(walk_frame(1, start=d(20)), (d(20), d(21)), now)
     store.add_history(walk_frame(1, start=d(10)), (d(10), d(11)), now)
     assert store.ranges() == [(d(10), d(11)), (d(20), d(21)), (d(38), d(40))]
-    # due rows first: the newest unverified part of a need range (whole when shorter than a chunk)
-    assert store.next_fill(now, [(d(5), d(6)), (d(22), d(23) + 3600)]) == (d(22), d(23) + 3600)
-    assert store.next_fill(now, [(d(20) + 3600, d(21) + 900)]) == (d(21), d(21) + 900)
-    assert store.next_fill(now, [(d(2), d(22))]) == (d(21), d(22))  # the newest part between the ranges
-    assert store.next_fill(now, [(d(21), d(37))]) == (d(37) - CHUNK, d(37))  # 16 days: the newer 14
-    # a need range already verified, or beyond the newest stored candle (the live feed's own job), asks nothing
-    assert store.next_fill(now, [(d(20), d(21)), (d(40) - 900, d(40) + 3600)]) == (d(38) - CHUNK, d(38))
-    # then the newest inner gap, cut to one chunk from its newer end
+    # the newest inner gap first, cut to one chunk from its newer end
     assert store.next_fill(now) == (d(38) - CHUNK, d(38))
     store.add_history(walk_frame(14, start=d(24)), (d(24), d(38)), now)
     assert store.next_fill(now) == (d(21), d(24))
@@ -173,7 +195,7 @@ def test_next_fill_serves_due_rows_first_then_inner_gaps_then_older_chunks(tmp_p
     # then the chunk before the oldest verified start
     assert store.next_fill(now) == (d(10) - CHUNK, d(10))
     # never older than TARGET_DAYS before now
-    assert store.next_fill(d(10) + vs.TARGET_DAYS * DAY + 1) is None
+    assert store.next_fill(d(10) + cs.TARGET_DAYS * DAY + 1) is None
 
 
 def test_the_fill_resumes_after_a_restart(tmp_path):
@@ -188,23 +210,20 @@ def test_the_fill_resumes_after_a_restart(tmp_path):
     again = store_at(tmp_path)
     assert again.next_fill(now + 1) is None  # CALL_SPACING after the last call, kept in the file
     assert again.next_fill(now + 3) == (asked[0] - CHUNK, asked[0])
-    assert again.status(now + 3)["state"] == "filling"
 
 
 def test_the_daily_cap_is_kept_across_restarts_and_resets_next_utc_day(tmp_path):
     store = store_at(tmp_path)
     day_start = START + 100 * DAY
     store.add_live(walk_frame(1, start=day_start - DAY), day_start)
-    for k in range(vs.MAX_CALLS_PER_DAY):
+    for k in range(cs.MAX_CALLS_PER_DAY):
         store.note_call(day_start + 10 * k, (0, 900), 0, None)
-    later = day_start + 10 * vs.MAX_CALLS_PER_DAY + 60
+    later = day_start + 10 * cs.MAX_CALLS_PER_DAY + 60
     assert store.next_fill(later) is None
     store.close()
     again = store_at(tmp_path)
     assert again.next_fill(later) is None
-    assert again.status(later)["state"] == "capped" and again.status(later)["calls_today"] == 120
     assert again.next_fill(day_start + DAY) is not None  # a new UTC day
-    assert again.status(day_start + DAY)["calls_today"] == 0
 
 
 def test_a_wait_after_a_refusal_outlives_a_restart(tmp_path):
@@ -216,8 +235,6 @@ def test_a_wait_after_a_refusal_outlives_a_restart(tmp_path):
     store.close()
     again = store_at(tmp_path)
     assert again.next_fill(now + 899) is None
-    status = again.status(now + 899)
-    assert status["state"] == "paused" and status["wait_until"] == now + 900
     assert again.next_fill(now + 900) == asked
     again.note_call(now + 900, asked, None, "failed", wait_until=now + 960)
     assert again.next_fill(now + 959) is None and again.next_fill(now + 960) == asked
@@ -232,15 +249,14 @@ def test_an_empty_older_chunk_marks_the_source_exhausted(tmp_path):
     store.add_history(walk_frame(1)[:0], asked, now)
     assert store.ranges()[0][0] == START - CHUNK
     assert store.next_fill(now + 10) is None
-    assert store.status(now + 10)["exhausted"] is True and store.status(now + 10)["state"] == "idle"
-    recheck = now + vs.EXHAUSTED_RECHECK
+    recheck = now + cs.EXHAUSTED_RECHECK
+    assert store.next_fill(recheck - 1) is None
     assert store.next_fill(recheck) == (START - 2 * CHUNK, START - CHUNK)
-    assert store.status(recheck)["exhausted"] is False
     # a short answer near the start of the source's history marks nothing
     other = store_at(tmp_path, ("csv", "XAUUSD"))
     other.add_live(walk_frame(2, start=START), now)
     other.add_history(walk_frame(1)[:0], (START - 3600, START), now)
-    assert other.status(now)["exhausted"] is False
+    assert other.next_fill(now) == (START - 3600 - CHUNK, START - 3600)
 
 
 def test_run_returns_only_the_verified_range_that_holds_the_time(tmp_path):
@@ -257,4 +273,3 @@ def test_run_returns_only_the_verified_range_that_holds_the_time(tmp_path):
     part, start, stop = store.run(START + 10 * DAY, since=START + 10 * DAY + 3600, before=START + 10 * DAY + 7200)
     assert (start, stop) == (START + 10 * DAY, START + 11 * DAY) and list(part["time"]) == [
         START + 10 * DAY + 3600 + 900 * k for k in range(4)]
-    assert candles_from_closes  # the shared helpers are importable

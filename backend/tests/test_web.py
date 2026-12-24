@@ -277,7 +277,8 @@ def test_a_session_opens_every_route_that_was_closed(site):
             continue
         if path == "/api/mt5-check":  # needs a body and an Origin header: tested in test_outcomes_web.py
             continue
-        response = member.request(method, fill(path), follow_redirects=False)
+        params = {"tf": "D1"} if path == "/api/range-cone" else None  # the week panel's: no other interval, no default
+        response = member.request(method, fill(path), params=params, follow_redirects=False)
         assert response.status_code in (200, 404), f"{method} {path} answered {response.status_code} with a session"
         assert (response.status_code == 404) == path.startswith("/static/")  # "x" is no file
 

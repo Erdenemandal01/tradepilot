@@ -7,7 +7,7 @@
  * the whole page, and every card is frosted glass of its own (2026-12-17; one window with quiet tiles from
  * 2026-12-14, a blurred panel per card on 2026-12-13).
  * System fonts only: the pages load nothing from another host.
- * The chart's canvas cannot read these variables: app.js COLOR / FORECAST_COLOR repeat them.
+ * The chart's canvas cannot read these variables: app.js COLOR repeats them.
  */
 
 :root {
@@ -20,7 +20,6 @@
   --gold-deep: #f39a1e; /* the deep end of a chosen item's fill and of the primary action */
   --blue: #8fb0ff; /* an old signal's focus lines only (app.js COLOR.history): apart from the gold */
   --accent-ink: #1d1307; /* text on the accent */
-  --purple: #a68aff; /* the experimental forecast only */
   --red: #ff9b9d;
   --white: #f7f0e4;
 
@@ -53,11 +52,10 @@
   --up: #32c8ac;
   --down: var(--red);
   --warn: #FBBF24;
-  --forecast: #ffa0dd;
   --zone: var(--white); /* the current signal's entry zone on the chart (app.js COLOR.zone) */
-  --history: var(--blue); /* an old signal's focus lines (app.js COLOR.history): never purple, never the gold */
+  --history: var(--blue); /* an old signal's focus lines (app.js COLOR.history): never the gold */
   --ema-fast: #e53935; /* «EMA 50 / 100»: EMA 50 (app.js EMA_COLOR.fast), deeper than the down candles' rose */
-  --ema-slow: #4d7cff; /* EMA 100 (app.js EMA_COLOR.slow), apart from the purple forecast */
+  --ema-slow: #4d7cff; /* EMA 100 (app.js EMA_COLOR.slow) */
   /* The chart layers (app.js SMC_COLOR): bullish / bearish order blocks and BOS / CHoCH (sky blue / magenta, apart
      from the candles' teal / rose and the zones), the gaps, liquidity. */
   --smc-bull: #33ccff;
@@ -1764,38 +1762,6 @@ button {
   .chart-closed:not([hidden]) ~ #turn-detail { top: 54px; }
 }
 
-#zigzag-guide {
-  position: absolute;
-  top: 6px;
-  right: calc(var(--axis-width, 150px) + 6px);
-  max-width: min(310px, 100% - var(--axis-width, 150px) - 12px);
-  max-height: calc(100% - 42px);
-  overflow: auto;
-  z-index: 2;
-  border: 1px solid #724260;
-  border-radius: 7px;
-  font-size: 12px;
-  background: var(--glass-dense);
-}
-#zigzag-guide summary { padding: 3px 8px; color: #ffbbe8; font-weight: 650; cursor: pointer; }
-#zigzag-guide p { padding: 0 9px 8px; margin: 0; line-height: 1.45; }
-#zigzag-prices { color: #ffbbe8; font-variant-numeric: tabular-nums; margin: 0; padding: 0 9px 7px; }
-#zigzag-prices li {
-  display: grid;
-  grid-template-columns: 50px 1fr auto;
-  gap: 4px;
-  padding-block: 3px;
-  border-top: 1px solid #463447;
-}
-#zigzag-prices span { color: var(--text); }
-@container (min-width: 540px) {
-  #zigzag-guide { right: calc(max(150px, var(--axis-width, 150px)) + 6px); }
-}
-@container (max-width: 430px) {
-  #zigzag-guide[open] { right: 6px; max-width: calc(100% - 12px); }
-  #zigzag-guide summary { font-size: 11px; }
-}
-
 /* «Шууд ханш руу»: shown while the newest candle is out of view, left of the price axis. */
 .chart-follow {
   position: absolute;
@@ -1889,20 +1855,9 @@ button {
 .swatch-cone {
   width: 14px;
   height: 10px;
-  background: linear-gradient(to right, #739dbe, #79d9c1); /* the cone's own bands (app.js CONE_BANDS) */
+  background: linear-gradient(to right, #739dbe, #79d9c1); /* the week's own bands (app.js CONE_BANDS) */
   clip-path: polygon(0 50%, 100% 0, 100% 100%);
 }
-/* «Таамгийн хүрээ»: a tile like the forecast's, not a solid block. */
-.range-cone-summary {
-  margin: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--inset);
-  font-size: 12px;
-}
-.cone-details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-.cone-details[open] summary { margin-bottom: 8px; }
 .study-tools { min-width: 0; }
 .study-tools .tool-label { display: block; margin-bottom: 4px; }
 .view-toolbar { display: contents; }
@@ -1912,11 +1867,11 @@ button {
   align-items: center;
   flex-wrap: wrap;
 }
-.range-window, #cone-until {
+.range-window {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
-.range-window { color: var(--muted); }
 #range-compact {
   display: none;
   height: 36px;
@@ -1940,15 +1895,6 @@ button {
   padding-inline: 10px;
 }
 .chart-card > .tool-note { flex: 0 0 auto; }
-.forecast-tf { color: var(--muted); font-size: 11px; }
-#forecast-toggle[aria-pressed="true"] {
-  border-color: var(--forecast);
-  background: rgba(251, 128, 201, .13);
-}
-#range-cone-toggle[aria-pressed="true"] {
-  border-color: #69c5d7;
-  background: rgba(76, 181, 206, .12);
-}
 #week-toggle[aria-expanded="true"] {
   border-color: #8ed7c4;
   background: rgba(43, 185, 153, .14);
@@ -1961,79 +1907,6 @@ button {
   border-radius: 3px;
 }
 .chart-stage { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.chart-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  container-type: inline-size;
-}
-.chart-card.is-full .chart-main { flex: 1; }
-#chart-outlook {
-  flex: none;
-  margin-bottom: 6px;
-  background: var(--inset);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.outlook-strip {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto 26px;
-  gap: clamp(6px, 1.4cqw, 28px);
-  align-items: center;
-  padding: 5px 9px;
-}
-.outlook-strip span { display: block; color: var(--muted); font-size: 11px; }
-.outlook-strip strong { display: block; font-weight: 650; font-size: 14px; }
-.outlook-base, .outlook-band, .outlook-delta { white-space: nowrap; }
-.outlook-base { padding-left: 5px; }
-.outlook-band strong { color: #94d9f4; }
-.outlook-delta strong { color: #dacbff; }
-.outlook-counts { display: none; }
-@container (min-width: 1080px) {
-  .outlook-strip:has(.outlook-counts:not([hidden])) { grid-template-columns: auto minmax(0, 1fr) auto auto auto 26px; }
-  .outlook-counts { display: block; white-space: nowrap; }
-  #outlook-up { color: #75dfc3; }
-  #outlook-down { color: #ffa2ab; }
-}
-#outlook-steps { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 4px; }
-#outlook-steps button, #outlook-help {
-  background: none;
-  border: 1px solid transparent;
-  color: var(--text);
-  border-radius: 6px;
-  font: inherit;
-  line-height: 1.35;
-  padding: 3px;
-  cursor: pointer;
-}
-#outlook-steps button:hover, #outlook-help:hover { background: var(--selected); }
-#outlook-steps button[aria-pressed="true"] { border-color: #f498d0; background: #3b243a; }
-#outlook-steps button[aria-pressed="true"] span { color: #ffbbe8; }
-#outlook-help { border: 1px solid #80749f; border-radius: 50%; color: #dfd2ff; height: 26px; }
-#outlook-guide { margin: 0; padding: 7px 12px; border-top: 1px solid var(--border); max-height: 12vh; overflow: auto; }
-@container (max-width: 900px) {
-  .outlook-strip { grid-template-columns: repeat(3, auto) 26px; gap: 3px 7px; padding: 4px; }
-  #outlook-steps { grid-column: 1 / -1; grid-row: 1; }
-  .outlook-strip strong { font-size: 12px; }
-  .outlook-strip span { font-size: 10px; }
-}
-@container (max-width: 475px) {
-  .outlook-strip { grid-template-columns: 1fr 1fr 24px; }
-  .outlook-base { display: none; }
-  #outlook-steps { gap: 2px; }
-  #outlook-steps button { padding-inline: 0; }
-  #outlook-help { height: 24px; }
-  .outlook-delta { padding-left: 5px; }
-}
-@media (max-height: 480px) {
-  .chart-card.is-full .outlook-strip { grid-template-columns: 1fr auto 24px; padding: 2px 4px; }
-  .chart-card.is-full #outlook-steps { grid-column: 1; }
-  .chart-card.is-full :is(.outlook-base, .outlook-band) { display: none; }
-  .chart-card.is-full #outlook-steps button { padding: 1px; }
-}
 .week-panel {
   display: flex;
   flex-wrap: wrap;
@@ -2068,31 +1941,6 @@ button {
 }
 #week-line[aria-pressed="true"] { border-color: #f498d0; color: #ffbbe8; }
 #week-bands[aria-pressed="true"] { border-color: #58a8c6; color: #99e4f5; }
-#cone-until { color: #9fdce8; }
-.chart-card:has(#forecast-toggle[aria-pressed="false"]) #forecast-note { display: none; }
-#forecast-note {
-  padding: 10px 12px;
-  background: rgba(251, 128, 201, .07);
-  border-left: 3px solid var(--forecast);
-  color: var(--text);
-  font-size: 13px;
-}
-.range-cone-summary p { margin: 0; }
-.range-cone-summary .range-cone-guide {
-  margin-top: 5px;
-  color: var(--muted);
-  line-height: 1.45;
-}
-.range-cone-ranges:not([hidden]) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 15px;
-  margin: 8px 0;
-  font-variant-numeric: tabular-nums;
-}
-.cone-band-inner { color: #87e2ce; }
-.cone-band-mid { color: #7dc4e2; }
-.cone-band-outer { color: #92adc6; }
 
 .chart-signal-strip {
   display: flex;
@@ -3182,12 +3030,6 @@ button {
   background: var(--accent-fill);
 }
 
-.tool-btn:disabled {
-  border-color: var(--border);
-  color: var(--dim);
-  cursor: not-allowed;
-}
-
 /* «Давхарга»: the chart's layer toggles in one fold above the plot, closed by default (app.js keeps it as
    the reader left it). The summary is a tool button with the number of layers that are on. */
 .layers-fold {
@@ -3634,7 +3476,7 @@ html.chart-max body {
 
 .chart-card.is-full :is(.chart-heading, #mt5-btn, #positions-toggle, #ema-legend, #layer-legend,
   #tf-label, #forecast-label, #chart-notes, #focus-bar,
-  #chart-signal-status, #positions-status, .chart-extra, .tool-note, .range-cone-summary, .trend-label) {
+  #chart-signal-status, #positions-status, .chart-extra, .tool-note, .trend-label) {
   display: none;
 }
 
@@ -3797,7 +3639,6 @@ html.chart-max body {
 @media (max-width: 1190px) {
   .chart-card.is-full .view-toolbar .segmented { gap: 2px; }
   .chart-card.is-full .view-toolbar .segmented button { padding-inline: 4px; font-size: 11px; }
-  .chart-card.is-full .cone-prefix { display: none; }
 }
 @media (max-width: 839px) {
   .chart-card.is-full #range-compact { display: block; }
@@ -3818,8 +3659,6 @@ html.chart-max body {
 }
 
 @media (max-width: 1040px) {
-  .chart-card.is-full .view-toolbar :is(.forecast-prefix, .forecast-tf) { display: none; }
-  .chart-card.is-full .view-toolbar .forecast-name { text-transform: capitalize; }
   .chart-card.is-full .chart-tools .projection-group .tool-btn { padding-inline: 6px; gap: 4px; }
 }
 @media (max-width: 830px) {
@@ -3851,7 +3690,6 @@ html.chart-max body {
   .chart-card.is-full .view-toolbar .projection-group { flex: 1 1 100%; }
   .chart-card.is-full .view-toolbar .projection-group .layer-row { justify-content: space-between; }
   .chart-card.is-full .view-toolbar .tool-btn span { font-size: 11px; }
-  .chart-card.is-full .view-toolbar .swatch-cone { display: none; }
   .chart-card.is-full .view-toolbar :is(.swatch-week, .ema-periods) { display: none; }
   .chart-card.is-full .week-panel { padding: 4px 6px; gap: 0; }
   .chart-card.is-full .week-help { display: none; }
@@ -3860,7 +3698,6 @@ html.chart-max body {
 @media (max-width: 465px) {
   .chart-card.is-full .view-toolbar :is(.turns-key, .swatch-ema) { display: none; }
   .chart-card.is-full .view-toolbar .projection-group .layer-row { flex-wrap: wrap; }
-  .chart-card.is-full #cone-until { display: none; }
   .chart-card.is-full #chart-selected-direction::before { font-size: 10px; }
   .chart-card.is-full #tf-quick button { padding-inline: 3px; font-size: 11px; }
 }
@@ -3875,7 +3712,7 @@ html.chart-max body {
   .chart-card.is-full .layer-toggles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
   .chart-card.is-full .layer-toggle { height: 32px; min-height: 0; padding: 0 3px; }
   .chart-card.is-full .view-toolbar .history-label,
-  .chart-card.is-full .view-toolbar .ema-periods, .chart-card.is-full #cone-until { display: none; }
+  .chart-card.is-full .view-toolbar .ema-periods { display: none; }
   .chart-card.is-full .view-toolbar :is(.history-group, .projection-group) { flex: none; }
   .chart-card.is-full .view-toolbar .tool-btn span { font-size: 11px; }
   .chart-card.is-full .chart-stage { flex-direction: row-reverse; }
@@ -5678,151 +5515,6 @@ html.chart-max body {
 .quality-body.is-stale .table-wrap,
 .quality-body.is-stale .quality-callouts {
   opacity: 0.7;
-}
-
-/* «Хэлбэлзлийн хүрээ» (GET /api/vol-cone): full width under the chart's lower cards. */
-.volcone-card {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.volcone-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-}
-
-/* A switch's name and its buttons go to the next line together. */
-.volcone-control {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  min-width: 0;
-}
-
-.volcone-plot svg {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.volcone-table {
-  font-variant-numeric: tabular-nums;
-}
-
-.volcone-rule {
-  padding: 10px 12px;
-  border: 1px solid var(--warn-line);
-  border-radius: 10px;
-  background: var(--warn-fill);
-  color: var(--text); /* the most important words of the card: never the notes' quieter colour */
-}
-
-.volcone-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  font-size: 13px;
-}
-
-.volcone-body p {
-  margin: 0;
-}
-
-/* An old band is dimmed, its words and prices are not: they must stay easy to read. */
-.volcone-body.is-stale .volcone-plot svg > :not(text) {
-  opacity: 0.7;
-}
-
-/* «Хэлбэлзлийн хүрээ · Урт хугацаа» (GET /api/vol-cone-daily): the look of the card above it. The plot stands beside its
-   table where there is room; the tables have three columns whose words wrap, so a phone needs no sideways scroll. */
-#volcone-daily .segmented button {
-  height: auto; /* the longer names take two lines on the narrowest phone */
-  min-height: 36px;
-}
-
-.daycone-part {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.daycone-pair {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-  align-items: center;
-  gap: 8px 20px;
-}
-
-.daycone-plot svg {
-  max-width: 460px;
-  margin: 0 auto;
-}
-
-.daycone-table thead th,
-.daycone-table td {
-  white-space: normal;
-}
-
-.daycone-table thead th.num {
-  text-align: right;
-}
-
-.daycone-table tbody th,
-.daycone-table td {
-  vertical-align: top;
-}
-
-/* The two bands' columns are equally wide, and a range never breaks at its dash. */
-.daycone-records {
-  table-layout: fixed;
-}
-
-.daycone-records th:first-child {
-  width: 32%;
-}
-
-.daycone-records td,
-.daycone-records tbody th,
-.daycone-records thead th {
-  padding-right: 6px;
-  padding-left: 6px;
-}
-
-.daycone-range {
-  white-space: nowrap;
-}
-
-.daycone-verdict {
-  color: var(--text);
-}
-
-/* The fold is lighter than the card: the notes' quieter colour is too weak on it. */
-#volcone-daily-years .panel-note {
-  color: var(--muted);
-}
-
-/* «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» (GET /api/vol-cone-now): the look of the two cards round it. Its fold's words
-   are as strong as the other card's, and its line at the end of that card is set apart by a rule. */
-#volcone-now-parts .panel-note,
-.nowcone-stayed {
-  color: var(--muted);
-}
-
-.nowcone-stayed {
-  margin-top: 2px;
-  font-size: 12px;
-}
-
-.nowcone-line {
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
 }
 
 /* ---------- «Таамаг» (GET /api/ledger/latest) and «Таамгийн бүртгэл» (GET /api/ledger), 2026-12-20 ---------- */

@@ -241,14 +241,14 @@ def test_the_toggle_is_remembered_across_a_reload_in_node(tmp_path):
     assert run_node(tmp_path, "ema_reload_off.js", script) is False
 
 
-def test_the_toggle_sits_beside_the_forecast_with_its_note_and_a_beginners_legend():
+def test_the_toggle_sits_beside_the_week_with_its_note_and_a_beginners_legend():
     toggle = TREE.by_id("ema-toggle")
     assert toggle["tag"] == "button" and toggle["attrs"]["type"] == "button" and toggle["attrs"]["aria-pressed"] == "false"
     assert toggle["text"].strip() == "EMA 50 / 100" and toggle["attrs"]["aria-describedby"] == "ema-note"
     assert "дохионы дүрэмд нөлөөлөхгүй" in toggle["attrs"]["title"] and "худалдан авагч, худалдагчийг" in toggle["attrs"]["title"]
-    # EMA and the projection share a group in the common chart controls.
-    forecast = TREE.by_id("forecast-toggle")
-    assert forecast["parents"][-1] is toggle["parents"][-1] and "layer-row" in toggle["parents"][-1]["attrs"]["class"]
+    # EMA and «7 хоног» share a group in the common chart controls.
+    week = TREE.by_id("week-toggle")
+    assert week["parents"][-1] is toggle["parents"][-1] and "layer-row" in toggle["parents"][-1]["attrs"]["class"]
     group = toggle["parents"][-2]
     label = TREE.by_id("forecast-label")
     assert "tool-group" in group["attrs"]["class"] and any(p is group for p in label["parents"])
@@ -291,27 +291,27 @@ def test_the_overlay_follows_every_candle_change_and_never_asks_or_touches_the_s
     assert "safe(syncEma);" in js_part("pickTimeframe") and "safe(syncEma);" in js_part("initPanels")
     init = js_part("initChart")
     assert "initEmaSeries(LWC);" in init
-    # The volume bars first, then EMA 100 / EMA 50, then the forecast: each overlay draws over what came before.
-    assert init.index("initVolume(LWC);") < init.index("initEmaSeries(LWC);") < init.index("safe(initRangeCone);")
+    # The volume bars first, then EMA 100 / EMA 50: each overlay draws over what came before.
+    assert init.index("initVolume(LWC);") < init.index("initEmaSeries(LWC);")
     # No request, no candle load, no interval change, no signal or forecast state, no innerHTML.
     for name in EMA_PARTS[4:]:
         body = js_part(name)
         for banned in ("getJSON", "fetch(", "loadCandles", "requestCandles", "pickTimeframe", "chart.tf =", "state.snap",
                        "state.tick", "chart.series.", "chart.markers", "notify", "innerHTML", "forecast"):
             assert banned not in body, (name, banned)
-    # The colours: red and blue, the same in the canvas and the stylesheet, apart from the candles and the forecast.
+    # The colours: red and blue, the same in the canvas and the stylesheet, apart from the candles and the week's path.
     colors = js_part("EMA_COLOR")
     assert "fast: '#e53935'," in colors and "slow: '#4d7cff'," in colors
-    assert re.findall(r"'(#[0-9a-fA-F]{6})'", colors) == ["#e53935", "#4d7cff"]  # nothing of the candles or forecast
+    assert re.findall(r"'(#[0-9a-fA-F]{6})'", colors) == ["#e53935", "#4d7cff"]  # nothing of the candles or the week
     root = CSS[CSS.index(":root {"):CSS.index("\n}\n", CSS.index(":root {"))]
     assert "--ema-fast: #e53935;" in root and "--ema-slow: #4d7cff;" in root
     # The red stays readable where the line crosses a down candle (#f47787) and on the background (--bg #100b06).
     assert contrast("#e53935", "#f47787") >= 1.5 and contrast("#e53935", "#100b06") >= 3.0
     assert contrast("#4d7cff", "#100b06") >= 3.0
     palette = APP[APP.index("  const COLOR = {"):APP.index("  };", APP.index("  const COLOR = {"))].lower()
-    forecast = APP[APP.index("  const FORECAST_COLOR = {"):APP.index("  };", APP.index("  const FORECAST_COLOR = {"))].lower()
+    week_plot = js_part("renderWeekPlot").lower()
     for value in ("#e53935", "#4d7cff", "229, 57, 53", "77, 124, 255"):
-        assert value not in palette and value not in forecast, value
+        assert value not in palette and value not in week_plot, value
     for swatch in (".swatch-ema {", ".swatch-ema-fast {", ".swatch-ema-slow {", ".layer-row {", ".ema-legend {"):
         assert swatch in CSS, swatch
     assert "EMA 50 / 100" in PAGE and "сигнал" not in PAGE.lower()

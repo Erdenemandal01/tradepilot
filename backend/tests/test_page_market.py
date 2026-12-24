@@ -143,6 +143,23 @@ def test_a_candle_ends_at_the_close_only_when_the_closure_takes_the_rest_of_it(t
     assert run_node(tmp_path, "candle-end.cjs", script) is True
 
 
+def test_weeks_and_months_follow_the_calendar(tmp_path):
+    script = HELPERS + r"""
+    const start = utc('2024-01-01 00:00'); // a Monday, the first of a leap year
+    const opens = (tf, count) => { const out = [start]; while (out.length <= count) out.push(nextOpen(out.at(-1), tf)); return out.map(t => new Date(t * 1000).toISOString().slice(0, 10)); };
+    assert.deepEqual(opens('W1', 4), ['2024-01-01', '2024-01-08', '2024-01-15', '2024-01-22', '2024-01-29']);
+    assert.deepEqual(opens('MN1', 3), ['2024-01-01', '2024-02-01', '2024-03-01', '2024-04-01']); // February has 29 days
+    assert.deepEqual(opens('MN3', 2), ['2024-01-01', '2024-04-01', '2024-07-01']);
+    assert.deepEqual([opens('MN6', 2)[2], opens('MN12', 1)[1]], ['2025-01-01', '2025-01-01']);
+    for (const tf of ['D1', 'W1', 'MN1', 'MN3', 'MN6', 'MN12']) { // a moment belongs to the candle until the next one opens
+      const next = nextOpen(start, tf);
+      assert.deepEqual([start, next - 1, next].map(t => candleOpen(t, tf)), [start, start, next], tf);
+    }
+    console.log(true);
+    """
+    assert run_node(tmp_path, "calendar.cjs", script) is True
+
+
 def test_closed_hours_take_no_room_after_the_newest_candle_in_every_place_on_the_time_axis(tmp_path):
     script = HELPERS + js_parts("toChartTime", "logicalX", "positionEdge", "positionSpan", "zoneLogical", "smcEdge") + (
         f"const WEEKEND = {json.dumps(WINTER[2])}, NEXT = {json.dumps(WINTER[3])}, XMAS = {json.dumps(CHRISTMAS[2])};\n") + r"""
@@ -210,12 +227,12 @@ WORLD_PARTS = (
 WORLD = CLOCK + FAKE_DOM.replace("const document = {", "const document = { hidden: false,") + TIME + js_parts(*WORLD_PARTS, *MARKET_PARTS) + r"""
 class AuthError extends Error {}
 const noop = () => {};
-const turned = { boxes: 0, forecast: 0, markers: 0 }; // how often each of these was asked for
-const requestPositionRedraw = () => { turned.boxes += 1; }, syncForecast = () => { turned.forecast += 1; }, updateMarkers = () => { turned.markers += 1; };
+const turned = { boxes: 0, week: 0, markers: 0 }; // how often each of these was asked for
+const requestPositionRedraw = () => { turned.boxes += 1; }, syncWeek = () => { turned.week += 1; }, updateMarkers = () => { turned.markers += 1; };
 const [renderStatus, renderCard, renderClock, paintTitle, syncPriceLines, refreshSnapshot,
-  captureView, restoreView, startView, updateFollowButton, renderViewRange, renderLegend, syncEma, syncAnalysisZones, focusAfterLoad, syncRangeCone,
+  captureView, restoreView, startView, updateFollowButton, renderViewRange, renderLegend, syncEma, syncAnalysisZones, focusAfterLoad,
   checkStream, restartStream, pushNotice, beep, checkChartStream, panelTick, renderSwing, renderDirectionSelection, renderNewsClock,
-  renderDataStatus, retryChart] = Array(27).fill(noop);
+  renderDataStatus, retryChart] = Array(26).fill(noop);
 const panelFailure = e => ({ kind: 'http' }), panelErrorText = () => 'Алдаа.';
 const window = { EventSource: Object.assign(function () {}, { OPEN: 1, CLOSED: 2 }) }, notif = { lostSaid: false }, stream = { source: { readyState: 1 }, restartedAt: 0 };
 const state = { snap: null, tick: null, tickWall: 0, tickMono: 0, bootWall: 0, bootMono: 0, offset: 8, symbol: 'XAUUSD', timeframe: 'M15',
@@ -353,9 +370,9 @@ def test_with_a_dead_chart_stream_the_last_candle_is_finished_and_the_reopening_
     line.chart = false;
     await openPage(TF, '2026-12-18 21:50');
     await until('2026-12-18 21:59', 2); await step(58);
-    // The market closes by the page's own clock, between two ticks: the markers, the boxes and the forecast follow at once.
+    // The market closes by the page's own clock, between two ticks: the markers, the boxes and the week panel follow at once.
     line.tick = false; const seen = { ...turned }; await step(1); assert.deepEqual(turned, seen); await step(1);
-    assert.deepEqual(turned, { boxes: seen.boxes + 1, forecast: seen.forecast + 1, markers: seen.markers + 1 });
+    assert.deepEqual(turned, { boxes: seen.boxes + 1, week: seen.week + 1, markers: seen.markers + 1 });
     line.tick = true; assert.equal(screen().chip, 'is-closed'); // not «late», not «down»
     // Its final values are not there yet: asked for every 15 s, not on every look of the watchdog.
     const real = serverBars, early = asked.length;
@@ -511,7 +528,7 @@ def test_a_real_hole_still_reloads_and_a_joined_candle_keeps_its_mark(tmp_path):
     assert run_node(tmp_path, "holes.cjs", script) is True
 
 
-# ---------------------------------------------------------------- turns, ranges, markers, the focus, the forecast
+# ---------------------------------------------------------------- turns, ranges, markers, the focus, the week panel
 
 
 def test_a_turn_runs_on_over_a_joined_candle_but_not_over_missing_data(tmp_path):
@@ -850,53 +867,45 @@ def test_an_old_signal_of_closed_hours_is_shown_where_the_chart_is_and_the_bar_s
     assert run_node(tmp_path, "closed-focus.cjs", script) is True
 
 
-def test_the_forecast_the_cone_and_the_week_panel_rest_while_closed_and_come_back(tmp_path):
-    script = HELPERS + js_parts(
-        "CONE_REASONS", "CONE_STEPS", "coneDuration", "weekOnly", "syncRangeCone", "pollRangeCone", "syncWeek", "pollWeek", "nowSeconds",
-        "setText", "show") + f"const WEEKEND = {json.dumps(WINTER[2])}, NEXT = {json.dumps(WINTER[3])};\n" + r"""
-    let plotted, asked = [], weekDrawn = false;
-    const plotRangeCone = d => { plotted = d; }, renderOutlook = () => {}, renderZigzagGuide = () => {}, coneCheckpoints = () => [];
-    const fmtPct = String, tfSupported = () => true, panelErrorText = () => 'Алдаа', panelDue = () => true, readRangeCone = b => b;
+def test_the_week_panel_rests_while_closed_and_comes_back(tmp_path):
+    script = HELPERS + js_parts("CONE_REASONS", "syncWeek", "pollWeek", "nowSeconds", "setText", "show") + (
+        f"const WEEKEND = {json.dumps(WINTER[2])}, NEXT = {json.dumps(WINTER[3])};\n") + r"""
+    let asked = [], weekDrawn = false;
+    const tfSupported = () => true, panelErrorText = () => 'Алдаа', panelDue = () => true, readRangeCone = b => b;
     const runPanelJob = (job, url) => { asked.push(url); return Promise.resolve(); }, renderWeekPlot = () => { weekDrawn = true; };
     Object.assign(state, { source: { name: 'binance', symbol: 'XAUUSDT' }, lost: false });
     const feed = { source: 'binance', symbol: 'XAUUSDT' }; chart.info = feed; chart.stale = false;
-    const rangeCone = { on: true, forecastOn: true, job: { data: null, error: null } }, week = { open: true, line: true, bands: true, key: '', job: { data: null, error: null } };
-    const cone = (asOf, anchor) => ({ feed, timeframe: 'M15', available: true, samples: 40, as_of: asOf, anchor, horizon_steps: 2, horizon_seconds: 1800, targets: [],
-      points: [0, 1, 2].map(i => ({ time: asOf + i * 900 })), projection: { samples: 40, points: [] } });
+    const week = { open: true, line: true, bands: true, key: '', job: { data: null, error: null } };
     const days = asOf => ({ feed, available: true, samples: 40, as_of: asOf, projection: { points: [{ price: 1 }] }, points: Array.from({ length: 8 }, (_, i) => ({ time: asOf + i * 86400, p10: 1, p90: 2 })) });
     const RESTS = 'Зах зээл хаалттай. Нээгдсэний дараах эхний лаа хаагдахад шинэчилнэ.';
-    function ask() { asked = []; plotted = undefined; weekDrawn = false; week.key = ''; $('week-plot').replaceChildren(); pollRangeCone(); pollWeek(); return asked.length; }
+    function ask() { asked = []; weekDrawn = false; week.key = ''; $('week-plot').replaceChildren(); pollWeek(); return asked.length; }
 
-    load('M15', ['2026-12-18 21:15', '2026-12-18 21:30', '2026-12-18 21:45']); chart.bars[1].close = 100; chart.bars[2].close = 110; chart.bars[2].closed = false;
-    // Before the close: drawn from the newest closed candle, and asked for.
-    rangeCone.job.data = cone(utc('2026-12-18 21:45'), 100); week.job.data = days(utc('2026-12-18 00:00'));
+    load('M15', ['2026-12-18 21:15', '2026-12-18 21:30', '2026-12-18 21:45']);
+    // Before the close: drawn from the newest closed day, and asked for.
+    week.job.data = days(utc('2026-12-18 00:00'));
     tickAt('2026-12-18 21:55', { open: true, ...WEEKEND });
-    assert.equal(ask(), 2); assert.equal(plotted, rangeCone.job.data); assert.equal(weekDrawn, true); assert.equal($('zigzag-guide').hidden, false);
+    assert.equal(ask(), 1); assert.deepEqual(asked, ['/api/range-cone?tf=D1']);
+    assert.equal(weekDrawn, true); assert.equal($('week-plot').hidden, false); assert.equal($('week-keys').hidden, false);
     // Closed, by the clock alone, even with an answer that would fit: nothing drawn, nothing asked for.
-    chart.bars[2].closed = true; rangeCone.job.data = cone(utc('2026-12-18 22:00'), 110);
     for (const now of ['2026-12-18 22:00', '2026-12-18 22:10', '2026-12-19 12:00', '2026-12-20 22:59']) {
       at(now); week.job.data = days(candleOpen(CLOCK, 'D1'));
-      assert.equal(ask(), 0); assert.equal(plotted, null); assert.equal(weekDrawn, false); assert.equal($('week-plot').hidden, true);
-      assert.equal($('week-status').textContent, RESTS); assert.equal($('forecast-note').textContent, RESTS);
-      assert.equal($('range-cone-status').textContent, 'M15 · 4 цагийн хүрээ · ' + RESTS); assert.equal($('range-cone-ranges').hidden, true);
-      // Nothing to explain either; in full screen on a phone its box lay over the line that says when the market opens.
-      assert.equal($('zigzag-guide').hidden, true);
+      assert.equal(ask(), 0); assert.equal(weekDrawn, false); assert.equal($('week-plot').hidden, true);
+      assert.equal($('week-status').textContent, RESTS); assert.equal($('week-keys').hidden, true);
     }
     // A lost server keeps its own words.
-    state.lost = true; assert.equal(ask(), 0); assert.equal(plotted, null); assert.match($('week-status').textContent, /хоцорсон/); state.lost = false;
-    // Reopened: asked for again at once; an answer from closed hours is not drawn before a candle has closed.
+    state.lost = true; assert.equal(ask(), 0); assert.equal(weekDrawn, false); assert.match($('week-status').textContent, /хоцорсон/); state.lost = false;
+    // Reopened: asked for again at once; an answer from closed hours is not drawn before a day has closed.
     tickAt('2026-12-20 23:05', { open: true, ...NEXT });
     load('D1', ['2026-12-17 00:00', '2026-12-18 00:00', '2026-12-20 00:00'], ['2026-12-20 00:00']); // a page loaded only now, on D1
-    week.job.data = days(utc('2026-12-20 00:00')); ask(); assert.equal(weekDrawn, false); assert.equal($('zigzag-guide').hidden, false);
-    load('M15', ['2026-12-18 21:30', '2026-12-18 21:45', '2026-12-20 23:00'], ['2026-12-20 23:00']); chart.bars[1].close = 110; chart.bars[2].close = 111; chart.bars[2].closed = false;
-    rangeCone.job.data = cone(utc('2026-12-20 23:00'), 109); week.job.data = days(utc('2026-12-20 00:00')); // the source's own close of a Saturday
-    assert.equal(ask(), 2); assert.equal(plotted, null); assert.equal(weekDrawn, false); assert.match($('week-status').textContent, /өдрийн хаалтыг хүлээж байна/);
-    at('2026-12-20 23:16'); chart.bars[2].closed = true; rangeCone.job.data = cone(utc('2026-12-20 23:15'), 111);
-    ask(); assert.equal(plotted, rangeCone.job.data);
+    week.job.data = days(utc('2026-12-20 00:00')); assert.equal(ask(), 1); assert.equal(weekDrawn, false);
+    load('M15', ['2026-12-18 21:30', '2026-12-18 21:45', '2026-12-20 23:00'], ['2026-12-20 23:00']);
+    week.job.data = days(utc('2026-12-20 00:00')); // the source's own close of a Saturday
+    assert.equal(ask(), 1); assert.equal(weekDrawn, false); assert.match($('week-status').textContent, /өдрийн хаалтыг хүлээж байна/);
+    at('2026-12-20 23:16'); ask(); assert.equal(weekDrawn, false); // a quarter hour that closed is no day
     at('2026-12-21 00:01'); week.job.data = days(utc('2026-12-21 00:00')); ask(); assert.equal(weekDrawn, true);
     console.log(true);
     """
-    assert run_node(tmp_path, "forecast-rests.cjs", script) is True
+    assert run_node(tmp_path, "week-rests.cjs", script) is True
 
 
 # ---------------------------------------------------------------- the wiring, the card and the look

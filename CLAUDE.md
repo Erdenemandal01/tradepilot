@@ -26,10 +26,10 @@ Signals only. Full plan: docs/PLAN.md.
   (.github/workflows/tests.yml; the check "pytest", shown as "tests / pytest"); merge only when it is green, and answer
   .github/pull_request_template.md (the five yes / no questions, the tests run, pre-registered files touched). The page
   tests run app.js in node: TRADEPILOT_REQUIRE_NODE=1 (CI sets it) makes a missing node fail them instead of skipping
-  them (test_page_text.find_node); pytest -rs lists what skipped. CI skips the checks on real M15 history (12 on
-  2026-12-23; data/binance_XAUUSDT_M15_history.csv is not in git), so a PR that changes backend/app/core/ also needs a
+  them (test_page_text.find_node); pytest -rs lists what skipped. CI skips the checks on real M15 history (10 since
+  2026-12-25; data/binance_XAUUSDT_M15_history.csv is not in git), so a PR that changes backend/app/core/ also needs a
   run on a PC that has the file, 0 skipped: pytest -q -rs backend/tests/test_quality.py backend/tests/test_smc.py
-  backend/tests/test_volcone.py backend/tests/test_retdist.py backend/tests/test_structure.py
+  backend/tests/test_retdist.py backend/tests/test_structure.py
   backend/tests/test_ledger_core.py. A developer without the file asks the other one to run it. Requiring the check on
   main is the owner's GitHub setting (it can be picked only after the workflow has run once).
 
@@ -39,7 +39,7 @@ Signals only. Full plan: docs/PLAN.md.
   with, Python 3.11 on Windows; refresh it only in its own PR, from pip freeze of a venv where the full suite passes; a
   package added to requirements.txt goes into it with everything it pulls in, or CI fails; its name must end in .txt,
   or Dependabot does not read it)
-- Test: pytest -q -n auto (pytest-xdist on every CPU: the full suite, about 4,330 tests, took 3-8 min on 6 workers on
+- Test: pytest -q -n auto (pytest-xdist on every CPU: the full suite, about 4,260 tests, took 3-8 min on 6 workers on
   2026-12-23; plain pytest -q still works; use it for a single file or when debugging). The page tests need node
   (Node.js; CI uses 24); without it they skip, or fail with TRADEPILOT_REQUIRE_NODE=1.
 - CI: .github/workflows/tests.yml (windows-latest, Python 3.11, Node 24, 30 min limit) installs with the lock, checks
@@ -92,29 +92,6 @@ Signals only. Full plan: docs/PLAN.md.
   Tests never back up or plan from the real data folder: every data path in their settings points into tmp_path.
   test_web.data_paths moves every *_path setting into tmp_path; a new data file setting must be added there (a test
   checks it).
-- Volatility cone back-test («Хэлбэлзлийн хүрээ», 2026-12-20): python -m backend.scripts.evaluate_volcone
-  [--store data/volcone_candles.db | --csv FILE ...] [--out data/volcone_record.json] (opens the store read-only,
-  writes the record whole or not at all and docs/reports/<date>-volcone-backtest.md; the server re-reads the record,
-  no restart; exploratory, not confirmation); --hashes prints the pre-registration's LF-form hash lines for its
-  .sha256. Run it from the folder whose data/ the server uses. The server's three cone files sit beside the journal:
-  data/volcone_candles.db (candle store, filled through the source's history call, at most 120 calls a day),
-  data/cone_forecasts.db (forward log), data/volcone_record.json (the script's record).
-- Long-lookback cone («Урт хугацаа (spot өдрийн)», 2026-12-23; the owner's steps: docs/DEPLOY.md "The long-lookback
-  cone"): python -m backend.scripts.import_xauusd_daily "<export.csv>" [--to data/xauusd_daily_spot.csv] [--check]
-  [--accept-changes] (checks the hand-made export, compares it with the file in place, installs it whole), then
-  python -m backend.scripts.evaluate_volcone_daily [--file PATH] [--store PATH | --csv FILE ... | --no-transfer]
-  [--out data/volcone_daily_record.json] [--report PATH] (the one registered walk: only after the freeze, only on the
-  registered bytes, worked out twice; writes the record and docs/reports/<date>-volcone-daily-backtest.md); --hashes
-  prints the LF-form lines for its .sha256, --structure a file's dates and counts. Exit 2: refused, nothing changed.
-  Both default to the data/ of their own checkout: name the server's. The CSV is a vendor's data: never commit it,
-  print a row or price of it or use it in a test (tests invent their prices), and never run these on it unasked.
-- Cone that follows the present («Одоогийн хэлбэлзэл», 2026-12-24; the owner's steps: docs/DEPLOY.md "The cone that
-  follows the present"): python -m backend.scripts.evaluate_volcone_now [--file PATH] [--store PATH | --csv FILE ... |
-  --no-transfer] [--out data/volcone_now_record.json] [--report PATH] (the one registered walk: only after the freeze,
-  only on the registered bytes, worked out twice, never again with other numbers; writes the record and
-  docs/reports/<date>-volcone-now-backtest.md); --hashes and --counts (origins from row numbers and dates) work before
-  the freeze. Exit 2: refused, nothing written. Never run it unasked, and outside that one run work out no figure of this
-  rule on a real price, not even to look: tests and trials invent their prices.
 - Extra outcome measures offline («Илүү бодит нөхцөлөөр тооцвол», 2026-12-21): python -m backend.scripts.measure_realistic
   --db data/signals.db [--cost 0.30] [--feed SRC:SYM:TF] [--out FILE.md] (works on a copy made through a read-only
   connection, stored M1 candles only, no network, nothing written into data/; --out whole or not at all; exit 2 on a
@@ -146,7 +123,7 @@ Signals only. Full plan: docs/PLAN.md.
   real prediction output.
 - Announced signals come first on the chart (2026-12-16, the owner's choice): the log's signals and the card's zone,
   TP and SL are drawn on M15 whatever the layers say (full screen: arrows only); what this run did not announce
-  (email null) is grey and says «(дахин)». Anything drawn that was not announced (5/5 study arrows, paper boxes, turns, the cone, a new layer)
+  (email null) is grey and says «(дахин)». Anything drawn that was not announced (5/5 study arrows, paper boxes, turns, a new layer)
   is off by default and says so in words («5/5», «Симуляц», «дохио биш»); in selective mode the admitted plans are
   the announced ones. The card's zone, TP and SL show on every interval (the owner's request).
   docs/WEB.md "The announced signals come first on the chart".
@@ -171,47 +148,20 @@ Signals only. Full plan: docs/PLAN.md.
 - The chart in closed hours (2026-12-23, the owner's request; core/markethours.py, backend/app/marketchart.py,
   docs/WEB.md "Market hours only"): GET /api/candles and /api/candles/stream send candles of gold's market hours
   only (core.sessions.calendar_closed; no switch) and stand still while it is closed (stream mode "closed", the
-  source is not asked). A candle over a closure is rebuilt from M15 candles (older ones from the cone's store, read
-  only; `mixed` counts those that could not be); the first one after it says `joined: true` and is no gap. Ticks
+  source is not asked). A candle over a closure is rebuilt from M15 candles (older ones from the local candle store
+  data/volcone_candles.db, read only; backend/app/candle_store.py, filled by candle_keeper.py with at most 120 history
+  calls a day; `mixed` counts those that could not be); the first one after it says `joined: true` and is no gap. Ticks
   leave for a page through market_tick (`market` block, no bars while closed). Only these page routes changed: C0
-  and its filters, the journal, outcomes, E1, S1, the ledger, the cones, the analysis panel and the paper account
-  keep the 24/7 candles (ChartCandles, feed.frame); never point them at MarketChart. In app.js ask marketState() and
-  place things by the clock with slotsTo / candlePlace / candleEnd, not nextOpen arithmetic. The calendar is CME's,
-  not confirmed for MOT Capital.
+  and its filters, the journal, outcomes, E1, S1, the ledger, «7 хоног» (GET /api/range-cone?tf=D1), the analysis
+  panel and the paper account keep the 24/7 candles (ChartCandles, feed.frame); never point them at MarketChart.
+  In app.js ask marketState() and place things by the clock with slotsTo / candlePlace / candleEnd, not nextOpen
+  arithmetic. The calendar is CME's, not confirmed for MOT Capital.
 - When the server ran (2026-12-16, backend/app/runlog.py): data/server_runs.db beside the journal, written only while
   the live feed runs (a heartbeat a minute); gaps (down / asleep) are system alerts and GET /api/state "uptime". The
   server's log lines carry their UTC time (main.configure_logging).
 - The forecast (core/forecast.py, backend/app/forecast.py) is shown beside the signals and never
   creates, flips, blocks or grades one. It is shown only from a fitted model file and always with
   its measured walk-forward record; when that record is no better than the baseline, say so.
-- The volatility cone «Хэлбэлзлийн хүрээ» (2026-12-20; core/volcone.py, backend/app/volcone_*.py, GET /api/vol-cone,
-  docs/WEB.md "The volatility cone") is a view only: never part of C0, S1, E1, the journal, e-mails, notifications or
-  the chart, and never a target. It is shown only with its served records per market state of the origin (the
-  exploratory back-test; the forward log, written within 60 s of a fixed origin and settled once), never pooled
-  across states, lookbacks, horizons or feeds; counts are never typed into the page (CONE_COVERED is gone) and a rate
-  shows only from 20 rows. Forward rows need the frozen pre-registration docs/prereg/2026-12-20-volcone-v1.* (its
-  .sha256 is the owner's freeze). Any change of a constant, the maths or the calendar needs the next free model
-  version, 4 (2 and 3 are the cones below), and a new pre-registration. The chart's old cone (/api/range-cone) stays
-  until it is moved over.
-- The long-lookback cone «Урт хугацаа (spot өдрийн)» (2026-12-23; model version 2 beside version 1, which it never
-  changes; core/volcone_daily.py, backend/app/volcone_daily_*.py, GET /api/vol-cone-daily, docs/WEB.md "The
-  long-lookback cone"): bands for 1 and 5 trading days from the owner's daily file data/xauusd_daily_spot.csv, laid
-  around the feed's last M15 close. A view only, under version 1's rules; own log data/volcone_daily.db and record
-  data/volcone_daily_record.json, never pooled with version 1's. No band, record or row exists anywhere without the key
-  of the frozen docs/prereg/2026-12-23-volcone-v2-daily.* (volcone_daily_prereg.state): its .json pins the files
-  core/volcone_daily.py and core/volcone.py (an edited comment is enough) and what the calendar of core/sessions.py
-  says; a change of either switches it off (code_changed). No row or price of the CSV leaves the server. It asks the
-  source for nothing: its rows are settled from version 1's candle store.
-- The cone that follows the present «Одоогийн хэлбэлзэл» (2026-12-24; model version 3 beside versions 1 and 2, which it
-  never changes; core/volcone_now.py, backend/app/volcone_now_*.py, GET /api/vol-cone-now, docs/WEB.md "The cone that
-  follows the present"): one band for the next trading day's close, its shape from the daily file, its width from the
-  feed's last 75 prices at 04:00 UTC (version 1's candle store, read only), held from one 04:00 UTC to the next and
-  never taken from the file. A view only, under version 1's rules; own log data/volcone_now.db and record
-  data/volcone_now_record.json, never pooled. Without the key of the frozen docs/prereg/2026-12-24-volcone-v3-now.*
-  (volcone_now_prereg.state; its .json pins core/volcone_now.py, core/volcone_daily.py, core/volcone.py and the
-  calendar) nothing of it is worked out; without a record that passed there is no band and no row; the stop rule or a
-  gate that reads `narrow`, on any feed, takes the band off for good. Every rule is in the core: the service and the
-  script hold none of their own.
 - The prediction ledger «Таамаг» / «Таамгийн бүртгэл» (2026-12-20; core/retdist.py, core/ledger.py,
   backend/app/ledger.py, GET /api/ledger/latest and /api/ledger, data/prediction_ledger.db, docs/WEB.md "The
   prediction ledger") measures; it is not a model. At each closed M15 candle, within 60 s, it writes once what each
@@ -229,7 +179,7 @@ Signals only. Full plan: docs/PLAN.md.
   view is kept across screens; streams and polling run on every screen. Palette (gold glass «Алтан шил», 2026-12-17,
   the owner's choice from the design canvas; navy and blue before): --bg #100b06, --panel #1c140b, --gold #f0d4a4
   accent (pale on purpose: at least 15 CIEDE2000 from the warnings' amber #FBBF24), --blue #8fb0ff for an old
-  signal's focus lines only, --purple #a68aff for the experimental forecast only; a chosen screen, segment or tab
+  signal's focus lines only; a chosen screen, segment or tab
   takes the gold fill --chosen with dark words; app.js COLOR repeats the palette for the canvas (up #32c8ac, down
   #f47787, history focus lines blue, never purple, never gold). Surfaces are glass, as on the design board: one
   blurred window `.page::before` (z-index -1) over the fixed light field `body::before` (warm light, never purple)
@@ -390,36 +340,9 @@ Signals only. Full plan: docs/PLAN.md.
   2026-12-13, pooled, with a descriptive before / after split in the report); late live
   fills now start at decided_at for the C0 outcome only (> 60 s late). On reused history S1 did worse than C0
   (research/2026-12-10-s1-history, descriptive only).
-- Volatility cone «Хэлбэлзлийн хүрээ» (built 2026-12-20 from the reviewed spec; every owner question took its default):
-  the panel under «Сүүлийн дохио» on «Шууд самбар», GET /api/vol-cone, its own thread and three files beside the
-  journal. Model version 1: percentiles of same-market-state overlapping M15 log returns, lookbacks 3m / 1y / long
-  (long unavailable on Binance before 2027-12-09), 4 h / 24 h / 7 d; one frozen evaluation per series at 300 scored
-  rows from 12 weeks. On the explored window (exploratory) the open-market 4 h bands held 67.6% / 96.0%, the 68% band
-  50% to 86% by origin hour. CONE_COVERED was removed from the chart cone. Frozen by the
-  owner's .sha256 at 2026-12-20 15:20:44 UTC, so forward rows are written; core/volcone.py must not be edited (the
-  .json files of the two cones below pin it). Waiting for the owner: run evaluate_volcone once on the server's store.
-  Tested on Binance candles and on synthetic candles with closed-market gaps only; the Mongolian wording needs his
-  reading.
-- Long-lookback cone «Урт хугацаа (spot өдрийн)» (built 2026-12-23 from the reviewed spec): the card «Хэлбэлзлийн
-  хүрээ · Урт хугацаа», last on «Шууд самбар», GET /api/vol-cone-daily, its own thread. Model version 2: percentiles of
-  the log returns of daily spot closes since 1974-12-31 (or of the last 10 years), no band on weekends and holidays;
-  one frozen evaluation per series at 300 (1d) or 150 (5d) scored rows from 52 weeks. Frozen by the owner's .sha256 at
-  2026-12-24 07:58:06 UTC: core/volcone_daily.py and core/volcone.py must not be edited, nor the text or its .json. On
-  the owner's server since 2026-12-24 08:56 UTC: registered export imported, the one back-test run
-  (docs/reports/2026-12-24-volcone-daily-backtest.md): of eight verdicts five "ok", three "wide" (all three with the
-  whole history), none "narrow"; but in 2026 alone the 1-day 68% band held 40% / 38% of closes (all / 10y) and the 95%
-  band 84% / 76%: too narrow for the present volatility, and by the text no constant changes for it. First forward
-  origins 2026-12-28 04:00 UTC (1d) and 2027-01-04 04:00 UTC (5d). The owner exports the file again about once a month
-  (the page asks after 45 days, no band and no forward row after 100).
-  Its tests use invented prices only; the Mongolian wording needs his reading.
-- Cone that follows the present «Одоогийн хэлбэлзэл» (built 2026-12-24 from the reviewed text): model version 3, the
-  card «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» before the long-lookback cone's on «Шууд самбар», GET /api/vol-cone-now,
-  its own thread. Frozen by the owner's .sha256 at 2026-12-24 16:56:16 UTC: core/volcone_now.py, core/volcone_daily.py
-  and core/volcone.py must not be edited, nor the text or its .json. NOT run yet: until the one walk nothing of it is
-  computed or shown, and no figure of it on a real price exists. Still to do (docs/DEPLOY.md, steps 4 to 7, each on the
-  owner's word): merge, deploy, the one run. Then the text decides: PASS shows the band and starts the forward rows, NOT
-  PASSED leaves one line under the long-lookback cone's card and ends version 3. Its tests use invented prices only; the
-  Mongolian wording needs his reading.
+- Removed 2026-12-25 at the owner's request, down to the code: the chart's «Туршилтын таамаг» and «Дараагийн 4 цагийн
+  хүрээ» and the three volatility cards «Хэлбэлзлийн хүрээ» (last commit with them: 80182ec; docs/WEB.md "Removed on
+  2026-12-25"). Their frozen docs/prereg/*volcone* and their reports stay as records and are never edited.
 - Brought into the web app on 2026-11-24 at the owner's request: the signal journal
   (data/signals.db, backend/app/journal.py) with simulated outcomes («Симуляц», estimated cost
   TRADEPILOT_OUTCOME_COST_USD) and the old reference touch kept apart; /api/outcomes, /api/swing,

@@ -304,9 +304,7 @@ no server than a half-read build); a missing page answers 404.
 | `GET /api/swing` | the next-swing view, see "Next swing" |
 | `GET /api/backtest` | the Phase 4 backtest summary, see "Backtest" |
 | `GET /api/analysis?window=30m\|1h\|4h` | the «Зах зээлийн шинжилгээ» panel: structure per timeframe, zones, the SMC layers (`smc`, `kill_zones`; view only), the M15 targets with their hit probabilities, see "Market analysis"; `window` defaults to `1h`, 422 for another; 503 `{"detail": {"code": "analysis_unavailable"}}` with `Retry-After: 10` while no analysis has succeeded yet |
-| `GET /api/vol-cone?horizon=4h\|24h\|7d` | «Хэлбэлзлийн хүрээ» (2026-12-20): the volatility cone of every lookback for one horizon, with its back-test and forward records per market state, see "The volatility cone"; `horizon` defaults to `4h`, 422 for another; otherwise always 200 (a missing cone or lookback says why); a view only |
-| `GET /api/vol-cone-daily` | «Урт хугацаа (spot өдрийн)» (2026-12-23): the cone's model version 2, bands for 1 and 5 trading days from the owner's daily spot file with their walk, transfer and forward records, see "The long-lookback cone"; no parameter, both horizons in one answer, always 200 (a missing band says why; none before its pre-registration is frozen); a view only |
-| `GET /api/vol-cone-now` | «Одоогийн хэлбэлзэл» (2026-12-24): the cone's model version 3, one band for the next trading day's close whose width follows the feed's last 74 trading days, with its records, see "The cone that follows the present"; no parameter, always 200 (a missing band says why; nothing before its pre-registration is frozen and its one walk has been run); a view only |
+| `GET /api/range-cone?tf=D1` | «7 хоног»: the bands and the path of the next seven days, see "The next seven days"; 422 for any other `tf` or none; a view only |
 | `GET /api/ledger/latest` | «Таамаг» (2026-12-20): what each model wrote at the newest M15 close for 15 min, 1 h, 4 h and 24 h, beside its measured record, see "The prediction ledger"; 200 in every state the ledger knows (no file included); 503 `{"detail": {"code": "ledger_unavailable"}}` with `Retry-After: 10` only on an unexpected error |
 | `GET /api/ledger` | «Таамгийн бүртгэл» (2026-12-20): every model's scored record per horizon beside the climatology baseline, under the frozen reading rule, see "The prediction ledger"; 200 / 503 as for `/api/ledger/latest` |
 | `POST /api/mt5-check` | compares MT5 prices typed by hand with the source's bid / ask, see "MT5 price check" |
@@ -588,8 +586,7 @@ into merged closures and cuts candles down to them; `backend/app/marketchart.py`
 - A candle without a second of market time is left out; one wholly in market hours is sent as the source gave it.
 - One that spans the start or the end of a closure (every D1 and longer, an H2 or H4 over the daily break, an M30
   or longer at an early close) is rebuilt from the M15 candles inside it that open in market hours: the chart's own,
-  and for older ones the volatility cone's local store (`data/volcone_candles.db`, read only, nothing is downloaded
-  for it).
+  and for older ones the local candle store (`data/volcone_candles.db`, read only; "The local candle store" below).
   While it forms, its own newest price is its close, as long as that is a price of market hours. With an M15 candle
   missing (the newest quarter hour may be a moment late) it stays as the source gave it and is counted in `mixed`:
   0 is expected once the store is filled, not measured on the server yet (2026-12-23). M1 to M15 are never mixed.
@@ -614,8 +611,7 @@ into merged closures and cuts candles down to them; `backend/app/marketchart.py`
   as the pause after a failed request lasts.
 
 What keeps the 24/7 candles and is unchanged: the signal rule C0 and its filters, the feed, the journal, the
-outcomes, E1, S1, the prediction ledger, the cones (`/api/range-cone`, `/api/vol-cone`, `/api/vol-cone-daily`,
-`/api/vol-cone-now`), the market-analysis panel,
+outcomes, E1, S1, the prediction ledger, the range of «7 хоног» (`/api/range-cone?tf=D1`), the market-analysis panel,
 the 5/5 study and the paper account, e-mails and notifications. So a value of theirs can rest on a price that the
 chart does not show: a signal decided on the last candle of a closure is sent at the opening (the filter goes by the
 moment it is sent), and its arrow stands on the first candle after it. The panel's table also lists support and
@@ -624,7 +620,7 @@ zones only, so after a long closure those from before it can be missing on short
 
 Known limits: the calendar is CME's, not confirmed for MOT Capital. The UTC day starts at 00:00, so Sunday's D1 is
 the one hour from 23:00 UTC (the two from 22:00 in US summer time), and W1 stays forming over the weekend because
-that hour belongs to it. A forecast made shortly before a closure still reaches into it. Tests:
+that hour belongs to it. The seven days of «7 хоног» are calendar days, so a weekend is among them. Tests:
 backend/tests/test_markethours.py, test_marketchart.py, test_page_market.py.
 
 ## The chart's live stream (`GET /api/candles/stream?timeframe=TF`)
@@ -799,13 +795,6 @@ from before is kept):
   With it on, the card's lines say «Дохио TP» / «Дохио SL». The study status lines under the chart word the same
   results as «5/5 BUY (дохио биш)» and «Шүүсэн 5/5 (дохио биш)».
 - «Эргэлт» (`tradepilot.chart.turns`), below.
-- «Дараагийн үнийн хүрээ», the range cone (`tradepilot.chart.rangeCone`). Since 2026-12-20 no coverage figure is
-  typed into the page (`CONE_COVERED` is gone): its button title and the fixed sentence under the chart
-  (`#range-cone-check`) give the scope of the old check (Binance XAUUSDT, 2026-09-01 to 12-12, daily at 00:00 UTC,
-  103 closes, M1–H4: the 50 / 80 / 95% bands held fewer closes than their names;
-  docs/reports/2026-12-14-chart-ranges.md), say that other intervals were not measured, and point to the
-  «Хэлбэлзлийн хүрээ» panel for a range with a measured record ("The volatility cone"). The overlay itself is
-  unchanged.
 
 Selective mode (`TRADEPILOT_SELECTIVE_ONLY=true`): the admitted plans are the announced signals. Their arrows and
 boxes are drawn whatever the toggle says, in plain words («BUY · Орох бүс …»), and the interval note names M1, M5,
@@ -892,735 +881,106 @@ The pivot must set a strict low or high relative to the previous 12 bars and hol
 
 An intervening opposite pivot allows a new arrow of the same side. Without one, the new extreme must form after 12 intervening candles since the last confirmation and exceed the old extreme by at least three average ranges. This lets the study recognize a new low after a prolonged decline or a new high after a prolonged rise.
 
-## Chart price ranges (`GET /api/range-cone?tf=M1`)
+## The next seven days («7 хоног», `GET /api/range-cone?tf=D1`)
 
-The chart sends `horizon=4h` on M1 through M45. This option projects four hours
-from the latest confirmed chart close, rounded up to six bars on M45. Omitting
-the parameter preserves the original API horizons and the signal evaluation.
-The chart reserves actual future time slots for the full projection. No
-projected candle enters the OHLC history. A separate M1 history cache
-(`*.projection.sqlite3`) can supply older, complete windows of the same feed.
+The answer behind the chart's button «7 хоног» (`#week-toggle`, closed by default, kept in this browser under
+`tradepilot.chart.week`): how far the closes of the next seven days lay from a daily close in the past, and one
+experimental path. A view only: it never feeds a signal, the paper account, the journal, an e-mail or a notification.
+Code: `backend/app/core/rangecone.py` (pure), `TimeframePositions.range_cone`, and `readRangeCone`, `syncWeek` and
+`renderWeekPlot` in app.js. What the panel does on the page: "The page and the chart" below.
 
-For the four-hour chart requests on M1, M2, M3, M5, M10 and M30 each
-point also carries `estimate` (the anchor plus 25% of the move to `p50`),
-`up` and `down` (counts of historical closes above and below each window's
-own base). Ties count in neither direction. The empirical quantiles and
-touch counts stay unchanged. The legacy estimate remains for comparison.
-
-The chart now uses one pink path for «Туршилтын таамаг». Its optional
-`projection.points` start at the anchor, include up to five turns, and end
-at the horizon. The model fits consecutive pairs of closed windows using
-price changes, recent momentum, range and the position of the close.
-It requires the latest complete window and at least 20 adjacent pairs.
-Each selectable price lies on the same line. The 80% band and the counts
-describe past windows. [M1 evaluation](reports/2026-12-14-forward-path.md)
-
-The active chart supplies the anchor. Cold requests can return `warming_up`
-while a background reader loads up to ten days plus alignment history.
-
-This authenticated endpoint uses the chart interval supplied in `tf` (default `H1`). Each response identifies the source, symbol and interval. On success, `as_of` and `anchor` give the UTC time and price of the latest confirmed close. `samples` counts complete historical paths, `horizon_steps` counts projected candles, and `horizon_seconds` measures the actual time to the endpoint. The points start at step zero and carry their UTC times and closing-price quantiles `p025, p10, p25, p50, p75, p90, p975`. The H1 response retains its original 24-hour fields. Weeks use Monday UTC and calendar projections follow actual month boundaries.
-
-The enabled overlay follows chart interval changes. While gold's market is closed the page neither draws it nor asks for it (2026-12-23); the endpoint itself still answers, from 24/7 candles. Its terminal 80% interval supplies the upper and lower targets. Each target reports the number and fraction of paths whose highs or lows reached the corresponding relative level before the horizon elapsed. An unavailable response supplies a reason, including insufficient history or stale data. The forecast draws from historical candles on the active feed and is independent of paper entries. [Horizons and empirical evaluation](reports/2026-12-14-chart-ranges.md)
-
-## The volatility cone (`GET /api/vol-cone`, 2026-12-20)
-
-«Хэлбэлзлийн хүрээ»: a volatility cone made from the feed's own closed M15 candles, always shown beside how often the
-price really closed inside it. A view only: it never feeds the live rule C0, S1, E1, the journal, e-mails,
-notifications or the chart, and it is not a target. Code: `backend/app/core/volcone.py` (the maths, pure),
-`backend/app/volcone_store.py` (candle store), `backend/app/volcone_log.py` (forward log),
-`backend/app/volcone_service.py` (thread and answer), `backend/scripts/evaluate_volcone.py` (back-test). Model
-version 1 is pre-registered in `docs/prereg/2026-12-20-volcone-v1.md` and `.json` (a test compares the `.json` with
-the code's constants). It is frozen when the owner writes `2026-12-20-volcone-v1.sha256` (docs/DEPLOY.md); until then
-the server writes no forward row. The chart's range cone (`GET /api/range-cone`, above) is another method and stays as
-it is until it is moved to this model (not decided).
-
-The model (version 1; every constant is in the pre-registration, and any change needs a new version: the next free
-number, 4, since 2 and 3 are the two cones' below):
-
-- One distribution per horizon, lookback and market state: the percentiles 2.5, 16, 50, 84 and 97.5 (NumPy's linear
-  interpolation) of overlapping log returns of closes, each turned into a price as `anchor * exp(q)`. Bands 68%
-  (p16 to p84) and 95% (p025 to p975), plus the median. No normal distribution is assumed, and nothing is
-  conditioned on the hour, the weekday, news or the level of volatility.
-- Horizons in calendar time: 4 h (16 steps of 15 min), 24 h (24 steps of 1 h), 7 d (28 steps of 6 h).
-- Lookbacks: «3 сар» 91 days, «1 жил» 364 days, «Урт хугацаа» all the history the feed has, served only from 728
-  days (Binance XAUUSDT starts on 2025-12-11, so not before 2027-12-09 there).
-- Market state at a time t: "closed" when `core.sessions.calendar_closed` has the market closed at t and still one
-  hour later (so the one-hour daily break counts as open), else "open". A cone's samples are the windows of its
-  lookback whose origin is in the same state as the cone's own origin and whose whole path ends by `as_of`. Why: a
-  24/7 feed mixes quiet weekend windows with weekday ones; pooled, the "68%" band held only 57.6% of open-market
-  closes in the explored period.
-- The value at a time T is the last close at or before T. A missing candle is expected when the calendar has that
-  quarter hour closed, and a hole when it has it open; a sample that ends in a hole is dropped; nothing is stitched
-  or interpolated.
-- No look-ahead: a cone at `as_of` reads only the candles closed by then (their prices, times and count, the
-  `history` fields too). Tests compare the full history, the history cut at `as_of` and the history with every later
-  candle scrambled, on synthetic candles and on a slice of the real archive.
-- Too little history is unavailable with its reason, never a shorter window; the first failing check wins:
-
-  | Check | `reason` | Extra fields |
-  | --- | --- | --- |
-  | the lookback lies inside the history (long: at least 728 days of it) | `history_too_short` | `have_days` (rounded down to 0.1), `need_days` |
-  | at least 40 windows that do not overlap (greedy count from the earliest origin) | `too_few_independent` | `independent`, `need` |
-  | at most 2% of the lookback's open-market quarter hours without a candle | `history_holes` | `missing_open_share` |
-  | at least 1,000 valid samples at every step | `too_few_samples` | `samples`, `need` |
-
-  So 3 months never serves the 7-day cone (13 windows). Below 200 non-overlapping windows a model is served with
-  `tail_weak` and the page says that the 95% edge is weak (on Binance today: 3m / 24 h, 1y / 7 d and the 3m / 4 h
-  closed state). On a feed with closed-market gaps (no candle while the calendar has the market closed) almost every
-  candle closes in the open state, so its closed-state cone is unavailable: with 3m by `too_few_independent` (the
-  check comes first; about 13 Friday closes), with 1y by `too_few_samples`. This case is checked on synthetic candles
-  with such gaps (backend/tests/test_volcone.py).
-- `touches_closed`: the horizon holds calendar-closed time (always at 24 h and 7 d). A sentence on the page only.
-
-Two records, kept per market state of the origin and never pooled. A series is (feed, model version,
-pre-registration hash, horizon, lookback, market state); lookbacks, horizons, feeds and states are never added
-together.
-
-- **The back-test** (exploratory). `python -m backend.scripts.evaluate_volcone` walks the fixed origins below through
-  the stored candles (`--store`, the server's candle store opened read-only: the verified range that holds the newest
-  candle; or `--csv` candle files, whose whole span counts as verified). Each cone is made from the candles closed by
-  its origin and settled by the forward log's rule. It writes `data/volcone_record.json` whole or not at all (a
-  temporary file, then a replace) and a Mongolian report `docs/reports/<date>-volcone-backtest.md`; `--hashes` prints
-  the pre-registration's hash lines. Origins from 2026-06-01 to 2026-12-13 UTC (the explored period: scored while the
-  model was being chosen) are also counted apart. Every back-test figure from before the freeze is exploratory, not
-  confirmation. The server re-reads the file when its size or time changes (no restart) and uses it only when
-  `core.volcone.check_record` accepts it (kind, version, model version, feed and calendar label match, and every count
-  is consistent); otherwise the reason is `invalid_record`, `other_feed` or `other_model`.
-- **The forward log** (`data/cone_forecasts.db`). Origins are fixed and never overlap inside a series: 4 h at 00, 04,
-  08, 12, 16 and 20 UTC; 24 h at 04:00 UTC (12:00 in Ulaanbaatar); 7 d on Monday 04:00 UTC. The running server writes
-  one row per available lookback at most 60 s after the origin's close (`made_at`, checked by the table), and only
-  while the live feed runs, its status is `ok` and the pre-registration is frozen with its `.md` and `.json` still
-  matching their LF-form hash lines (checked again whenever one of the three files changes; a row carries the `.md`'s
-  hash). A row keeps the origin's market state, the anchor, the five terminal prices, `samples` and `independent`. A
-  row not written in that minute is never written, so rows exist only for origins at which the server ran. After its
-  horizon a row is settled once from the same feed's verified candles (`core.volcone.settle`): **closed inside** 68 /
-  95 (the last close at or before the end lies in the band; the edges count as inside) and, apart from it, **stayed
-  inside** (no candle's high or low left the terminal band's edges during the horizon: lower by construction; null
-  with reason `path_hole` when an open-market candle of the path is missing). Unscorable rows are counted and shown,
-  never dropped: `no_candles` (an open-market candle before the end is missing inside a verified range),
-  `no_history_call` (the source has no history call and the live frame no longer reaches the row), `source_silent`
-  (at least 3 failed history calls for the row and 7 days since the first of them; a burst of failures after a long
-  stop gives nothing up). Write once, settle once, never delete: the table enforces it (the unique key, the CHECK on
-  `made_at`, triggers), not only the caller.
-- **Reading rule**, per series: one frozen evaluation the first time the series has at least 300 scored rows from at
-  least 12 UTC weeks. Week-block bootstrap (2,000 draws, seed 20261221), the 95% percentile interval of the share
-  inside; `ok` when the nominal share lies inside the interval (no difference detected, not a confirmation), `narrow`
-  when the interval lies below it, `wide` when above. It is stored with the origin hours it rests on and never
-  changed (the table refuses it). Before the gate: counts only, no verdict. The running counts stay visible after it.
-- The server sends counts and bootstrap intervals, never a coverage rate; the page works out the percentage.
-
-What was seen before the freeze (exploratory: 91-day lookback, the M15 archive, origins 2026-06-01 to 2026-11-23, the
-design review's run): same-state samples, 4 h open market 505 of 747 closes in the 68% band (67.6%) and 717 of 747 in
-the 95% band (96.0%); 4 h closed market 197 / 303 (65.0%) and 277 / 303 (91.4%); 24 h open market 85 / 125 (68.0%)
-and 119 / 125 (95.2%). The build's re-run on the archive gave the same closed-market and 24 h counts, and 750
-four-hour open-market origins instead of 747 (three origins of 2026-11-23 included). By origin hour the 4 h "68%" band held 50.4% of
-closes for 12:00 UTC origins and 86.1% for 20:00 UTC ones: the cone does not know the hour, and the page shows the
-table by origin hour. Full list: the pre-registration's section 3.
-
-The candle store (`data/volcone_candles.db`): every closed M15 candle the feed listed, from the live frame or from the
-source's history call, per (source, symbol, timeframe). A stored candle is never overwritten (a later, different
-value is counted in its `conflicts` and logged once). Verified ranges `[start, stop)` are where the source was read
-in full: a missing candle inside one is definitive, outside one it is unknown and asks for a history call. The fill
-makes at most one history call per check and none within 2 s of the last, 14 days (1,344 quarter hours, one request
-on Binance) per call: first the ranges that due forward rows need, then gaps between verified ranges, then older
-chunks, back 10 years at most or until an empty older chunk marks the source exhausted (looked at again after 7
-days). At most 120 calls per feed and UTC day; after a 418 or 429 no call for 15 minutes (the source's `Retry-After`
-when longer, at most an hour), after any other failure 60 s. The count and the waits are kept in the file, so a
-restart neither resets the cap nor repeats a refused call early. A source without a history call (Twelve Data) is
-`unsupported` for the life of the process: the store then holds only what the live frame brings. On Binance XAUUSDT
-the first fill is about 27 or 28 calls (a few minutes). The calls use the live feed's address at the source and stop
-at the first refusal.
-
-The three files sit beside the journal (`Path(settings.journal_path).parent`, `data\` by default), as
-`server_runs.db` does; there is no new setting. Building the service touches no file and reading never creates one:
-the store is created only while the live feed runs, the forward log with its first row, the record file only by the
-script. The daily backups copy all three (docs/DEPLOY.md). Two feeds in one file never mix: another feed starts its
-own records, and its old pending rows settle only when the server runs on that feed again.
-
-The thread (`volcone`, started with the live feed; every 5 s):
-
-1. stores the live frame's closed candles;
-2. makes at most one history call for the fill;
-3. works out the cones of the three horizons when the newest closed candle changed (or older candles arrived, at
-   most every 60 s), from the stored verified run that holds the newest candle; without the live feed from the
-   frame's closed candles alone, the store not opened;
-4. writes the forward rows of an origin that is due;
-5. settles the due rows (at most 200 a check) or gives them up;
-6. freezes the evaluations whose gate is met, and reads the log's summary and the record file.
-
-A failure is logged at most every 300 s and stays in the service: the last good state is served. A request answers
-from memory and never calls the source; without the thread (tests, the feed off) a request makes a read-only check at
-most every 5 s (the first request waits for it).
-
-Answer (`horizon` `4h` (default) | `24h` | `7d`; 422 for another; otherwise always 200; prices are the feed's own):
+- `tf=D1` is the only request there is: 422 for another interval, for none, and when the source has no daily candles.
+- The candles are the chart's own daily ones before the cut to market hours, weekends included, so the seven days are
+  calendar days. Only closed candles count; the answer is worked out again when one of them changes.
+- The bands: the last 60 stretches of seven days that do not overlap, without those that lack a candle. Each close is
+  taken relative to the close before its stretch; the percentiles of the first, second … seventh close, times the last
+  confirmed close, are the points.
+- The path (`projection`): one regularized regression per future day, fitted on pairs of stretches that follow each other
+  directly, from a stretch's change, its last day's change, its range and the place of the close in that range. It needs
+  a whole last stretch and at least 20 pairs. Small swings are merged; at most five turns are left.
+- It has no measured record of its own. The old check covered M1 to H4 only, and there the 50, 80 and 95% bands held
+  fewer closes than their names (docs/reports/2026-12-14-chart-ranges.md).
 
 ```
-feed             {source, symbol, timeframe: "M15"}: the server's one feed; the page refuses another
-model_version    1
-status           "ready": the feed is ok and the cone is of a close less than 900 + 180 s old, or every
-                 quarter hour since that close is calendar-closed
-                 "stale": a cone exists but that rule fails; the last cone is still served
-                 "warming_up": no cone yet and the feed is starting
-                 "unavailable": no cone and the feed is not starting
-reason           null; with "stale": "feed_late" | "feed_down" | "feed_not_running" (also while the
-                 feed is starting) | "old_candle"; with "unavailable": "no_candles" | "feed_down" | "failed"
-horizon, horizon_seconds, step_seconds, steps
-                 "4h" 14400 900 16 | "24h" 86400 3600 24 | "7d" 604800 21600 28
-as_of            close time of the anchor candle; null without a cone
-anchor           that candle's close; null without a cone
-end_time         as_of + horizon_seconds; null without a cone
-state            "open" | "closed": the market state at as_of; null without a cone
-touches_closed   bool; null without a cone
-calendar         core.sessions.CALENDAR_LABEL
-history          {first_time, last_time, candles, span_days, missing_open}: the candles the cone was made
-                 from (closed by as_of only); nulls and 0 without a cone
-  fill           the store's {state: "idle" | "filling" | "capped" | "paused" | "unsupported", supported,
-                 calls_today, cap_per_day: 120, exhausted, wait_until}; "paused" while wait_until lies ahead,
-                 after a refused call and after a failed one alike, so the page's words name neither
-record_file      {available, reason, generated_at, data_last_time, explored: {from, to}}
-prereg           {file: "2026-12-20-volcone-v1.md", sha256 (null until frozen), reason: null |
-                 "no_prereg" | "prereg_changed"}
-gate             {min_scored: 300, min_weeks: 12}
-next_origin      the next forward-log origin of this horizon
-models           "3m", "1y", "long", each:
-  lookback, lookback_days     91.0, 364.0, the span for long (null for an unavailable long)
-  state, available, reason    reason null, one of the four checks, or "no_candles" when there is no cone at all
-  window_start, origins, samples (valid at the last step), independent, tail_weak, missing_open_share
-  have_days, need_days, need  the extra fields of an unavailable model's reason
-  points         steps + 1 points {step, time, p025, p16, p50, p84, p975}, every price at step 0 equal to
-                 the anchor; [] when unavailable
-  end            the last point's five prices, or null
-  record         {open: {backtest, forward}, closed: {backtest, forward}}, also for an unavailable model:
-    backtest     {available: true, reason: null, from, to, rows, n, pending, unscorable, inside68, inside95,
-                 n_path, stayed68, stayed95, since, last, weeks, interval68, interval95 ([lo, hi] from 12
-                 weeks on, else null), explored: {n, inside68, inside95}, by_origin_hour: {"04": {n,
-                 inside68, inside95}, ...}}, or {available: false, reason: "no_record" |
-                 "invalid_record" | "other_feed" | "other_model" | "not_measured"}
-    forward      the same counts from the forward log (without from, to and explored) plus gate_met,
-                 evaluation, other_versions, other_prereg (rows of another model version or
-                 pre-registration, counted only there), or {available: false, reason: "no_prereg" |
-                 "prereg_changed" | "log_unavailable"}
-      evaluation null until frozen, then {evaluated_at, last_as_of, n, weeks, inside68, inside95,
-                 interval68: [lo, hi], interval95: [lo, hi], verdict68, verdict95: "ok" | "narrow" |
-                 "wide", hours: {"04": 210, "08": 95}}
+feed             {source, symbol, timeframe: "D1"}
+available        false: `reason` says why, `anchor` is null, `points` and `targets` are empty
+reason           null | "insufficient_history" (fewer than 30 whole stretches) | "invalid_history" | "stale" (the last
+                 day's candle is not there yet) | "unavailable" (the feed is not ok, or it gives no daily candles now)
+as_of, anchor    the last confirmed daily close: its time (00:00 UTC) and its price
+timeframe, horizon_steps, horizon_seconds
+                 "D1", 7, 604800
+samples          the whole stretches used, 30 to 60
+points           8 points {step, time, p025, p10, p25, p50, p75, p90, p975}; at step 0 every price is the anchor
+targets          at most two {side: "upper" | "lower", price, hits, total, probability}: the p90 and p10 of day 7, and in
+                 how many stretches a high or low reached that level on the way; checked by the page, not shown
+projection       left out when there is no path, else {samples, recent_change, recent_range, fast_steps, fast_change,
+                 points}: 2 to 7 points {step, time, price} from the anchor to day 7
 ```
 
-### The panel on the page («Хэлбэлзлийн хүрээ», `section#volcone`)
+Asked for only while the panel is open: every 5 min and 5 s after each M15 close once the page holds the answer of the
+last daily close, else every 15 s; not while the server is lost or gold's market is closed (the endpoint itself still
+answers in closed hours). Tests:
+backend/tests/test_rangecone.py, test_rangecone_scenario.py, test_range_cone_service.py, test_page_week_plot.py.
 
-In `.live-lower`, full width under «Сүүлийн дохио» on «Шууд самбар» (the long-lookback cone's card comes after it, and
-between the two the card of the cone that follows the present, once there is one), with the «Туршилтын» badge
-(«Түүхэн хэлбэлзлээс тооцсон статистик хүрээ: дохио биш, зорилт биш»).
+## The local candle store (`data/volcone_candles.db`)
 
-- Two switches, both kept in this browser: «Хугацаа» (4 цаг / 24 цаг / 7 хоног, `tradepilot.volcone.horizon`; asks
-  for that horizon at once) and «Түүхийн загвар» (3 сар / 1 жил / Урт хугацаа, `tradepilot.volcone.lookback`; every
-  lookback comes in the one answer, so it redraws and asks nothing).
-- The meta line («Эх үүсвэр: … · M15 хаалт {as_of} → {end} … · суурь үнэ …») with the market state («Зах зээлийн
-  төлөв: нээлттэй.» / «… хаалттай (амралтын өдөр, баяр).»), the samples line («… түүхэн жишээ · давхцахгүй … үе ·
-  …-ээс») and, when `touches_closed`, «Энэ хугацаанд алтны зах зээлийн хаалттай цаг (амралтын өдөр, завсарлага)
-  орно.»
-- The plot: one SVG (`role="img"`, its label the two ranges and the median): one distribution in two halves, the
-  upper half (p50 to p84, p84 to p975) in the up colour and the lower half in the down colour, the median dashed, the
-  anchor a dot; the right edge says «95% ↑ …», «68% ↑ …», «Төв …», «68% ↓ …», «95% ↓ …» and the halves «↑ өсөх тал» /
-  «↓ буурах тал», so colour never carries the meaning alone.
-- The table: «Хүрээ», «Доод хязгаар», «Дээд хязгаар», «Түүхэн шалгалт: хаалт дотор», «Шууд бүртгэл: хаалт дотор»,
-  «Шууд бүртгэл: бүх хугацаанд дотор», rows 68% and 95%; the record columns are the served cone's market state's (the
-  caption says which). A count reads «{hit} / {n} ({pct}%)», under 20 rows «{hit} / {n} · цөөн тул хувь тооцоогүй», at
-  0 rows «0 үнэлэгдсэн», with the server's interval («бутстрап завсар …») or «завсар тооцоогүй · n = …»; the forward
-  cells add the pending and unscorable counts. A record that is not there is its reason in words, never 0.
-- Lines: «Төв (медиан) …: өмнөх хаалтуудын дунд утга, таамаг биш.»; «95%-ийн зах сул: давхцахгүй … үе л бий.» when
-  `tail_weak`; the back-test period with its explored part (the 68% and the 95% counts); the forward log's start and
-  next origin (the next origin only for a lookback with a cone, since no forward row is written without one); before
-  the gate «Дүгнэлт хийхэд эрт: … / 300 үнэлэгдсэн, … / 12 долоо хоног.», a line of its own when
-  the gate is met but nothing is frozen yet, and the frozen evaluation only with its n, weeks, origin hours and
-  intervals («нэрлэсэн хувиас ялгаа илрээгүй» / «хүрээ нарийн гарсан» / «хүрээ өргөн гарсан»); the other market
-  state's record on a line apart; rows of other versions or pre-registrations, not counted; for 4 h the table by
-  origin hour («Эхэлсэн цагаар (4 цагийн хүрээ)», in the display zone).
-- The fixed notes: «Хүрээ нь зорилт биш.» with what 68% means; the halves are two sides of one distribution («Аль тал
-  руу явахыг таамагладаггүй: дохио биш.»); the back-test against the forward log («батлах эсвэл няцаах нотолгоо
-  зөвхөн эндээс хуримтлагдана»); the method.
-- States: «Ачаалж байна» before the first answer; the shared error line, or «Хуучирсан» over the old cone, with
-  «Дахин оролдох» (a stale cone's shapes are dimmed, its words and prices never; the time of the last good answer gets
-  its date once the day has turned); an answer held of another feed or horizon is not drawn; `warming_up` «Лааны түүхийг ачаалж
-  байна.» with the fill line; `unavailable` «Эх үүсвэрийн M15 лаа одоогоор алга.» and the reason in words; `stale`
-  «Ханшийн мэдээлэл хоцорсон: …» with the reason, dimmed; an unavailable model «Түүх хүрэлцэхгүй: …» with the stored
-  history span and the fill state, no plot and no prices, the record columns kept.
-- Checks (`readVolCone`): the feed, the horizon, the status, the three lookbacks and the gate; for a cone `as_of` on
-  a quarter hour, `end_time`, the steps, the points (times, the five prices in order, step 0 at the anchor, `end`
-  equal to the last point); every record's counts (0 <= inside68 <= inside95 <= n, stayed68 <= stayed95 <= n_path
-  <= n, stayed <= inside) and intervals; a frozen evaluation without hours, or whose verdict disagrees with its own
-  interval, is refused. A failed check is a failed request.
-- Requests: every 60 s and 5 s after each M15 close while «Шууд самбар» shows and the feed is known; at once for
-  another horizon.
+The feed's closed M15 candles, kept beside the journal so that the chart can rebuild the long candles that span a closure
+of the market ("Market hours only" above). Only the page's chart reads it, never the signal rule, the journal, the
+outcomes or the ledger. Code: `backend/app/candle_store.py` (the file), `backend/app/candle_keeper.py` (what fills it). It
+was first made for the volatility cones (removed, next section) and keeps that file name, so that a store with months of
+candles goes on. There is no setting for it.
 
-Tests: backend/tests/test_volcone.py, test_volcone_store.py, test_volcone_log.py, test_volcone_service.py,
-test_evaluate_volcone.py, test_volcone_prereg.py, test_volcone_web.py, test_page_volcone.py (no coverage figure is
-typed into the page).
+- It holds every closed M15 candle the feed listed, from the live frame or from the source's history call, per (source,
+  symbol, timeframe); two feeds in one file never mix. A stored candle is never overwritten: a later, different value is
+  counted in its `conflicts` and logged once.
+- Verified ranges `[start, stop)` are where the source was read in full: a missing candle inside one is definitive,
+  outside one it is unknown and asks for a history call.
+- The thread `candle-store` (started with the live feed; every 5 s) stores the closed candles of the feed's M15 frame,
+  then makes at most one history call, none within 2 s of the last, for at most 14 days (1,344 quarter hours, one request
+  on Binance): first the gaps between verified ranges, the newest first, then older stretches, back 10 years at most or
+  until an empty one marks the source exhausted (looked at again after 7 days).
+- At most 120 calls per feed and UTC day. After a 418 or 429 no call for 15 minutes, after any other failure for 60 s
+  (the source's `Retry-After` when longer, at most an hour). The count and the waits are kept in the file, so a restart
+  neither resets the cap nor repeats a refused call early. The calls use the live feed's address at the source. On
+  Binance XAUUSDT the first fill is about 27 or 28 calls, a few minutes.
+- A source without a history call (Twelve Data) is not asked again for the life of the process: the store then holds only
+  what the live frame brings.
+- Reading never creates the file, and nothing is written without the live feed. A failure is logged at most every 300 s
+  and stays there: the next check tries again, and meanwhile the chart leaves such candles as the source gave them
+  (`mixed`). The daily backups copy the file (docs/DEPLOY.md).
 
-## The long-lookback cone (`GET /api/vol-cone-daily`, 2026-12-23)
+Tests: backend/tests/test_candle_store.py, test_candle_keeper.py.
 
-«Урт хугацаа (spot өдрийн)»: the volatility cone's model version 2. Bands for 1 and 5 trading days, made from the
-owner's own file of daily spot XAU/USD closes since 1974-12-31 and laid around the feed's last M15 close, beside how
-often a close really lay inside such a band. It stands beside version 1 (above) and changes nothing of it: other
-history, other horizons, own files, own records, never counted together. A view only: it never feeds C0, S1, E1, the
-journal, e-mails, notifications or the chart, and it is not a target. Code: `backend/app/core/volcone_daily.py` (the
-maths and the scoring, pure), `backend/app/volcone_daily_file.py` (the daily file), `backend/app/volcone_daily_log.py`
-(forward log), `backend/app/volcone_daily_prereg.py` (the interlock), `backend/app/volcone_daily_service.py` (thread
-and answer), `backend/scripts/import_xauusd_daily.py` and `backend/scripts/evaluate_volcone_daily.py` (the owner's two
-commands, docs/DEPLOY.md "The long-lookback cone").
+## Removed on 2026-12-25: the chart's projections and the volatility cones
 
-**The pre-registration and its interlock.** `docs/prereg/2026-12-23-volcone-v2-daily.md` and `.json` fix the claims,
-the data, the model and the reading rules. The freeze is the owner's: he writes `2026-12-23-volcone-v2-daily.sha256`
-(two hash lines and a `frozen <UTC time>` line; done on 2026-12-24, 07:58:06 UTC). A band is a percentile of the file,
-so before the freeze nobody may see one: without a key the server works out no band, reads no record and writes no row
-(the answer holds the reason and the daily file's dates and counts), and the back-test script computes nothing.
-`volcone_daily_prereg.state()` gives the key (one SHA-256 over the hashes of the `.md` and the `.json`; every forward row and the record carry it)
-only while everything holds, else the first of these reasons:
+At the owner's request (not needed on the board) these are gone, with their server code, scripts and tests:
 
-| Reason | When |
-| --- | --- |
-| `no_prereg` | there is no `.sha256` |
-| `prereg_changed` | the `.md`, the `.json` or an addendum is not what the `.sha256` says, or the `.sha256` has no `frozen` line with a time that can be read |
-| `code_changed` | a constant differs from the `.json`, or `core/volcone_daily.py`, `core/volcone.py` or the calendar of `core/sessions.py` is not the pinned one (the file on disk, and the one this process loaded: a checkout under a running server closes it until the restart) |
-| `frozen_later` | the time of the `frozen` line has not come yet by the server's clock (local time written as UTC, for instance); it opens by itself at that time |
+- the chart's buttons «Туршилтын таамаг» (the pink path into the future) and «Дараагийн 4 цагийн хүрээ» (the bands), with
+  `/api/range-cone` for every interval but D1;
+- the cards «Хэлбэлзлийн хүрээ» (`/api/vol-cone`, model version 1), «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл»
+  (`/api/vol-cone-now`, version 3) and «Хэлбэлзлийн хүрээ · Урт хугацаа» (`/api/vol-cone-daily`, version 2).
 
-It is asked at every check of the thread and again before an answer serves a band or a record. It pins the maths,
-version 1's module and the calendar (a fingerprint of December 2025 to the end of 2030), not the loader, the log, the
-service or the scripts. Any change of a constant, the maths, the first date or the calendar needs a new version, the
-next free number 4 (3 is the cone's below), and a new pre-registration.
+The last commit that has them, and their full description in this file and in docs/DEPLOY.md, is `80182ec`.
 
-**The model** (version 2; every constant is in the pre-registration):
+What stays as a record, unchanged: the three frozen pre-registrations (`docs/prereg/2026-12-20-volcone-v1.*`,
+`2026-12-23-volcone-v2-daily.*`, `2026-12-24-volcone-v3-now.*`) and every report in `docs/reports/`. The forward logs
+ended before any gate, so nothing is concluded from them. Version 3's one registered walk was run before the removal, on
+2026-12-24 at 17:36 UTC, and PASSED all four conditions: of the 12,059 days judged (1979 to 2025) the 68% band held 8,196
+closes (68.0%) and the 95% band 11,460 (95.0%); docs/reports/2026-12-24-volcone-now-backtest.md. The removal is the
+owner's choice about the board, not a consequence of a result.
 
-- The percentiles 2.5, 16, 50, 84 and 97.5 (NumPy's linear interpolation) of the log returns from each daily close to
-  the close k rows later (k = 1 to 5), each turned into a price as `anchor * exp(q)`: 68% (p16 to p84), 95% (p025 to
-  p975) and the median. Returns only: no price level of the file is used. No scaling by recent volatility, so the band
-  is too narrow in a stormy phase and too wide in a quiet one.
-- Lookbacks `all` (every row from 1974-12-31 on) and `10y` (the rows of the last 3,652 days). Neither is recommended.
-- Horizons in trading days, `1d` and `5d`: they end at the same UTC time 1 or 5 trading days later. A trading day is a
-  New York date (it turns at 18:00) from Monday to Friday without a full holiday closure, so a `1d` band made on a
-  Friday lasts 72 hours. No 4-hour band: a daily close cannot say anything about it.
-- The anchor is the feed's last closed M15 candle, and only while the market is open on a trading day (the one-hour
-  daily break counts as open, the last hour before a weekend or holiday ends does not). After the early halt of a US
-  holiday there is no band until 17:00 New York; from then on there is one when the evening session opens at 18:00, and
-  none when a weekend or a full closure follows. No band on weekends and holidays: the file has no price of them.
-- No look-ahead: a row dated D is used from D + 2 days 00:00 UTC on, and the file's newest row never (it may be an
-  unfinished day).
-- A lookback is unavailable with its reason, never made from a shorter window: `history_too_short` (the file does not
-  span the 3,652 days), `too_few_separate` (fewer than 200 windows that share no day) or `too_few_samples` (fewer than
-  1,000 returns). `separate` counts windows that share no day; it is not a number of independent samples, because large
-  moves come in clusters.
+The files in the server's `data/` folder were left as they are. No longer read or written: `cone_forecasts.db`,
+`volcone_record.json`, `volcone_daily.db`, `volcone_daily_record.json`, `volcone_now.db` (if it is there),
+`volcone_now_record.json`, `xauusd_daily_spot.csv` and the journal's `signals.projection.sqlite3`. `volcone_candles.db` is
+still in use (above).
 
-**The daily file** (`data/xauusd_daily_spot.csv`). The owner exports it by hand from Investing.com (XAU/USD, daily,
-the English CSV) and installs it with the import script; the server only reads it. It is a vendor's data and this
-repository is public: the file is never committed (`.gitignore` covers `data/*`, `XAU_USD*.csv` and
-`*xauusd_daily*.csv`; the import script refuses a place that git tracks or would offer to commit), and no row and no
-price of it leaves the server: the answer, the record and the report hold dates, counts, shares and hashes of it. The
-server reads it again when its size or time changes, no restart; a refused file never falls back to the one before it.
-The loader takes it whole or refuses it with a code (docs/DEPLOY.md lists them); a missing weekday is not filled and
-no return is removed for being large. Its age is counted from the last row a band uses: above 45 days `data.old` is
-true and the page asks for a new export, above 100 days there is no band and no forward row (`file_expired`).
-
-**Three records**, one of each per series (horizon and lookback), never pooled and never added to version 1's:
-
-- **walk**: the registered walk on the daily rows themselves. At every k-th row the band is made from the rows up to it
-  and settled at the close k rows later. One fixed calculation on exactly the registered file (its SHA-256 is a constant),
-  worked out by `python -m backend.scripts.evaluate_volcone_daily` after the freeze, twice in two processes, and never
-  repeated on a later export. Calendar-year block bootstrap (2,000 draws, seed 20261223); per band a verdict `ok` (the
-  nominal share lies inside the 95% interval: no difference detected, not a confirmation), `narrow` (the interval lies
-  below it) or `wide` (above it). The eight verdicts come from one price path, so they do not confirm each other.
-- **transfer**: the same bands at the forward log's origins on the stored M15 candles of the server's feed, only windows
-  that ended before the freeze. Exploratory, week blocks, never a verdict. It may be absent (`--no-transfer`).
-- **forward**: the forward log (`data/volcone_daily.db`). Origins at 04:00 UTC (12:00 in Ulaanbaatar) of every trading
-  day (`1d`) and of every fifth trading day counted from Monday 2025-12-15 (`5d`). One row per available lookback, at most
-  60 s after the origin, once per feed, model version, key, horizon, lookback and origin; it keeps the anchor, the five
-  prices, the counts and the daily file's SHA-256. Settled once by version 1's rule from version 1's candle store
-  (`data/volcone_candles.db`, read only; its own fill closes the gaps, this service asks the source for nothing).
-  Unscorable, counted and shown: `no_candles` (the anchor candle or the last quarter hour before the end is missing in a
-  verified range) and `not_verified` (still not verified 30 days after the end, and only after 17,280 looks of one run of
-  the server, a day of 5-second checks). The table refuses a late row, a change, a second settlement and a delete. One
-  frozen evaluation per series at 300 scored rows (`1d`) or 150 (`5d`) from at least 52 UTC weeks (week blocks, same draws
-  and words); before it counts only. Its verdict speaks about the logged period only: volatility comes in long phases, so
-  a band that is right over decades often reads narrow or wide over one to three years.
-
-The three files sit beside the journal, as version 1's do: `data/xauusd_daily_spot.csv` (the owner's),
-`data/volcone_daily.db` (the only one the service writes, created with its first row) and
-`data/volcone_daily_record.json` (the back-test script's; used only when `core.volcone_daily.check_record` accepts it for
-the present key). There is no new setting. The daily backups copy the last two, not the CSV (docs/DEPLOY.md).
-
-The thread (`volcone-daily`, started with the live feed; every 5 s):
-
-1. asks the interlock for the key;
-2. reads the daily file when it changed, and the newest closed candle of the feed's M15 frame;
-3. only with a key: works out the bands when that candle, the file or the key changed;
-4. only with a key, while the live feed runs and is `ok`: writes the rows of an origin that is due, reading the clock
-   again just before the write;
-5. only with a key, while the live feed runs: settles this key's due rows (at most 200 a check), and freezes an
-   evaluation whose gate is met;
-6. only with a key: reads the log's summary (after a change, else every 300 s) and the record file (when it changed).
-
-A failure is logged at most every 300 s for each step (so a forward row that could not be written is never hidden behind
-another step's failure) and stays in the service; the last good state is served, but a band never outlives its key or its
-file. Without the thread (tests, the feed off) a request makes a check at most every 5 s and never writes. On shutdown the
-stop is set first, each of the cones' threads gets 2 s, and the service is closed before version 1's, whose store it
-reads. A thread that has not ended by then (its database held by another program) is left to end with the process, and
-what it uses is not closed under it.
-
-Answer (no parameter, both horizons in one; always 200, an error in the service included; every field is always there;
-prices are the feed's own; dates "YYYY-MM-DD", hashes SHA-256 in hex; `VolConeDailyService.block` has the same list):
-
-```
-feed             {source, symbol, timeframe: "M15"}: the server's one feed
-model_version    2
-model            "volcone-daily"
-calendar         core.sessions.CALENDAR_LABEL
-status           "ready" | "stale": a band is served with these two only
-                 "market_closed" | "warming_up" | "unavailable": no band
-reason           null, or why it is stale or unavailable (the table below)
-data             the daily file: {source: "investing.com", symbol: "XAU/USD", timeframe: "D1", reason, detail, sha256,
-                 rows, used_rows, sunday_rows, first_date, last_date, first_year, age_days, old}
-  reason, detail null with an accepted file; else no_file, unreadable (it is there but could never be opened) or
-                 the loader's code; detail then names the line, never a price
-  sha256 to first_year, age_days, old
-                 null without an accepted file; first_year is the year of the first return; age_days null, and old
-                 true, also when no row is old enough to be used
-as_of, anchor    the band's start (the close time of the feed's M15 candle) and that close; null without a band
-opens_at         when the market opens again; null unless status is "market_closed"
-record_file      {available, reason, generated_at, data_sha256, data_last_date}: the file of walk and transfer; the
-                 last three null without an accepted record
-prereg           {file: "2026-12-23-volcone-v2-daily.md", sha256: the key or null, reason: null or one of the
-                 interlock's four}
-horizons         "1d", "5d", each:
-  sessions       1 | 5 trading days
-  end_time       null without a band
-  next_origin    the next forward-log origin; null only with reason "failed" when the answer itself could not be made
-  gate           {min_scored: 300 | 150, min_weeks: 52}
-  models         "all", "10y", each:
-    available, reason
-    first_date, last_date, samples, separate
-                 the rows used and what they hold, also when that is too few; null and 0 when the answer has no band
-    points       sessions + 1 points {step, time, p025, p16, p50, p84, p975}, every price at step 0 equal to the
-                 anchor; [] without a band
-    end          the last point's five prices, or null
-    record       {walk, transfer, forward}, served without a band too (on a weekend, say), never without a key; each
-                 {available: false, reason} or {available: true, reason: null, block: "year" (walk) | "week", blocks,
-                 rows, n, inside68, inside95, pending, unscorable, n_path, stayed68, stayed95, since, last,
-                 by_year: {"2026": {n, inside68, inside95}, ...}, interval68, interval95 ([low, high] or null),
-                 verdict68, verdict95 ("ok" | "narrow" | "wide" or null)}
-      walk       always with its intervals and verdicts
-      transfer   intervals only from 12 weeks on; verdicts always null
-      forward    intervals and verdicts always null (counts only), and also {gate_met, evaluation, other_versions,
-                 other_prereg} (rows of another model version or key, counted only there)
-        evaluation  null until frozen, then {evaluated_at, last_as_of, n, weeks, inside68, inside95, pending,
-                 unscorable, interval68, interval95, verdict68, verdict95, by_year}
-```
-
-The status and its reason, the first line that applies:
-
-| `status` | `reason` | When |
-| --- | --- | --- |
-| `warming_up` | null | the first check has not ended |
-| `unavailable` | `no_prereg`, `prereg_changed`, `code_changed`, `frozen_later` | the interlock gives no key |
-| `unavailable` | `no_file` | there is no daily file |
-| `unavailable` | `invalid_file` | the loader refuses it or it cannot be opened (`data.reason` says which) |
-| `warming_up` / `unavailable` | null / `feed_down`, `no_candles` | the feed has never given a closed candle: it is starting / it is down, or runs without one |
-| `market_closed` | null | the market is closed (a weekend or a full holiday closure, its last hour included; the early halt of a US holiday) |
-| `unavailable` | `file_expired` | the last used row is more than 100 days old |
-| `warming_up` / `unavailable` | null / `feed_late`, `feed_down`, `feed_not_running` | the market has opened and its first candle has not closed yet: the feed is `ok` or starting / it is not |
-| `warming_up` | null | the bands are not worked out yet |
-| `unavailable` | `invalid_file` | the file is accepted, but too short for any band (`data.reason` is null) |
-| `stale` | `feed_late`, `feed_down`, `feed_not_running` | a band exists and the feed is not `ok` (`feed_not_running` also while it is starting); the last band is served |
-| `stale` | `old_candle` | the feed is `ok`, but the band's candle closed 900 + 180 s ago or more, and not every quarter hour since is calendar-closed |
-| `ready` | null | otherwise |
-
-`failed` (with `unavailable`) stands for an error in this service, which is in the server's log.
-
-The other reasons: a model without a band says `history_too_short`, `too_few_separate` or `too_few_samples` when the
-other one has a band, else the answer's `reason`, or its `status` when that is null. `record_file` and `walk`: the
-interlock's four, `no_record`, `invalid_record`, `other_model`, `other_file` (not made from the registered file) or
-`other_prereg` (made under another key). `invalid_record` also stands for a file whose walk lacks a count or a time that
-the page needs (`pending`, `unscorable`, `since`, `last` and the like): the page refuses an answer with a hole in it, and
-a damaged record must not take the band away. `transfer`: the same, or `not_measured` and `other_feed`; a reason of its
-own, `invalid_record` included, costs the walk nothing. `forward`: the interlock's four or `log_unavailable`. Before the first check has ended these reasons are null.
-
-The server sends counts and intervals, never a coverage rate; the page works out the percentage.
-
-### The card on the page («Хэлбэлзлийн хүрээ · Урт хугацаа», `section#volcone-daily`)
-
-The last card of `.live-lower`: full width under version 1's panel on «Шууд самбар» (with version 3's card between them,
-once there is one, and version 3's line at its end: below), with the «Туршилтын» badge. Its
-subtitle comes from the answer: «Урт хугацаа (spot өдрийн, {first_year} оноос)», or «Урт хугацаа (spot өдрийн, сүүлийн 10
-жил)» for the other history. Version 1's switch has an «Урт хугацаа» of its own (the feed's whole history), so this one
-says «Бүх түүх».
-
-- Two switches, both kept in this browser: «Хугацаа» (1 арилжааны өдөр / 5 арилжааны өдөр,
-  `tradepilot.volconeDaily.horizon`) and «Түүх» (Бүх түүх / Сүүлийн 10 жил, `tradepilot.volconeDaily.lookback`). One
-  answer holds all four, so a switch redraws and asks nothing. Without a key there is nothing to choose: they are hidden
-  and the subtitle claims no choice. On both cards a switch's name and its buttons go to the next line together.
-- The plot (`role="img"`, its label every day's ranges in words, the bars' own tooltips hidden from a screen reader so
-  that nothing is said twice): one upright bar per trading day end, the 95% band faint with a line round it and the 68%
-  band strong in one colour, the median a tick across, the anchor a dot at the start; the last bar has its five prices in
-  words beside it («95% ↑ …», «68% ↑ …», «Төв …», «68% ↓ …», «95% ↓ …»). Nothing joins the bars: what the price does in
-  between is not known. All four choices share one height scale (the widest band of the answer fills it), so a switch
-  shows how much wider or narrower one band is than another.
-- The table of edges: «Хүрээ», «Доод хязгаар», «Дээд хязгаар», rows 68% and 95%, each price with its distance from the
-  anchor in percent. MT5's price may differ from the feed's, so the sentence under it says to compare in percent, from
-  MT5's price at the anchor's time, never in dollars, and that the band was not tested on MT5's prices. Then «Төв
-  (медиан) …: түүхэн өөрчлөлтүүдийн дунд утга, таамаг биш.», the source line (Investing.com, the first and last day used,
-  the anchor with the feed's name and its time, the end) and «… түүхэн өөрчлөлт · давхцахгүй … үе (бие даасан гэсэн үг
-  биш).»
-- The record table: «Бүртгэл», «68% хүрээ», «95% хүрээ», one row per record: «Түүхэн шалгалт (spot өдрийн)» (walk), «{feed}
-  дээр шалгасан (туршилтын, дүгнэлтгүй)» (transfer), «Шууд бүртгэл: хаалт дотор» and «Шууд бүртгэл: бүх хугацаанд дотор»
-  (forward), and once it is frozen «Шууд бүртгэлийн дүгнэлт (…)». The walk, the transfer test and the frozen evaluation
-  show «{hit} / {n} ({pct}%)»; under 20 rows «{hit} / {n} · цөөн тул хувь тооцоогүй» without interval or verdict. The
-  running forward log shows counts only, never a rate. Where every row (or none) lies inside, words stand in place of an
-  interval that would read 100% or 0% («бүх мөр дотор хаагдсан тул завсар гараагүй: баталгаа биш»). An end of an interval
-  has one digit, and more (up to four) where one would round it onto the nominal share that it misses: «94.10–94.98%»
-  beside «нарийн», never «94.1–95.0%»; the back-test's report does the same. A record that is not there is its reason in
-  words, never 0, and a series whose scored rows all lack a candle says «бүх лаа нь бүтэн мөр алга», not that nothing was
-  scored.
-- Verdicts. Walk: «нэрлэсэн хувиас ялгаа илрээгүй» / «хүрээ нарийн гарсан» / «хүрээ өргөн гарсан», with «Дөрвөн цуваа нэг
-  л үнийн түүхээс гарсан тул бие биеэ батлахгүй.» Frozen evaluation: the same three about the logged period only
-  («бүртгэлийн хугацаанд …»), always with the sentences that a right band often reads narrow or wide over one to three
-  years and that the forward log's four series come from one price path too. The transfer test has none.
-- Lines under it: the walk's period and years; the transfer test's period; the forward log's start, its waiting and
-  unscorable rows and the next origin (only for a history with a band); how many scored rows lack a candle and so are not
-  in the count «бүх хугацаанд дотор»; before the gate «Шууд бүртгэлээс дүгнэлт хийхэд
-  эрт: … / 300 үнэлэгдсэн, … / 52 долоо хоног.» (150 for 5 days; the server's numbers), or that the gate is met and the
-  evaluation is on its way; rows of another version or pre-registration, not counted. The walk's counts by year sit in
-  the fold «Түүхэн шалгалт жил бүрээр», newest first, under the sentence that one year's share is no conclusion.
-- The fixed notes: «Хүрээ нь зорилт биш, дохио биш, зөвлөгөө биш.» with what 68% means (the changes in percent that lay
-  inside, never old closes) and that the card's own record shows how many really did; that the
-  band does not follow the present volatility (too narrow in a stormy phase, too wide in a quiet one) and is another model
-  than the panel above it, with another record; «Энэ юу гэсэн үг вэ?» explains the terms, from the pre-registration and
-  spot on, gives the day on which a band made on a Friday or a Saturday morning ends, and says that at least one of the
-  eight verdicts reads narrow or wide in 21–39% of simulated histories in which every band is right.
-- States, in words: the first check or the first candle after an opening («Хүрээг бэлдэж байна: …»); `market_closed` with
-  «Нээгдэх: …»; the interlock's reasons (one sentence for `prereg_changed` and `code_changed`; with any of the four no
-  number of the model is on the page, neither band nor record); no file, a file that is locked, refused or too short;
-  `file_expired`; a feed without an anchor; `stale` («Ханшийн мэдээлэл хоцорсон: …», the last band's shapes dimmed, its
-  words and prices never). An old file (`data.old`) adds «Өдрийн түүхийн файл …
-  өдөр хуучин: дахин татаж оруулах цаг болсон.» On a weekend the record stays without a band. An unknown reason gets
-  neutral words, not a failure. A failed request: the shared error line, or «Хуучирсан» over the last answer, dimmed in
-  the same way, with «Дахин оролдох»; the time of the last good answer gets its date once the day has turned. A drawing
-  that broke off is made again at the next look.
-- Checks (`readDayCone`): the feed, the model and its version, the status with the fields that belong to it (a band with
-  `ready` and `stale` only, never without the key), the daily file's facts, both horizons and both histories, the points
-  (whole days apart, the five prices in order, step 0 at the anchor, `end` equal to the last point), every record's counts
-  (in order, the years adding up) and block; a walk or a frozen evaluation whose verdict disagrees with its own interval,
-  a transfer test whose interval is left out (it is a pair or null), a running forward log with an interval, or an
-  evaluation below the gate is refused. A failed check is a failed request.
-- Requests (`pollDayCone`): every 60 s and 5 s after each M15 close while «Шууд самбар» shows and the feed is known; at
-  once when the feed is another one.
-
-Tests: backend/tests/test_volcone_daily.py, test_volcone_daily_file.py, test_import_xauusd_daily.py,
-test_volcone_daily_log.py, test_volcone_daily_prereg.py, test_volcone_daily_service.py, test_evaluate_volcone_daily.py,
-test_volcone_daily_web.py, test_page_volcone_daily.py. Every price in them is invented.
-
-## The cone that follows the present (`GET /api/vol-cone-now`, 2026-12-24)
-
-«Одоогийн хэлбэлзэл»: the volatility cone's model version 3, one band for the close 1 trading day later. Version 2's
-band is made from the moves of decades and does not know the present volatility (in 2026 its 1-day 68% band held 40.3%
-of closes). Version 3 takes the shape of the band from the same daily file and its width from the feed's last 74 trading
-days. It stands beside versions 1 and 2 and changes nothing of them: own thread, own files, own records, never counted
-together. A view only: it never feeds C0, S1, E1, the journal, e-mails, notifications or the chart, it is not a target
-and no place for a stop, and it says nothing about direction or about the way until then. Code:
-`backend/app/core/volcone_now.py` (the maths, the conditions, the stop rule and the record check, pure),
-`backend/app/volcone_now_prereg.py` (the interlock), `backend/app/volcone_now_service.py` (thread and answer),
-`backend/scripts/evaluate_volcone_now.py` (the owner's one run, docs/DEPLOY.md "The cone that follows the present").
-
-**The pre-registration.** `docs/prereg/2026-12-24-volcone-v3-now.md` and `.json` fix the claims, the model, the tests and
-the reading rules. The freeze is the owner's (`2026-12-24-volcone-v3-now.sha256`; done on 2026-12-24, 16:56:16 UTC,
-before any figure of the rule on a real price existed). Where that file is missing nothing of this model is computed or
-shown: the script refuses, the server works out no size, no band and no row and opens no record, the answer says
-`no_prereg`, and the page looks as it did before. With it the one registered walk decides whether the band is ever shown;
-until its record is there the answer says `no_record` and the page still looks as before.
-
-**The interlock** is version 2's ("The long-lookback cone" above: the same four reasons, the same key over the `.md` and
-the `.json`), for this text and three pinned files: `core/volcone_now.py`, `core/volcone_daily.py` and
-`core/volcone.py`, with the calendar of `core/sessions.py`. So an edit of version 2's module closes versions 2 and 3, an
-edit of version 1's module or of the calendar too. Any change of a constant, the maths, a pinned file or the calendar
-needs a new version, the next free number 4, and a new pre-registration.
-
-**The model** (version 3; every constant is in the pre-registration):
-
-- The size `s` of a day: the average absolute log move of the last 74 days, each older day weighing 0.94 of the next
-  newer one (the newest 6.1%, the last 11 half). One function (`size`) for the file and for the feed.
-- The shape: the percentiles 2.5, 16, 50, 84 and 97.5 of every daily move of the file divided by the size before it,
-  from 1974-12-31 on; at least 1,000 of them. One lookback.
-- The band: `price * exp(percentile * s)`, 68% (p16 to p84) and 95% (p025 to p975), from the feed's last closed M15
-  candle to the same UTC time one trading day later. Trading days, market hours, the use of a row two days after its
-  date and the 45 and 100 day limits of an old file are version 2's, imported.
-- **T0** is the latest 04:00 UTC (12:00 in Ulaanbaatar) of a trading day at or before the band's start. Shape and size
-  belong to T0 and hold until the next one; in between only the price the band starts from moves on. After a restart or
-  a new export they are worked out again for the same T0 and come out the same size.
-- Live, the size comes only from the feed: the average over its last 75 day prices at 04:00 UTC, out of version 1's
-  candle store (read only). T0's own price is the close of the candle that closed at T0 and nothing else; an earlier
-  trading day's is its last close after 03:00 up to 04:00 UTC, and a day without one is left out. The daily file's own
-  size is never used live and never fills a hole.
-- It follows, it does not foresee: a storm widens the band only afterwards, and after it the band stays too wide for
-  some weeks.
-- **R**, for one sentence on the page: the feed's size over the usual one of the file since 1975 (the median), brought
-  to the feed's scale by the measured conversion `t`. One word: `small` below 2/3, `large` above 3/2, else `usual`. It
-  is never part of the band.
-
-There is no size, and so no band, with one of these reasons:
-
-| `size.reason` | When |
-| --- | --- |
-| `not_verified` | the store's verified range does not hold the quarter hour before T0 yet; it is asked again |
-| `no_candle` | the range holds it, and the source has no candle that closed at T0: no size until the next T0 |
-| `too_few_days` | fewer than 75 day prices (`have` says how many) |
-| `days_missing` | more than 3 trading days without a price between the oldest one and T0 |
-| `implausible_move` | a log move above 0.25 between two day prices, or a price that is none |
-| `no_movement` | all 75 prices are equal |
-
-**The one run** (`python -m backend.scripts.evaluate_volcone_now`, after the freeze, on the registered bytes, worked out
-twice in two processes; `data/volcone_now_record.json`):
-
-- **walk** (test A): the rule at every row of the file, settled at the next row's close; 12,059 origins to the end of
-  2025 are judged. PASS needs all four conditions, limits included:
-  1. `average`: the 95% interval (calendar-year bootstrap, 2,000 draws, seed 20261224) of the share inside lies wholly
-     in 64 to 72% for the 68% band and in 93 to 97% for the 95% band;
-  2. `sizes`: in each third of the origins by size the 68% band held 58 to 78% and the 95% band at least 90%;
-  3. `years`: in at least 75% of the years the 68% band held 58 to 78%;
-  4. `rivals`: the band scores better, with the whole interval of the ratio below 1, than version 2's two bands and than
-     itself with a size 60 days old.
-
-  Else it is NOT PASSED, with the failed conditions named, and there is no second attempt with other numbers.
-- **recent**: the 253 origins of 2026, printed beside the walk. They count for nothing, because that year had been seen.
-- **transfer** (test A2): the live rule at the forward log's origins on the stored candles before the freeze (from
-  2026-03-30 on). Exploratory, no verdict.
-- **conversion** (test T): the median of the feed's size at 04:00 UTC of a trading day over the file's size at the
-  row of the trading day before, from 100 pairs on.
-
-The verdict of a record must be the one its own figures give (`core.volcone_now.check_record`), and version 2's
-published counts must come out again inside the run; else nothing is written. A stored walk is never replaced by another
-one, and the transfer test and the conversion, once measured under a key, do not change either.
-
-**The forward log** (`data/volcone_now.db`) is version 2's `ForecastLog` in a file of its own: one row at 04:00 UTC of
-every trading day, at most 60 s late, settled once from version 1's candle store. Rows are written only with an accepted
-record that passed. Two rules take the band off the page for good, for this version and key and on every feed (version 2
-has none: a band that claims to follow the present must go when it does not):
-
-- the **stop rule**: each full block of 60 scored rows of one feed, in the order of their origins; 30 or fewer inside
-  the 68% band, or 51 or fewer inside the 95% band;
-- the **gate**: version 2's one evaluation per feed at 300 scored rows from at least 52 weeks, when it says `narrow` for
-  either band. `wide` is printed only.
-
-The rows go on after that. The state is worked out from the stored rows of every feed at each check, so nothing can be
-switched on again; a log that is there but cannot be read gives no band (`log_unavailable`).
-
-The service (`VolConeNowService`, thread `volcone-now`, every 5 s, started and stopped like version 2's) follows version
-2's order and adds:
-
-- without a key it works out nothing, not even the size; with a key but without an accepted record also nothing;
-- shape and size are held per T0. A size that was refused is tried again only when the store's answer can have changed;
-  one that is held is never worked out to another value;
-- files beside the journal, no new setting: the daily file is version 2's (read by a reader of its own),
-  `volcone_now.db` is the only one it writes, `volcone_now_record.json` is the script's. The daily backups copy the last
-  two. It asks the source for nothing.
-
-Answer (no parameter; always 200, an error in the service included; every field is always there; prices are the feed's
-own; dates "YYYY-MM-DD"; `VolConeNowService.block` has the same list):
-
-```
-feed             {source, symbol, timeframe: "M15"}
-model_version    3
-model            "volcone-now"
-calendar         core.sessions.CALENDAR_LABEL
-status           "ready" | "stale": a band is served with these two only
-                 "market_closed" | "warming_up" | "unavailable" | "not_passed" | "taken_off": no band
-reason           null, or why (the table below)
-data             the daily file, as in version 2's answer
-as_of, anchor    the band's start (the close time of the feed's newest closed M15 candle) and that close
-end_time         the same UTC time one trading day later; the three are null without a band
-points           [] or two points {step: 0 | 1, time, p025, p16, p50, p84, p975}; at step 0 every price is the anchor
-end              the last point's five prices, or null
-samples          scaled moves behind the percentiles, 0 without a band
-first_date, last_date
-                 of the rows used; null without a band
-broke            true when a feed's M15 close since T0 lies outside the 95% band drawn from T0's own price; null without
-                 a band
-opens_at         when the market opens again; null unless status is "market_closed"
-next_origin      the next 04:00 UTC of a trading day; null before the first check
-gate             {min_scored: 300, min_weeks: 52}
-size             {available, reason, t0, next_t0, value (0.0123 is 1.23% a day), have, need: 75, ratio, word: "small" |
-                 "usual" | "large"}, also with not_passed and taken_off; null without an accepted record, before the
-                 first candle and when the candle store failed. ratio and word are null without a size, or when the
-                 record has no conversion for this feed
-verdict          null, or {passed, failed: [average | sizes | years | rivals]} of the accepted record
-off              null, or why the band is gone for good (the earliest): {by: "stop" | "gate", at, n, inside68, inside95,
-                 source, symbol}
-warnings         {recent, transfer}: null | "narrow" | "wide". "narrow" when less than 58% lay inside the 68% band or
-                 less than 90% inside the 95% band, "wide" when more than 78% lay inside the 68% band; both null without
-                 an accepted record and once this feed's forward log has its evaluation
-record_file      {available, reason, generated_at, data_sha256, data_last_date}
-prereg           {file: "2026-12-24-volcone-v3-now.md", sha256: the key or null, reason: null or one of the interlock's
-                 four}
-record           {walk, recent, transfer, forward}, each {available: false, reason} or {available: true, reason: null,
-                 ...}
-  walk           n, inside68, inside95, n_path, stayed68, stayed95, since, last, interval68, interval95, blocks,
-                 years {held, judged}, by_year {"1979": {n, inside68, inside95}, ...},
-                 sizes {small | middle | large: {n, inside68, inside95}}, rivals {all | 10y | late: {n, ratio, interval}}
-  recent         n, inside68, inside95, n_path, stayed68, stayed95, since, last
-  transfer       as in version 2's answer (one series)
-  forward        as in version 2's answer (one series)
-```
-
-The status and its reason, the first line that applies:
-
-| `status` | `reason` | When |
-| --- | --- | --- |
-| `warming_up` | null | the first check has not ended |
-| `unavailable` | `no_prereg`, `prereg_changed`, `code_changed`, `frozen_later` | the interlock gives no key |
-| `unavailable` | `no_record`, `invalid_record`, `other_model`, `other_file`, `other_prereg` | there is no record of the one run, or it is not acceptable for this key |
-| `not_passed` | null | the walk did not pass (`verdict.failed` names the conditions) |
-| `unavailable` | `log_unavailable` | the forward log is there and cannot be read, so nobody knows whether the band was taken off |
-| `taken_off` | null | the stop rule or a gate has taken the band off (`off`) |
-| as version 2 | as version 2 | no or a refused daily file, a feed without a candle, a closed market, an expired file, the first candle after an opening |
-| `unavailable` | `history_too_short`, or a reason of the size (above) | the file has fewer than 1,000 scaled moves; there is no size for T0 |
-| `stale`, `ready` | as version 2 | a band exists |
-
-`failed` (with `unavailable`) stands for an error in this service, which is in the server's log.
-
-### The card and the line on the page («Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл», `section#volcone-now`, `#volcone-now-line`)
-
-The card stands directly before version 2's on «Шууд самбар», the line inside version 2's card, at its end. Version 2's
-card keeps its place, its words and its 5-day band. Both are hidden while there is no answer yet, while the answer says
-`no_prereg` or `no_record`, and while it is `warming_up` without a key: before the freeze and the one run the page shows
-nothing new.
-
-- `ready`, `stale`: the card. The size in words («Сүүлийн 74 арилжааны өдөрт … алт өдөрт дунджаар X% хөдөлсөн …») and,
-  with a conversion, how it compares with the usual one since 1975; the picture with the two bands and version 2's 1-day
-  95% band of the whole history as a thin dashed line (from the answer the page already holds for version 2, and only
-  when it starts at the same time); the table of edges; how the band is made, when, and that it follows only afterwards.
-- `broke`: a sentence that the price has left the 95% band of 12:00 since then, that the move is not in the width yet,
-  and when the next size comes. That time is printed (here, under the band and for `no_candle`) only while it is still
-  ahead: not for a feed that has been away since before it (`size.next_t0` is then not `next_origin`).
-- `warnings`: one sentence above the band for 2026 and one for the feed, with the shares inside and the number of days,
-  until the forward log is evaluated. A daily file older than 45 days gets its sentence there too.
-- The record table: «Түүхэн шалгалт (1979–2025 он)», «2026 он (дүгнэлтэд ороогүй)», «{feed} дээр шалгасан (туршилтын,
-  дүгнэлтгүй)» and the forward log, each with the closes inside, the windows that stayed inside all the way and the
-  number of cases; a percentage only from 20 cases on, and for the running log none before its evaluation, which then
-  gets a row of its own. Two folds: the walk by size and by year, and the help «Энэ юу гэсэн үг вэ?».
-- Other reasons without a band: the card with words only, no number of the band. A size that is missing says why;
-  when only the candle of T0 is missing (`no_candle`), also when the next one is worked out.
-- `not_passed`, `taken_off`: the card is hidden and the line speaks: that the band was tried and which condition failed,
-  or on which day it was taken off and with which counts; and the present size with R when it is known, a statement
-  about past days and no band.
-- A failed request without data shows the card with the page's error line and «Дахин оролдох», with data the usual
-  «Хуучирсан» line (none while that data keeps both hidden). Every answer is shape-checked before anything is drawn.
-- The fixed notes: «Зорилт биш, дохио биш, зөвлөгөө биш. SL, TP тавих түвшин ч биш.» Never red or green, no arrow, not
-  on the chart, never in an e-mail.
-- Requests: as version 2's card, every 60 s and 5 s after each M15 close while «Шууд самбар» shows and the feed is
-  known.
-
-Tests: backend/tests/test_volcone_now.py, test_volcone_now_prereg.py, test_volcone_now_service.py,
-test_volcone_now_web.py, test_evaluate_volcone_now.py, test_page_volcone_now.py. Every price in them is invented.
+To bring a cone back, restore it from that commit. A frozen text is not used again with other numbers: a change needs the
+next free model version, 4, and a new pre-registration.
 
 ## The forecast (`prediction` in `GET /api/state`)
 
-A research forecast of the next four M15 closes, evaluated separately from the chart projection. It never
-creates, changes, blocks or grades a signal, and it is not a signal itself.
+A research forecast of the next four M15 closes. It never creates, changes, blocks or grades a signal, and it is
+not a signal itself.
 
 ```
 available        bool   false: no model file, too few candles, or the feed is down
@@ -1667,8 +1027,9 @@ trained_at       when the model was fitted, or null
 ```
 
 The tick does not carry the forecast. The feed increments its version when
-a new forecast is made. The live chart uses the range-cone projection for
-all supported intervals. The separate M15 research output is not converted and not drawn.
+a new forecast is made. The chart does not draw it. The page shows its measured
+record («Таамгийн үнэлгээ» on «Судалгаа»), and the prediction ledger takes it at
+15 min and 1 h ("The prediction ledger" below).
 
 What the model is (`backend/app/core/forecast.py`, pure, numpy only):
 
@@ -1765,7 +1126,7 @@ app starts all the same) when:
   not the feed's (`source.name`, `source.symbol`): after a change of
   `TRADEPILOT_PRICE_SOURCE` the model must be trained again.
 
-A forecast itself is dropped (nothing is drawn for that candle) when a
+A forecast itself is dropped (`available` false for that candle) when a
 number is not finite, the probability is outside 0..1, a point is outside
 its own band or more than 20 ATR from the base price, the points are not on
 the next four candles, or the direction contradicts the line.
@@ -1817,8 +1178,9 @@ source are forecast like any other.
 
 ### Archived M15 chart design
 
-The following notes describe the earlier M15 overlay. The current live
-chart uses the path documented under Chart price ranges above.
+The following notes describe an earlier overlay of this forecast on the M15
+chart, which the page no longer draws. What is still in use of it is the check
+of the record and part of its words, in «Таамгийн үнэлгээ» on «Судалгаа».
 
 - A purple dashed line joins the last confirmed close to the next four expected
   closes. Two faint lines mark the interval bounds. A preview below the chart
@@ -1831,8 +1193,7 @@ chart uses the path documented under Chart price ranges above.
   reaches beyond the visible range is cut off there.
 - The M15 time scale reserves the last confirmed close and four future
   closing times. API points identify candles by their opens. The plotted
-  closes and the preview both use the open plus 15 minutes, aligning the
-  final point with the one-hour cone.
+  closes and the preview both use the open plus 15 minutes.
 - Drawn only when all of this holds: the chart shows M15, `available` is
   true, the block has its `skill` record and the contract's shape, the feed is
   not down, the server is not lost, no candle on screen has missed its close,
@@ -1870,8 +1231,7 @@ chart uses the path documented under Chart price ranges above.
   tested. When `better_than_baseline` is false the line is drawn dimmer and
   a warning note says that in testing the forecast was no better than
   assuming the price stays where it is. When nothing is drawn the reason is
-  stated in the panel. Other intervals use the separate chart estimates.
-  The forecast returns when the feed recovers (the
+  stated in the panel. The forecast returns when the feed recovers (the
   server brings the same forecast back if the candle has not closed).
   Always: that it is an experimental estimate, not a signal and not advice.
 - Nothing of the forecast goes into the signal card, the browser
@@ -4122,26 +3482,25 @@ On the chart:
   to the newest candle at the same zoom, and from there the chart follows new
   candles again.
 - Signal markers sit on the candle that holds the signal's time, on every
-  timeframe (from closed hours: on the last candle before them). The pink
-  projection and the historical bands can be enabled
-  independently. On M15 the projection covers four hours, as on M1.
-- «7 хоног» uses the daily range-cone response and a separate seven-day axis
-  on all 18 intervals. It starts at the last confirmed D1 close and expires
-  at the next daily close. W1 and monthly charts route both projection
-  controls to this panel so the horizon stays within one week. The panel
+  timeframe (from closed hours: on the last candle before them).
+- «7 хоног» opens a panel above the chart with a plot of its own: the daily
+  range answer ("The next seven days" above) on a separate seven-day axis, the
+  same on all 18 intervals. It starts at the last confirmed D1 close and expires
+  at the next daily close. Its two switches show or hide the path («Таамаг») and
+  the 50 / 80 / 95% bands. Nothing of it is drawn among the candles. The panel
   shares neither the M15 model's evaluation nor the signal admission rules.
 - «Зах зээлийн шинжилгээ» (2026-12-07): the zones of the interval on screen as
   translucent ranges under the candles (a series primitive), filled from the
   moment each became knowable, with its state in words, and the dashed line of a
   target picked in the panel ("Market analysis", "The panel on the page").
 - «EMA 50 / 100» (2026-12-07, the owner's idea from his MT5 chart, XAUUSD
-  M10): a toggle beside «Туршилтын таамаг», off by default and remembered in
+  M10): a toggle beside «7 хоног», off by default and remembered in
   this browser (`tradepilot.chart.ema`). On, it draws two exponential moving
   averages of the close over the candles of whatever interval is on screen:
   EMA 50 in red #e53935 and EMA 100 in blue #4d7cff, solid, width 2 (the red
   is deeper and more saturated than the down candles' rose #f47787: contrast
-  1.58:1 against it, 4.63:1 against the warm background; blue is apart from the
-  purple forecast). A view only: computed in the page from the candles
+  1.58:1 against it, 4.63:1 against the warm background). A view only:
+  computed in the page from the candles
   already loaded (no request); it never creates, flips, blocks or grades a
   signal, and the live rule (M15 with the H1 filter, which already scores
   close vs EMA200 and EMA20 vs EMA50) is unchanged. Whether a fast / slow EMA
@@ -4173,8 +3532,7 @@ On the chart:
     as TradingView does, is a one-line change left to the owner. The volume
     bars are added before the lines, so a line that reaches down into the
     volume strip draws over the bars. EMA 100 is added first and EMA 50 over
-    it; the forecast's series come after, so the purple forecast draws over
-    both.
+    it.
   - The note beside the toggle («EMA 50 / 100 нуугдсан», «EMA 50 / 100 · H1
     лааны хаалтаар», or why there is no line) and, while the lines are drawn,
     a legend line for a beginner: the two colour keys and «Улаан EMA 50 цэнхэр
@@ -4248,11 +3606,9 @@ no signal is sent in those hours.
 - The status pill and the header's feed chip say «Зах зээл хаалттай» (muted) instead of «Хэвийн · ханш N сек өмнө»:
   those seconds are the source's own price, which the page does not show then. «Өгөгдлийн төлөв» keeps the feed's
   state («Хэвийн · зах зээл хаалттай»). A feed that is down and a lost server are said as always.
-- «Туршилтын таамаг», «Дараагийн үнийн хүрээ» and «7 хоног» are neither drawn nor
-  asked for («Зах зээл хаалттай. Нээгдсэний дараах эхний лаа хаагдахад
-  шинэчилнэ.») and come back by themselves; «7 хоног» after a weekend only with
-  the next daily close. The box over the chart that explains the forecast
-  (`#zigzag-guide`) is hidden meanwhile.
+- «7 хоног» is neither drawn nor asked for («Зах зээл хаалттай. Нээгдсэний дараах
+  эхний лаа хаагдахад шинэчилнэ.») and comes back by itself, after a weekend only
+  with the next daily close.
 - Closed time takes no room on the time axis: a moment in it lies between the two
   candles around it, and at the last candle's right edge while it lasts. New page
   code that places or ends something by the clock uses `slotsTo`, `candlePlace`
@@ -4322,7 +3678,7 @@ visitor asked for less transparency (`prefers-reduced-transparency`), the
 window and the cards take the dense fill. The login page has no window: its
 card carries the glass itself, over the same light and coins. On «Шууд самбар» the three key numbers (price, «Өнөөдрийн
 дохио», rule status) stand above the chart (on a phone too), and the
-chart's layer toggles («5/5 ба симуляц», the experimental layers, EMA, the six
+chart's layer toggles («5/5 ба симуляц», «7 хоног», EMA, «Эргэлт», the six
 analysis layers) sit in one fold «Давхарга», closed by default and remembered
 in this browser (`tradepilot.chart.layersFold`); its summary counts the toggles
 that are on, and the note of each one that is on stays in view outside the
@@ -4349,7 +3705,7 @@ with the words under the icons under 860 px) links the screens:
 
 | Hash | Screen | What it holds |
 | --- | --- | --- |
-| `#live` (default) | «Шууд самбар» | chart, signal card / swing tabs, «Зах зээлийн шинжилгээ», «Таамаг» (2026-12-20), «Дараагийн мэдээ», «Сүүлийн дохио», «Хэлбэлзлийн хүрээ» (2026-12-20), «Хэлбэлзлийн хүрээ · Урт хугацаа» (2026-12-23), tiles |
+| `#live` (default) | «Шууд самбар» | chart, signal card / swing tabs, «Зах зээлийн шинжилгээ», «Таамаг» (2026-12-20), «Дараагийн мэдээ», «Сүүлийн дохио», tiles |
 | `#history` | «Дохионы түүх» | «Нэг удаад нэг позиц авбал» (2026-12-23), the journal's simulated outcomes, «Нэмэлт хэмжүүр» and «Илүү бодит нөхцөлөөр тооцвол» (2026-12-21), the row dialog, the reference log fold |
 | `#research` | «Судалгаа» | backtest, E1, grades, the forecast's record, «Дохионы чанар» (S1, 2026-12-10), «Таамгийн бүртгэл» (2026-12-20) |
 | `#calendar` | «Календарь» | the economic calendar, the event dialog, the AI digest fold |
@@ -4361,8 +3717,8 @@ takes the focus on a change of screen; the rail link of the screen on show has
 `aria-current="page"`. Old addresses (`#chart`, `#outcomes`, …) and unknown ones
 open «Шууд самбар» (replaced in the address bar); the skip link's `#main` keeps
 the screen. The streams and the panel polling run on every screen; which panels
-are asked for follows the screen (the outcomes and «Нэмэлт хэмжүүр» while «Дохионы түүх» shows, «Таамаг» and
-both «Хэлбэлзлийн хүрээ» cards while «Шууд самбар» shows, the grades, E1, «Дохионы чанар» and «Таамгийн бүртгэл» while
+are asked for follows the screen (the outcomes and «Нэмэлт хэмжүүр» while «Дохионы түүх» shows, «Таамаг»
+while «Шууд самбар» shows, the grades, E1, «Дохионы чанар» and «Таамгийн бүртгэл» while
 «Судалгаа» shows, the MT5 list when «Тохиргоо» opens; the
 swing view, the news, the marker groups, «Сүүлийн дохио», today's count, the
 backtest and both streams always). There is one chart: leaving «Шууд самбар»
@@ -4374,14 +3730,14 @@ buttons and the 18-timeframe menu, with the rapid-switch guards) and, apart from
 it, «Өмнөх лаанууд» (30 мин / 1 цаг / 6 цаг / 1 өдөр / 2 өдөр / 5 өдөр / Бүгд;
 since 2026-12-23 candles times the interval's length, not clock time: «1 өдөр» on
 a Monday morning is 24 hours of trading, 96 candles on M15).
-The page shows supported spans over the existing bars, the visible time window,
-and the projection end time. A narrow full-screen chart uses a compact history
+The page shows supported spans over the existing bars and the visible time
+window. A narrow full-screen chart uses a compact history
 selector. The note «График H1 · дохио M15 дүрмээр» appears while the
 interval is not the signal's, «Шууд ханш руу», full screen (Esc, the window
-fallback) and «Туршилтын таамаг» (off by default, remembered, one pink
-projection from the most recent completed candle), with «EMA 50 / 100»
+fallback) and «7 хоног» (closed by default, remembered: the next seven days in
+a panel of their own), with «EMA 50 / 100»
 beside it (off by default, remembered: two lines over the candles of any
-interval, a view only; "The page and the chart" below). The right column: «Одоогийн дохио»
+interval, a view only; "The page and the chart" above for both). The right column: «Одоогийн дохио»
 (what, why in one line, when it is checked again; since 2026-12-23 how old the
 signal is, whether this run of the server announced it and whether it repeats an
 open position, "What the card says about the signal itself" above; the score, five conditions, H1
@@ -4390,18 +3746,14 @@ and «Дараагийн swing», and under them «Зах зээлийн шин�
 page"). Under the chart (in one column: after the analysis card) «Таамаг» across the chart's column
 (2026-12-20; `/api/ledger/latest`, every 60 s and 5 s after each M15 close while «Шууд самбар» shows; "The
 prediction ledger" above, with «Таамгийн бүртгэл →»), «Дараагийн мэдээ» (with «Дэлгэрэнгүй», the
-event's dialog, and «Календарь нээх →»), «Сүүлийн дохио»
+event's dialog, and «Календарь нээх →») and «Сүүлийн дохио»
 (`/api/outcomes?origin=announced&limit=3&realistic=false`, «Симуляц», «Бүх дохионы түүх →»; a
 row, or its time button, moves the chart to that signal unless its feed differs,
-said in words), and last, full width, «Хэлбэлзлийн хүрээ» (2026-12-20; `/api/vol-cone?horizon=…`, every 60 s and
-5 s after each M15 close while «Шууд самбар» shows, at once for another horizon; "The volatility cone" above) and
-under it «Хэлбэлзлийн хүрээ · Урт хугацаа» (2026-12-23; `/api/vol-cone-daily`, every 60 s and 5 s after each M15
-close; "The long-lookback cone" above). Between the two, only once its one walk is recorded, «Хэлбэлзлийн хүрээ ·
-Одоогийн хэлбэлзэл» (2026-12-24; `/api/vol-cone-now`; "The cone that follows the present" above). The tiles
+said in words). The tiles
 (price, «Өнөөдрийн дохио» from the journal: today
 and announced only, rule status) stand above the chart. Chart colours (the canvas cannot read the CSS
-variables, so app.js repeats them): up candles #32c8ac, down #f47787, the
-forecast pink #ffa0dd, an old signal's focus lines blue #8fb0ff (never purple, never the gold), the
+variables, so app.js repeats them): up candles #32c8ac, down #f47787, an old
+signal's focus lines blue #8fb0ff (never purple, never the gold), the
 current entry zone warm white #f7f0e4, «EMA 50 / 100» red #e53935 (EMA 50) and blue #4d7cff
 (EMA 100), both solid (app.js `EMA_COLOR`, styles.css `--ema-fast` / `--ema-slow`); the chart layers (app.js `SMC_COLOR`, styles.css `--smc-*`): order
 blocks / BOS / CHoCH bullish #33ccff and bearish #f040d0, gaps #90a4ae / #bcaaa4, liquidity #e2c07d, kill zones
@@ -4527,10 +3879,10 @@ written, «Энэ юу гэсэн үг вэ?», the assumed hours and the report
 E1» (its own request, all time, announced only, «интервал тооцоогүй · n = X»),
 «Зэрэглэлийн хэмжилт» (`/api/stats` `by_grade`, n per grade, no interval) and
 «Таамгийн үнэлгээ» (the forecast's measured record from `prediction.skill`,
-checked as for the chart: the period, n scored, n calls with the split, the hit
+checked by the page, `forecastSkill`: the period, n scored, n calls with the split, the hit
 rate beside the constant call's, the error beside "the price stays", the band's
-coverage, «интервал тооцоогүй · n = X», the verdict in words, the method in a
-closed fold, and whether «Туршилтын таамаг» is on). Numbers appear only where the
+coverage, «интервал тооцоогүй · n = X», the verdict in words and the method in a
+closed fold). Numbers appear only where the
 API gives them; no interval is shown that the API does not give (the page's only
 own bound, the Wilson floor in `hitRateFloor`, checks the forecast's claimed edge
 and is never shown).
@@ -4590,12 +3942,10 @@ after each M15 close and when the card's signal changes), `/api/news` (every 60 
 and when the snapshot's news summary changes), `/api/stats`, E1 and «Дохионы чанар» (`/api/quality`;
 every 120 s while «Судалгаа» shows), `/api/backtest` (once, then every 30 min), `/api/analysis` (while «Шууд
 самбар» shows: every 60 s, after each M15 close, at once for another window), «Таамаг» (`/api/ledger/latest`; while
-«Шууд самбар» shows: every 60 s and 5 s after each M15 close), «Хэлбэлзлийн хүрээ» (`/api/vol-cone?horizon=…`; while
-«Шууд самбар» shows: every 60 s and 5 s after each M15 close, at once for another horizon; a lookback switch asks
-nothing), «Хэлбэлзлийн хүрээ · Урт хугацаа» (`/api/vol-cone-daily`; as often, and neither of its switches asks),
-«Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» (`/api/vol-cone-now`; as often, also while its card is hidden),
+«Шууд самбар» shows: every 60 s and 5 s after each M15 close), «7 хоног» (`/api/range-cone?tf=D1`; only while its
+panel is open, "The next seven days" above),
 «Таамгийн бүртгэл» (`/api/ledger`, every 120 s) and the level-hit record beside it
-(`/api/analysis?window=1h`, every 300 s) while «Судалгаа» shows (these six only once the feed is known, since an
+(`/api/analysis?window=1h`, every 300 s) while «Судалгаа» shows (these four only once the feed is known, since an
 answer of another feed is refused). The MT5
 readings list (`/api/mt5-checks`) is numbered too: «Тохиргоо» opening asks at
 most every 10 s, and a check that was saved (or perhaps saved, or answered with a
@@ -4615,7 +3965,7 @@ as empty or 0:
 
 Every answer is checked before anything is drawn from it (the snapshot, the
 candles, each outcomes page, «Нэмэлт хэмжүүр», the swing view, the backtest, the stats, the news, the marker groups,
-the MT5 list, both cones, both ledger answers); one of another shape is a failure (an outcomes page whose `realistic`
+the MT5 list, the range of «7 хоног», both ledger answers); one of another shape is a failure (an outcomes page whose `realistic`
 block does not add up says so in that block only). The failed
 request is asked again after the server's `Retry-After` (5 s to 5 min) or 30 s.
 The test e-mail goes through the shared POST helper with the same 15 s limit; a

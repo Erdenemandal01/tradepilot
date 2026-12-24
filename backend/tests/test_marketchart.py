@@ -19,12 +19,12 @@ import pytest
 
 from backend.app import main
 from backend.app import marketchart as mc
+from backend.app.candle_store import CandleStore
 from backend.app.chart import ChartCandles, ChartUnavailable
 from backend.app.core import candles as cd
 from backend.app.core import markethours as mh
 from backend.app.core import sessions as ss
 from backend.app.datasource.base import DataSource, DataSourceError, Quote, StreamCandle
-from backend.app.volcone_store import CandleStore
 from backend.tests.test_candlestream import FAST, Script, chart_stream_endpoint, event, member_request
 from backend.tests.test_live import FakeClock, FakeSource, opens_at
 from backend.tests.test_markethours import OWN, by_minutes, minutes, ts
@@ -879,10 +879,10 @@ def test_a_store_that_gives_nothing_costs_nothing_but_the_mixed_mark(parts: Any)
     assert page.chart.live("MN1") == month
 
 
-def test_the_cones_store_is_read_through_its_public_methods_and_never_made(tmp_path) -> None:
-    store = CandleStore(tmp_path / "cone.db", ("fake", "XAUTEST"))
+def test_the_candle_store_is_read_through_its_public_methods_and_never_made(tmp_path) -> None:
+    store = CandleStore(tmp_path / "candles.db", ("fake", "XAUTEST"))
     read = mc.store_reader(store)
-    assert read(0, 10**10) is None and not (tmp_path / "cone.db").exists()
+    assert read(0, 10**10) is None and not (tmp_path / "candles.db").exists()
     page = Page("2026-10-01 00:00", "2026-11-24 12:00:30", parts=read)
     assert page.chart.candles("D1", 1500)["mixed"] > 0
     m15 = page.source.listed("M15")
@@ -1037,7 +1037,7 @@ def test_on_a_saturday_the_routes_show_friday_and_stand_still_while_the_source_t
     assert s.app.state.chart.candles("M15", 5)["bars"][-1]["time"] == opens_at(SATURDAY + 2)
 
 
-def test_the_app_gives_the_chart_the_cones_store_and_the_sources_clock_and_its_stream_rests(site, monkeypatch) -> None:  # noqa: F811
+def test_the_app_gives_the_chart_the_candle_store_and_the_sources_clock_and_its_stream_rests(site, monkeypatch) -> None:  # noqa: F811
     monkeypatch.setattr(main, "CHART_CHECK", 0.01)
     monkeypatch.setattr(main, "CHART_EVENT_SPACING", 0.0)
     monkeypatch.setattr(main, "CHART_HEARTBEAT", 3600.0)  # an event comes for a change only
@@ -1059,7 +1059,7 @@ def test_the_app_gives_the_chart_the_cones_store_and_the_sources_clock_and_its_s
     first = member.get("/api/candles?timeframe=D1&limit=1500").json()
     assert first["mixed"] > 0 and first["bars"][-1]["closed"] is True  # Friday's, final: by the source's clock it is Saturday
     span = (int(seen["time"].iloc[0]), int(seen["time"].iloc[-1]))
-    s.app.state.volcone.store.add_history(seen, span, int(s.source.clock.now))
+    s.app.state.candle_keeper.store.add_history(seen, span, int(s.source.clock.now))
     s.stopwatch.now += 61
     answer = member.get("/api/candles?timeframe=D1&limit=1500").json()
     assert answer["mixed"] == 0 and answer["rev"] == first["rev"] + 1

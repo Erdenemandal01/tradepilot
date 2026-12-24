@@ -618,9 +618,9 @@ panels").
 - Palette (2026-12-17, «Алтан шил», the owner's choice from the design canvas; navy and blue from
   2026-12-14, dark green and lime before): warm brown-black with a pale gold accent: --bg #100b06, --panel
   #1c140b, --muted #d2bd9f, --line #3a2d1e, --gold #f0d4a4 (the accent, apart from the warnings' amber),
-  --blue #8fb0ff (an old signal's focus lines only), --purple #a68aff (the experimental forecast only),
+  --blue #8fb0ff (an old signal's focus lines only),
   --red #ff9b9d, --white #f7f0e4. The screen on show, a pressed segment and a chosen tab take a gold fill
-  with dark words. On the chart canvas: up candles #32c8ac, down #f47787, the forecast pink dashed, an old
+  with dark words. On the chart canvas: up candles #32c8ac, down #f47787, an old
   signal's focus lines blue (never purple, never gold), the current entry zone warm white.
 - Surfaces: glass, as on the design board (2026-12-17). The whole page sits in one translucent, blurred
   window over warm light and six gold coins (gradients, no pictures); every card is frosted glass of its own
@@ -630,28 +630,16 @@ panels").
   page's layout and panels»).
 - «Шууд самбар»: the key numbers, then the big chart and the signal card; the interval («Интервал (лааны
   хэмжээ)») and the viewing range («Харах хүрээ») as two controls; a note when the chart's
-  interval is not the M15 signal rule's; «Туршилтын таамаг» off by default, with «давуу тал
-  батлагдаагүй» while the measured record shows no edge; the signal card says what, why and
+  interval is not the M15 signal rule's; «7 хоног», closed by default: the next seven daily closes
+  in a panel of their own, a view only; the signal card says what, why and
   when, with the details in one closed «Үндэслэл»; «Дараагийн мэдээ» and «Сүүлийн дохио»
   (announced, «Симуляц») under it. Since 2026-12-20 «Таамаг» comes first under the chart, across
   its column: what each model wrote at the newest M15 close for 15 min, 1 h, 4 h and 24 h, the
   climatology baseline labelled as a comparison and not a forecast, every percentage beside its
   measured record, «давуу тал батлагдаагүй» until the ledger's pre-set bar is passed (docs/WEB.md
   "The prediction ledger").
-- «Хэлбэлзлийн хүрээ» (2026-12-20), under the chart, full width: a volatility cone of the
-  feed's own closed M15 closes for 4 h, 24 h and 7 days under three lookbacks (3 сар, 1 жил, Урт
-  хугацаа), built from windows that started in the same market state, always beside how often
-  the price really closed inside it (the exploratory back-test and the pre-registered forward
-  log, each per market state, never pooled); «Хүрээ нь зорилт биш», a view only, no coverage
-  figure typed into the page (docs/WEB.md "The volatility cone"). The chart's older range cone
-  («Дараагийн үнийн хүрээ», `/api/range-cone`) stays as it is until it is moved to this model.
-- «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» (2026-12-24), before the next card: one band for the close 1 trading day
-  later whose width follows the last 74 trading days; hidden until its one back-test has run (its pre-registration was
-  frozen on 2026-12-24), and only one line under the next card when that fails (docs/WEB.md "The cone that follows the
-  present").
-- «Хэлбэлзлийн хүрээ · Урт хугацаа» (2026-12-23), last under the chart: bands for 1 and 5 trading days from the
-  owner's daily spot file, a separate model and record (its pre-registration was frozen on 2026-12-24), empty until
-  the file is imported (docs/WEB.md "The long-lookback cone").
+- Removed on 2026-12-25 at the owner's request: the chart's «Туршилтын таамаг» and «Дараагийн 4 цагийн хүрээ», drawn
+  into the future, and the three volatility cards «Хэлбэлзлийн хүрээ» (docs/WEB.md "Removed on 2026-12-25").
 - «Дохионы түүх»: named filters; counts from the server over every filtered row, «Зарласан»
   and «Дахин тооцсон» apart, never one blended win rate; 50 rows a page with «Цааш»; a row
   dialog with «График дээр харах», which refuses another feed in words.

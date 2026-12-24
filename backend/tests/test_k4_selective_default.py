@@ -106,7 +106,7 @@ def test_the_banner_shows_from_the_ticks_alone_while_the_snapshot_fails_in_node(
         "function $(id) { return id === 'selective-banner' ? node : null; }\n"
         "const state = { tick: null, snap: null, lost: false };\n"  # GET /api/state never answered
         "function renderLive() {} function applyBars() {} function syncPriceLines() {}\n"
-        "function requestPositionRedraw() {} function syncForecast() {}\n"
+        "function requestPositionRedraw() {} function syncWeek() {}\n"
         + js_parts("safe", "show", "selectiveMode", "renderSelectiveBanner", "takeTick")
         + "const out = [];\n"
         "for (const tick of [{}, { selective_only: true }, {}]) { takeTick(tick, true); out.push(node.hidden); }\n"

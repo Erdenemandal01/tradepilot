@@ -208,13 +208,6 @@
 <span class="swatch swatch-positions" aria-hidden="true"></span>
 <span>5/5 ба симуляц</span>
 </button>
-<button type="button" id="forecast-toggle" class="tool-btn forecast-toggle" aria-pressed="false" aria-describedby="forecast-note" aria-controls="zigzag-guide chart-outlook" title="Сүүлийн лаануудын хөдөлгөөнд тулгуурласан зигзаг таамаг">
-<svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="#ffa0dd" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 13 6 5l4 5 4-8 4 11m-4-2 4 2 1-4"></path></svg>
-<span class="forecast-name"><span class="forecast-prefix">Туршилтын </span>таамаг</span><span id="forecast-tf" class="forecast-tf">M15</span>
-</button>
-<button type="button" id="range-cone-toggle" class="tool-btn" aria-pressed="false" aria-controls="range-cone-summary" title="Туршилт, дохио биш: сонгосон график дээр ирээдүйн хаалтын боломжит хүрээг харуулна.">
-<span class="swatch swatch-cone" aria-hidden="true"></span><span><span class="cone-prefix">Дараагийн </span><span id="range-cone-label">үнийн хүрээ</span></span><span id="cone-until" hidden></span>
-</button>
 <button type="button" id="week-toggle" class="tool-btn" aria-expanded="false" aria-controls="week-panel" title="Өдрийн хаалтаас дараагийн 7 өдрийн туршилтын таамаг, үнийн хүрээг харах">
 <span class="swatch swatch-week" aria-hidden="true"></span><span>7 хоног</span>
 </button>
@@ -306,32 +299,9 @@
 </div>
 <div id="week-plot" hidden></div>
 </section>
-<div class="chart-main">
-<div id="chart-outlook" aria-label="Хаалтын үнийн туршилтын таамаг" role="group" hidden>
-<div class="outlook-strip">
-<div class="outlook-base"><span id="outlook-base-time"></span><strong id="outlook-base-price"></strong></div>
-<div id="outlook-steps" role="group" aria-label="Таамгийн хугацаа сонгох"></div>
-<div class="outlook-delta"><span id="outlook-at"></span><strong id="outlook-change"></strong></div>
-<div class="outlook-band"><span id="outlook-band-label"></span><strong id="outlook-range"></strong></div>
-<div class="outlook-counts" id="outlook-counts" hidden>
-<span id="outlook-sample"></span>
-<strong><b id="outlook-up"></b> · <b id="outlook-down"></b></strong>
-</div>
-<button type="button" id="outlook-help" aria-expanded="false" aria-controls="outlook-guide" aria-label="Таамгийг хэрхэн унших вэ?" title="Таамгийг хэрхэн унших вэ?">?</button>
-</div>
-<p id="outlook-guide" hidden><span id="outlook-method"></span> <span id="outlook-evidence"></span></p>
-</div>
 <div class="chart-box">
 <div id="chart-el" class="chart-el" role="img" aria-label="XAUUSD лааны график"></div>
 <p id="chart-closed" class="chart-closed" hidden></p>
-<details id="zigzag-guide" hidden>
-<summary><span id="zigzag-caption">Таамаг</span></summary>
-<p id="zigzag-source"></p>
-<ol id="zigzag-prices" aria-label="Таамагласан эргэлт бүрийн цаг, үнэ"></ol>
-<p id="zigzag-inputs"></p>
-<p id="zigzag-check" hidden>Binance XAUUSDT · M1 · 2026.11.01–12.12. Шалгалтаар 4 цагийн дараах чиглэл 129/252 удаа (51.2%) таарсан. Давуу тал батлагдаагүй.</p>
-<p>Үсгүүд нь загварын тооцсон боломжит эргэлтүүд. Сум нь хугацааны төгсгөлийн үнийг заана. Лаа хаагдах бүрд тооцоо шинэчлэгдэнэ. Таамгаар оролт нээхгүй.</p>
-</details>
 <div id="turn-detail" hidden></div>
 <div id="chart-msg" class="chart-msg">График ачаалж байна</div>
 <button type="button" id="chart-follow" class="chart-follow" title="Хамгийн сүүлийн лаа руу очиж, шинэ лааг дагана" hidden>
@@ -340,25 +310,7 @@
 </button>
 </div>
 </div>
-</div>
 <p class="chart-attr"><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" title="TradingView Lightweight Charts™ · Copyright (c) TradingView, Inc. · Apache License 2.0">График: TradingView Lightweight Charts™</a></p>
-<p id="forecast-note" class="tool-note">Туршилтын таамаг нуугдсан</p>
-<section id="range-cone-summary" class="range-cone-summary" aria-label="Сонгосон графикийн таамгийн хүрээ" hidden>
-<p id="range-cone-status" role="status"></p>
-<div id="range-cone-ranges" class="range-cone-ranges" hidden>
-<span class="cone-band-inner">50% <b id="cone-range-50"></b></span>
-<span class="cone-band-mid">80% <b id="cone-range-80"></b></span>
-<span class="cone-band-outer">95% <b id="cone-range-95"></b></span>
-<span>Медиан <b id="cone-median"></b></span>
-</div>
-<details class="cone-details">
-<summary>Хүрээг хэрхэн унших вэ?</summary>
-<p id="range-cone-targets" hidden></p>
-<p class="range-cone-guide">Өнгөт бүс сүүлийн хаалтаас эхэлнэ. Доторх ногоон бүс түүхэн хаалтуудын голын 50%-ийг, цэнхэр нь 80%-ийг, гаднах нь 95%-ийг хамарна. Таамаг асаалттай үед ягаан шугам загварын тооцоог харуулна. Унтраавал цайвар тасархай шугамаар медианыг зурна. Бодит хаалт хүрээнээс гарч болно.</p>
-<p id="range-cone-touch-guide" class="range-cone-guide" hidden>Хүрэлтийн хувьд дээд, доод түвшний аль нэгийг хугацааны дотор шүргээд буцсан хөдөлгөөн ч тоологдоно.</p>
-<p id="range-cone-check" class="range-cone-guide">Анхаар: Binance XAUUSDT дээрх өмнөх шалгалтад (2026.09.01–12.12, өдөр бүр 00:00 UTC, 103 удаа, M1–H4 график) энэ зургийн 50 / 80 / 95%-ийн бүсүүд нэрлэсэн хувиасаа цөөн хаалтыг багтаасан (тайлан: docs/reports/2026-12-14-chart-ranges.md). Бусад интервалд хэмжээгүй. Хэмжсэн бүртгэлтэй хүрээг доорх «Хэлбэлзлийн хүрээ» самбараас харна уу.</p>
-</details>
-</section>
 <p id="chart-signal-status" class="chart-signal-status" role="status" hidden></p>
 <p id="positions-status" class="positions-status" role="status" hidden></p>
 <p id="range-note" class="tool-note" hidden></p>
@@ -463,8 +415,7 @@
 </section>
 </div>
 
-<!-- Under the chart, in its column on a desktop: «Таамаг» across it, the next news and the newest signals, and
-     «Хэлбэлзлийн хүрээ» and its «Урт хугацаа» across it last. -->
+<!-- Under the chart, in its column on a desktop: «Таамаг» across it, the next news and the newest signals last. -->
 <div class="live-lower">
 <!-- «Таамаг» (GET /api/ledger/latest): what each model wrote at the newest M15 close, beside its measured record.
      Measurement only: it never creates, flips, blocks or grades a signal. -->
@@ -502,210 +453,6 @@
 <div id="recent-msg" class="result" role="status"></div>
 <p class="panel-note">Серверийн зарласан сүүлийн 3 дохио (журналаас), симуляцын төлөвтэй: бодит арилжаа биш. Мөр дээр дарвал график тэр дохионы цаг руу очиж орох бүс, TP, SL-ийг зурна.</p>
 <a class="card-link" href="#history">Бүх дохионы түүх →</a>
-</section>
-<!-- «Хэлбэлзлийн хүрээ» (GET /api/vol-cone): a view only; it never feeds the signal rule. -->
-<section id="volcone" class="card panel volcone-card" aria-labelledby="volcone-title">
-<div class="panel-head">
-<h2 id="volcone-title" class="label">Хэлбэлзлийн хүрээ</h2>
-<span class="tag tag-warn" title="Түүхэн хэлбэлзлээс тооцсон статистик хүрээ: дохио биш, зорилт биш">Туршилтын</span>
-</div>
-<div class="volcone-controls">
-<div class="volcone-control">
-<span id="volcone-horizon-label" class="filter-label">Хугацаа</span>
-<div id="volcone-horizon" class="segmented seg-small" role="group" aria-labelledby="volcone-horizon-label">
-<button type="button" data-horizon="4h" aria-pressed="true">4 цаг</button>
-<button type="button" data-horizon="24h" aria-pressed="false">24 цаг</button>
-<button type="button" data-horizon="7d" aria-pressed="false">7 хоног</button>
-</div>
-</div>
-<div class="volcone-control">
-<span id="volcone-lookback-label" class="filter-label">Түүхийн загвар</span>
-<div id="volcone-lookback" class="segmented seg-small" role="group" aria-labelledby="volcone-lookback-label">
-<button type="button" data-lookback="3m" aria-pressed="true">3 сар</button>
-<button type="button" data-lookback="1y" aria-pressed="false">1 жил</button>
-<button type="button" data-lookback="long" aria-pressed="false">Урт хугацаа</button>
-</div>
-</div>
-</div>
-<p id="volcone-meta" class="panel-note"></p>
-<div id="volcone-body" class="volcone-body"><div class="empty">Ачаалж байна</div></div>
-<p id="volcone-rule" class="panel-note volcone-rule"><strong>Хүрээ нь зорилт биш.</strong> 68% гэдэг нь сонгосон түүхэн дэх ижил урттай, зах зээлийн ижил төлөвт эхэлсэн үеүдийн 100 хаалтын 68 нь энэ хүрээнд багтсан гэсэн үг. Ирээдүйд мөн тийм байна гэсэн амлалт биш: бодитоор хэд нь багтсаныг дээрх бүртгэл харуулна. Ханш хүрээний захад хүрнэ гэсэн үг биш; хүрээнээс гарч ч болно.</p>
-<p class="panel-note">Дээд (↑) ба доод (↓) хагас нь нэг тархалтын хоёр тал. Аль тал руу явахыг таамагладаггүй: дохио биш.</p>
-<p class="panel-note">Түүхэн шалгалт: өнгөрсөн өгөгдөл дээр давтан тооцсон дүн. Загварыг сонгохдоо энэ өгөгдлийн нэг хэсгийг урьдчилан харсан тул батлах нотолгоо биш. Шууд бүртгэл: хүрээг хугацаа эхлэхэд нэг удаа бичиж, дууссаны дараа бодит хаалтаар нэг удаа үнэлдэг; батлах эсвэл няцаах нотолгоо зөвхөн эндээс хуримтлагдана. Бичлэг зөвхөн сервер ажиллаж байсан цагт үүснэ. «Бүх хугацаанд дотор» гэдэг нь ханш хугацааны туршид эцсийн хүрээний хоёр хязгаараас нэг ч удаа гараагүйг хэлнэ: хаалтын хувиас үргэлж бага байна.</p>
-<p class="panel-note">Тооцоо: энэ эх үүсвэрийн хаагдсан M15 лааны хаалтаас, сонгосон түүхийн доторх, зах зээлийн ижил төлөвт (нээлттэй, эсвэл амралтын өдөр ба баяраар хаалттай) эхэлсэн бүх үеийн ижил хугацааны дараах өөрчлөлтийг (логарифм өгөөж) авч, 2.5, 16, 50, 84, 97.5 дахь хувийн цэгийг одоогийн хаалтад үржүүлнэ. Хэвийн тархалт гэж үздэггүй. Өдрийн цаг, мэдээ, хэлбэлзлийн өндөр намыг ялгадаггүй: идэвхтэй цагт хүрээ нарийн, тайван цагт өргөн гарч болно. Зах зээл хаалттай цагт сүүлийн хаалтын үнийг уншина. 3 сар = 13 долоо хоног, 1 жил = 52 долоо хоног, Урт хугацаа = эх үүсвэрийн бүх түүх (2 жилээс доошгүй).</p>
-</section>
-<!-- «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» (GET /api/vol-cone-now): the cone's model version 3, its shape from the daily
-     file and its width from this feed's last days; its own model and its own record. A view only; it never feeds the signal
-     rule. Hidden until an answer has something to say here (app.js nowConePlace); once its band is never to be shown, the
-     line #volcone-now-line at the end of the next card speaks instead. The regions that take the keyboard are fixed here. -->
-<section id="volcone-now" class="card panel volcone-card" aria-labelledby="volcone-now-title" hidden>
-<div class="panel-head">
-<h2 id="volcone-now-title" class="label">Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл</h2>
-<span class="tag tag-warn" title="Өдрийн түүх ба сүүлийн өдрүүдийн хөдөлгөөнөөс тооцсон статистик хүрээ: дохио биш, зорилт биш">Туршилтын</span>
-</div>
-<div id="volcone-now-body" class="volcone-body">
-<div id="volcone-now-note" class="daycone-part" hidden></div>
-<div id="volcone-now-band" class="daycone-part" hidden>
-<p id="volcone-now-size"></p>
-<div class="daycone-pair">
-<div id="volcone-now-plot" class="volcone-plot daycone-plot"></div>
-<div class="daycone-part">
-<div class="table-wrap" role="region" aria-label="Нэг арилжааны өдрийн дараах хаалтын хүрээ" tabindex="0">
-<table class="table volcone-table daycone-table">
-<thead><tr>
-<th scope="col" title="Хаалтын 68% эсвэл 95% орчим нь багтах ёстой зай">Хүрээ</th>
-<th scope="col" class="num" title="Нэг арилжааны өдрийн дараах хаалтын доод хязгаар; ард нь суурь үнээс зөрөх хувь">Доод хязгаар</th>
-<th scope="col" class="num" title="Нэг арилжааны өдрийн дараах хаалтын дээд хязгаар; ард нь суурь үнээс зөрөх хувь">Дээд хязгаар</th>
-</tr></thead>
-<tbody id="volcone-now-edges"></tbody>
-</table>
-</div>
-<p class="panel-note">Босоо зурвас: бүдэг нь 95%, тод нь 68%. Цэг нь суурь үнэ.</p>
-<p id="volcone-now-older" class="panel-note" hidden></p>
-<p class="panel-note">Үнийн ард бичсэн хувь нь суурь үнээс зөрөх зай. MT5-ын үнэтэй доллароор нь биш, хувиар нь харьцуулна. Энэ хүрээг MT5-ын үнэ дээр шалгаагүй.</p>
-</div>
-</div>
-<div id="volcone-now-lines" class="daycone-part"></div>
-<p class="volcone-rule"><strong>Зорилт биш, дохио биш, зөвлөгөө биш.</strong> SL, TP тавих түвшин ч биш. Аль тал руу явахыг хэлэхгүй. Зөвхөн хугацааны төгсгөлийн хаалтыг тооцсон: ханш дундуур нь хүрээнээс гараад буцаж орж болно.</p>
-<p>Хүрээ зөв бол 100 хаалтын 32 орчим нь 68%-ийн хүрээнээс, 5 орчим нь 95%-ийн хүрээнээс гадуур гарна.</p>
-<p>1975 оноос хойш алт дараагийн өдөр нь тухайн үеийнхээ дундаж хөдөлгөөнөөс хэд дахин хол хаагдаж байсныг тоолсон. Тэр харьцааг одоогийн дундаж хөдөлгөөнөөр үржүүлж хүрээг гаргана.</p>
-<p id="volcone-now-when"></p>
-<div class="table-wrap" role="region" aria-label="Одоогийн хэлбэлзлийн хүрээний бүртгэл" tabindex="0">
-<table class="table volcone-table daycone-table daycone-records">
-<thead><tr>
-<th scope="col" title="Хүрээг бодит хаалтаар шалгасан тоо: бүртгэл бүр тусдаа, нийлүүлж уншихгүй">Бүртгэл</th>
-<th scope="col" title="68%-ийн хүрээнд хаагдсан / үнэлэгдсэн">68% хүрээ</th>
-<th scope="col" title="95%-ийн хүрээнд хаагдсан / үнэлэгдсэн">95% хүрээ</th>
-</tr></thead>
-<tbody id="volcone-now-rows"></tbody>
-</table>
-</div>
-<div id="volcone-now-record-lines" class="daycone-part"></div>
-<details id="volcone-now-parts" class="help-details">
-<summary>Түүхэн шалгалт: хөдөлгөөний хэмжээгээр, жил бүрээр</summary>
-<p class="panel-note">Хөдөлгөөний хэмжээг тухайн өдөр хүртэлх түүхтэй нь харьцуулж гурав хуваасан. Бага үед хүрээ арай нарийн, их үед арай өргөн гарах нь урьдаас мэдэгдэж байсан. Нэг жилийн тоо бол дүгнэлт биш.</p>
-<div class="table-wrap is-tall" role="region" aria-label="Түүхэн шалгалт: хөдөлгөөний хэмжээгээр, жил бүрээр" tabindex="0">
-<table class="table volcone-table daycone-table">
-<thead><tr>
-<th scope="col" title="Хүрээ эхэлсэн үеийн хөдөлгөөний хэмжээ, эсвэл хүрээ эхэлсэн жил">Хэсэг</th>
-<th scope="col" class="num" title="68%-ийн хүрээнд хаагдсан / үнэлэгдсэн">68% хүрээ</th>
-<th scope="col" class="num" title="95%-ийн хүрээнд хаагдсан / үнэлэгдсэн">95% хүрээ</th>
-</tr></thead>
-<tbody id="volcone-now-part-rows"></tbody>
-</table>
-</div>
-</details>
-<details id="volcone-now-help" class="help-details">
-<summary>Энэ юу гэсэн үг вэ?</summary>
-<ul>
-<li><strong>Хоцролт</strong>: хүрээ хөдөлгөөнийг дагадаг, урьдчилж хардаггүй. Зохиомол өгөгдөл дээр хөдөлгөөн нэг шөнийн дотор хоёр дахин ихсээд тэр хэвээр үлдэхэд 68%-ийн хүрээнд эхний өдөр хаалтын 40%, хорин өдрийн дараа 61% нь багтаж байв. Хөдөлгөөн хоёр дахин багасахад дөчин өдрийн дараа ч 71% нь багтаж, хүрээ хэтэрхий өргөн хэвээр байв.</li>
-<li><strong>Түүхэн шалгалт</strong>: өдрийн файлын өнгөрсөн өдрүүдээр урагш алхаж, хүрээ бүрийг зөвхөн тэр өдөр хүртэлх үнээс тооцоод дараагийн хаалтаар шалгасан. Нэг л удаа хийдэг. Алтны түүхийг бүгд урьдаас мэддэг тул дангаараа нотолгоо биш.</li>
-<li><strong>Дүгнэлтэд ороогүй он</strong>: тэр оны том хөдөлгөөнийг хараад загварыг зохиосон тул тоог нь зөвхөн хажууд нь харуулна.</li>
-<li><strong>Эх үүсвэр дээр шалгасан</strong>: ижил дүрмийг энэ эх үүсвэрийн хадгалсан лаан дээр шалгасан тоо. Зах зээлийн нэг л үеийг хамардаг тул дүгнэлт өгөхгүй.</li>
-<li><strong>Шууд бүртгэл</strong>: хүрээг арилжааны өдөр бүр нэг удаа бичиж, 1 арилжааны өдрийн дараах мөн цагийн M15 хаалтаар нэг удаа үнэлнэ; дараа нь өөрчлөхгүй. Бичлэг зөвхөн сервер ажиллаж байсан цагт үүснэ. Үнэлэгдсэн 60 хаалт тутмын 30 ба түүнээс цөөн нь 68%-ийн хүрээнд, эсвэл 51 ба түүнээс цөөн нь 95%-ийн хүрээнд багтвал хүрээг бүрмөсөн хасна.</li>
-<li><strong>Бүх хугацаанд дотор</strong>: ханш хугацааны туршид хүрээний хоёр хязгаараас нэг ч удаа гараагүй. Үргэлж хаалтын хувиас бага. Лаа нь дутуу өдрийг энэ тоонд оруулаагүй.</li>
-<li><strong>Завсар</strong>: багтсан хувь хаана байж болохыг харуулсан ойролцоо зай (95%-ийн итгэлцлийн завсар; «95% хүрээ»-тэй андуурч болохгүй).</li>
-<li><strong>Арилжааны өдөр</strong>: амралтын өдөр, бүтэн өдрийн баярыг тоолохгүй. Баасан гарагт эхэлсэн хүрээ ихэвчлэн Даваа гарагт дуусна.</li>
-</ul>
-</details>
-</div>
-</div>
-</section>
-<!-- «Хэлбэлзлийн хүрээ · Урт хугацаа» (GET /api/vol-cone-daily): the cone's model version 2, from the owner's daily spot
-     file; its own model and its own record. A view only; it never feeds the signal rule. The regions that take the
-     keyboard are fixed here, so a refresh never takes the focus away or closes an open fold. -->
-<section id="volcone-daily" class="card panel volcone-card" aria-labelledby="volcone-daily-title">
-<div class="panel-head">
-<h2 id="volcone-daily-title" class="label">Хэлбэлзлийн хүрээ · Урт хугацаа</h2>
-<span class="tag tag-warn" title="Spot алтны өдрийн түүхээс тооцсон статистик хүрээ: дохио биш, зорилт биш">Туршилтын</span>
-</div>
-<p id="volcone-daily-sub" class="panel-note">Урт хугацаа (spot өдрийн)</p>
-<div id="volcone-daily-controls" class="volcone-controls" hidden>
-<div class="volcone-control">
-<span id="volcone-daily-horizon-label" class="filter-label">Хугацаа</span>
-<div id="volcone-daily-horizon" class="segmented seg-small" role="group" aria-labelledby="volcone-daily-horizon-label">
-<button type="button" data-horizon="1d" aria-pressed="true">1 арилжааны өдөр</button>
-<button type="button" data-horizon="5d" aria-pressed="false">5 арилжааны өдөр</button>
-</div>
-</div>
-<div class="volcone-control">
-<span id="volcone-daily-lookback-label" class="filter-label">Түүх</span>
-<div id="volcone-daily-lookback" class="segmented seg-small" role="group" aria-labelledby="volcone-daily-lookback-label">
-<button type="button" data-lookback="all" aria-pressed="true">Бүх түүх</button>
-<button type="button" data-lookback="10y" aria-pressed="false">Сүүлийн 10 жил</button>
-</div>
-</div>
-</div>
-<div id="volcone-daily-body" class="volcone-body">
-<div id="volcone-daily-note" class="daycone-part"><div class="empty">Ачаалж байна</div></div>
-<div id="volcone-daily-band" class="daycone-part" hidden>
-<div class="daycone-pair">
-<div id="volcone-daily-plot" class="volcone-plot daycone-plot"></div>
-<div class="daycone-part">
-<div class="table-wrap" role="region" aria-label="Хугацааны төгсгөлийн хүрээ" tabindex="0">
-<table class="table volcone-table daycone-table">
-<thead><tr>
-<th scope="col" title="Түүхэн өөрчлөлтүүдийн голын 68% эсвэл 95% нь багтсан зай">Хүрээ</th>
-<th scope="col" class="num" title="Хугацааны төгсгөлийн доод хязгаар; ард нь суурь үнээс зөрөх хувь">Доод хязгаар</th>
-<th scope="col" class="num" title="Хугацааны төгсгөлийн дээд хязгаар; ард нь суурь үнээс зөрөх хувь">Дээд хязгаар</th>
-</tr></thead>
-<tbody id="volcone-daily-edges"></tbody>
-</table>
-</div>
-<p id="volcone-daily-median"></p>
-<p class="panel-note">Үнийн ард бичсэн хувь нь суурь үнээс зөрөх зай. MT5-ын үнэ энэ эх үүсвэрийнхээс өөр байж болох тул доллароор нь биш, хувиар нь харьцуулна: хувийг суурь үнийн цагт байсан MT5-ын үнээс тооцно. Энэ хүрээг MT5-ын үнэ дээр шалгаагүй.</p>
-<p class="panel-note">Босоо зурвас бүр нэг арилжааны өдрийн төгсгөл: бүдэг нь 95%, тод нь 68%, хөндлөн зураас нь төв. Цэг нь суурь үнэ. Хооронд нь ханш яаж явахыг энэ хүрээ мэдэхгүй. Хугацаа, түүхийн аль ч сонголтод өндрийн хуваарь ижил тул зурвасуудыг хооронд нь шууд харьцуулж болно.</p>
-</div>
-</div>
-<div id="volcone-daily-lines" class="daycone-part"></div>
-</div>
-<div id="volcone-daily-record" class="daycone-part" hidden>
-<div class="table-wrap" role="region" aria-label="Урт хугацааны хүрээний бүртгэл" tabindex="0">
-<table class="table volcone-table daycone-table daycone-records">
-<thead><tr>
-<th scope="col" title="Хүрээг бодит хаалтаар шалгасан тоо: бүртгэл бүр тусдаа, нийлүүлж уншихгүй">Бүртгэл</th>
-<th scope="col" title="68%-ийн хүрээнд хаагдсан / үнэлэгдсэн">68% хүрээ</th>
-<th scope="col" title="95%-ийн хүрээнд хаагдсан / үнэлэгдсэн">95% хүрээ</th>
-</tr></thead>
-<tbody id="volcone-daily-rows"></tbody>
-</table>
-</div>
-<div id="volcone-daily-record-lines" class="daycone-part"></div>
-<details id="volcone-daily-years" class="help-details" hidden>
-<summary>Түүхэн шалгалт жил бүрээр</summary>
-<p class="panel-note">Нэг жилийн тоо бол дүгнэлт биш: зөв хүрээнд ч ганц жилийн хувь 68% эсвэл 95%-иас хол байх нь энгийн үзэгдэл. Жилийг хүрээ эхэлсэн өдрөөр тоолсон.</p>
-<div class="table-wrap is-tall" role="region" aria-label="Түүхэн шалгалт жил бүрээр" tabindex="0">
-<table class="table volcone-table daycone-table">
-<thead><tr>
-<th scope="col" title="Хүрээ эхэлсэн жил">Жил</th>
-<th scope="col" class="num" title="68%-ийн хүрээнд хаагдсан / үнэлэгдсэн">68% хүрээ</th>
-<th scope="col" class="num" title="95%-ийн хүрээнд хаагдсан / үнэлэгдсэн">95% хүрээ</th>
-</tr></thead>
-<tbody id="volcone-daily-year-rows"></tbody>
-</table>
-</div>
-</details>
-</div>
-</div>
-<p id="volcone-daily-rule" class="panel-note volcone-rule"><strong>Хүрээ нь зорилт биш, дохио биш, зөвлөгөө биш.</strong> 68% гэдэг нь: сонгосон түүхэн дэх ижил урттай 100 үеийн 68-д нь ханшийн хувийн өөрчлөлт энэ хүрээний доод, дээд хувийн хооронд байсан гэсэн үг. Ирээдүйд мөн тийм байна гэсэн амлалт биш: бодитоор хэд нь багтсаныг энэ картын бүртгэлийн хүснэгт харуулна. Ханш хүрээний захад хүрнэ гэсэн үг биш; хүрээнээс гарч ч болно.</p>
-<p class="panel-note">Энэ хүрээ одоогийн хэлбэлзлийг мэддэггүй, өргөн нь түүнийг дагаж өөрчлөгддөггүй: хөдөлгөөн ихтэй үед хэтэрхий нарийн, тайван үед хэтэрхий өргөн байна. Дээрх «Хэлбэлзлийн хүрээ»-ээс тусдаа загвар, тусдаа бүртгэл: тоог нь нийлүүлж уншихгүй.</p>
-<details id="volcone-daily-help" class="help-details">
-<summary>Энэ юу гэсэн үг вэ?</summary>
-<ul>
-<li><strong>Урьдчилсан бүртгэл</strong>: юуг, ямар дүрмээр шалгахаа дүнг харахаас өмнө бичиж баталсан баримт. Батлагдаагүй эсвэл дараа нь өөрчлөгдсөн бол энэ загварын хүрээ, бүртгэлийн аль ч тоог харуулахгүй.</li>
-<li><strong>Spot</strong>: алтыг шууд худалдах, худалдан авах ханш (XAU/USD). Энэ эх үүсвэрийн ханш үүнээс бага зэрэг өөр байж болно.</li>
-<li><strong>Арилжааны өдөр</strong>: суурь үнийн цагаас дараагийн арилжааны өдрийн мөн тэр цаг хүртэл. Амралтын өдөр, бүтэн өдрийн баярыг тоолохгүй: жишээ нь Улаанбаатарын цагаар Баасан гарагийн 12:00 цагт эхэлсэн 1 арилжааны өдрийн хүрээ Даваа гарагийн 12:00 цагт дуусна. Арилжааны өдөр Нью-Йоркийн 18:00 цагт (Улаанбаатарт өглөөний 07:00, АНУ-ын зуны цагаар 06:00) солигддог. Тиймээс түүнээс өмнө, Баасан гарагийн өглөө эрт эхэлсэн 1 арилжааны өдрийн хүрээ Бямба гарагт, Бямба гарагийн өглөө эрт эхэлсэн нь Мягмар гарагт дуусна.</li>
-<li><strong>Тооцоо</strong>: хүрээг spot алтны өдрийн хаалтын хувийн өөрчлөлтөөс тооцож, энэ эх үүсвэрийн одоогийн үнэд тавьсан. Файлын үнийн түвшинг ашиглаагүй. Spot ба энэ эх үүсвэрийн ханш бага зэрэг өөр хөдөлж болно: зөрүү нь шууд бүртгэлд тусна. 4 цагийн хүрээг өдрийн хаалтаас тооцох боломжгүй.</li>
-<li><strong>Түүх</strong>: «Бүх түүх» ба «Сүүлийн 10 жил» хоёрын аль нь ч илүү гэсэн зөвлөмж биш. Хүрээ хуучин зах зээлээс хэр хамаарч байгааг хоёр түүхийн зөрүүгээс харна.</li>
-<li><strong>Давхцахгүй үе</strong>: нэг ч өдрөө хуваалцдаггүй үеийн тоо. Давхцахгүй гэдэг нь бие даасан гэсэн үг биш: их хөдөлгөөнүүд бөөгнөрдөг тул жинхэнэ мэдээлэл үүнээс бага.</li>
-<li><strong>Түүхэн шалгалт</strong>: өдрийн файлын өнгөрсөн өдрүүдээр урагш алхаж, хүрээ бүрийг зөвхөн тэр өдөр хүртэлх мөрөөс тооцоод дараа нь болсон хаалтаар шалгасан. Алтны ханшийн түүхийг загвар зохиохоос өмнө ерөнхийд нь мэддэг байсан тул энэ шалгалт дангаараа нотолгоо биш. Хоёр хугацаа, хоёр түүх нь дөрвөн цуваа, хоёр хүрээтэй нь найман дүгнэлт болно. Бүх хүрээ зөв байсан ч найман дүгнэлтийн ядаж нэг нь нарийн эсвэл өргөн гарах нь зохиомол өгөгдөл дээр 21–39% байв.</li>
-<li><strong>Эх үүсвэр дээр шалгасан</strong>: ижил хүрээг энэ эх үүсвэрийн хадгалсан лаан дээр шалгасан тоо. Тооцоог урьдчилсан бүртгэл батлагдсаны дараа хийдэг, харин зөвхөн батлагдахаас өмнө дууссан үеийг оруулдаг. Загвар зохиохдоо өмнөх загвар эдгээр лаан дээр ямар гарсныг урьд нь харсан, мөн зах зээлийн нэг л үеийг хамардаг тул дүгнэлт өгөхгүй.</li>
-<li><strong>Шууд бүртгэл</strong>: хүрээг хугацаа эхлэхэд нэг удаа бичиж, дууссаны дараа бодит хаалтаар нэг удаа үнэлнэ; дараа нь өөрчлөхгүй. Бичлэг зөвхөн сервер ажиллаж байсан цагт үүснэ. «Бүх хугацаанд дотор» гэдэг нь ханш хугацааны туршид эцсийн хоёр хязгаараас нэг ч удаа гараагүйг хэлнэ. Дүгнэлтийг урьдчилан тогтоосон босгод хүрэхэд нэг л удаа гаргана; түүнээс өмнө зөвхөн тоог харуулна.</li>
-<li><strong>Завсар</strong>: багтсан хувь хаана байж болохыг харуулсан ойролцоо зай (95%-ийн итгэлцлийн завсар; «95% хүрээ»-тэй андуурч болохгүй). Мөрүүдийг жилээр эсвэл долоо хоногоор бүлэглэж, олон удаа санамсаргүй дахин сонгож тооцсон.</li>
-<li><strong>Дүгнэлт</strong>: нэрлэсэн хувь нь 68% ба 95%. «Ялгаа илрээгүй» гэдэг нь хүрээ зөв гэж батлагдсан гэсэн үг биш. «Нарийн» гэдэг нь хаалт хүрээнд нэрлэснээс цөөн, «өргөн» гэдэг нь нэрлэснээс олон багтсан гэсэн үг.</li>
-</ul>
-</details>
-<div id="volcone-now-line" class="volcone-body nowcone-line" hidden></div>
 </section>
 </div>
 
