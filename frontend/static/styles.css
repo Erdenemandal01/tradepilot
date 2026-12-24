@@ -5808,6 +5808,23 @@ html.chart-max body {
   color: var(--muted);
 }
 
+/* «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» (GET /api/vol-cone-now): the look of the two cards round it. Its fold's words
+   are as strong as the other card's, and its line at the end of that card is set apart by a rule. */
+#volcone-now-parts .panel-note,
+.nowcone-stayed {
+  color: var(--muted);
+}
+
+.nowcone-stayed {
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.nowcone-line {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
 /* ---------- «Таамаг» (GET /api/ledger/latest) and «Таамгийн бүртгэл» (GET /api/ledger), 2026-12-20 ---------- */
 
 /* «Таамаг»: across the chart's column, above the next news; one cell per horizon, wrapping when the column is narrow. */

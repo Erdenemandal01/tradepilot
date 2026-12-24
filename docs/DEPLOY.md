@@ -220,8 +220,8 @@ right; the older program cannot read the migrated file.
 The records in `data\` cannot be downloaded again: the signal journal (with the E1 and S1 experiments),
 the chart paper account, the level predictions, the news audit and digests, the hand-typed MT5 readings,
 since 2026-12-20 the prediction ledger (`prediction_ledger.db`) and the cone's forward log
-(`cone_forecasts.db`), and since 2026-12-23 the long-lookback cone's (`volcone_daily.db`): a row that is
-lost can never be written again.
+(`cone_forecasts.db`), since 2026-12-23 the long-lookback cone's (`volcone_daily.db`), and once it exists that of
+the cone that follows the present (`volcone_now.db`): a row that is lost can never be written again.
 `.gitignore` keeps them out of git, so `git clean -fdx`, a deleted folder or a disk fault would end them.
 
 **The server makes the backups itself** when `TRADEPILOT_BACKUP_DIR` names a folder (empty: off). One
@@ -347,7 +347,7 @@ After the merge, in this order:
 
 1. **Read and approve the text**: `docs\prereg\2026-12-23-volcone-v2-daily.md` (its numbers are repeated in the `.json`).
    It fixes what is claimed, the data, the model, the reading rules and what was looked at before. A change to the text
-   is made now; after the freeze a change needs a new model version (the next free number, 3) and a new text.
+   is made now; after the freeze a change needs a new model version (the next free number, now 4) and a new text.
 2. **Print the hash lines**, in the `tradepilot` folder with the merged `main` checked out:
 
        .venv\Scripts\python.exe -m backend.scripts.evaluate_volcone_daily --hashes
@@ -463,6 +463,103 @@ To restore ("Restoring" above): take `volcone_daily.db`, `volcone_daily_record.j
 `volcone_candles.db` from the same backup folder, then import the registered export and after it the newest one. Without
 a file in place the script takes only the registered one. Do not edit or delete the forward log: the table refuses
 changes, and a lost row can never be written again.
+
+## The cone that follows the present (2026-12-24)
+
+This version brings «Одоогийн хэлбэлзэл» (docs/WEB.md "The cone that follows the present"), the volatility cone's model
+version 3: one band for the close 1 trading day later, with the shape from your daily file and the width from the feed's
+last 74 trading days. It only measures and touches no signal, and the cards, files and logs of versions 1 and 2 stay as
+they are.
+
+**Where this stands:** you approved the text on 2026-12-24, and steps 1 to 3 are done (`frozen 2026-12-24 16:56:16 UTC`);
+nothing has been run. Go on with step 4 or, once that file is merged, with step 5. Never edit the text, its `.json`, the
+`.sha256`, `core\volcone_now.py`, `core\volcone_daily.py` or `core\volcone.py` any more. Until step 6 is done the server
+works out no size and no band of this model, writes no row, and the page looks as before.
+
+In this order:
+
+1. **Read and approve the text**: `docs\prereg\2026-12-24-volcone-v3-now.md` (its numbers are repeated in the `.json`).
+   It fixes what is claimed, the model, the four conditions, what a PASS and a NOT PASSED lead to, and what was seen
+   before. Read sections 6 and 10 above all: after a PASS a verdict of the forward log may take the band off the page by
+   itself, and after a NOT PASSED the band is never shown and nothing is tried again. Changes are made now, by asking
+   for them: after the freeze a change needs a new model version (the next free number, 4) and a new text.
+2. **Print the hash lines**, in the `tradepilot` folder with the merged `main` checked out:
+
+       .venv\Scripts\python.exe -m backend.scripts.evaluate_volcone_now --hashes
+
+   It reads no price file and works before the freeze: a `#` line, one line `<sha256>  <file>` each for the `.md` and
+   the `.json`, and the freeze line as a comment with the present UTC time. It refuses with `code_changed` when the
+   `.json` does not describe the code beside it.
+3. **The freeze: write `docs\prereg\2026-12-24-volcone-v3-now.sha256`**, exactly as for the long-lookback cone (its step
+   3 above): the two hash lines, and one line without a `#`
+
+       frozen <YYYY-MM-DD hh:mm:ss> UTC
+
+   with the moment of your approval in UTC, not local time. From then on nobody edits the text, its `.json`, the
+   `.sha256`, `core\volcone_now.py`, `core\volcone_daily.py` or `core\volcone.py`: one changed character closes this
+   model (`code_changed`, `prereg_changed`), and an edit of the last two closes version 2 as well.
+4. **Commit that file and merge it** through a pull request whose check "tests / pytest" is green. No price file belongs
+   in it. If the check fails in `test_volcone_now_prereg.py` with `frozen_later`, the time in the `frozen` line is local
+   time: correct it to UTC in the same pull request.
+5. **Deploy** that `main` commit to `..\tradepilot-release` in the order stop, check out, start.
+6. **The one run**, in `..\tradepilot-release`, with the server running or not. It needs the registered export, byte for
+   byte (the one the long-lookback cone's back-test ran on). If you have imported a newer export since, the file in
+   place is another one: name your own copy of the registered one with `--file`. Version 1's candle store must be filled
+   (`/api/vol-cone` → `history.fill.state` "idle" and `exhausted` true) and must reach past the freeze: when the server was
+   off since then, start it first and give it a few minutes.
+
+       ..\tradepilot\.venv\Scripts\python.exe -m backend.scripts.evaluate_volcone_now --file ..\tradepilot\data\xauusd_daily_spot.csv --store ..\tradepilot\data\volcone_candles.db --out ..\tradepilot\data\volcone_now_record.json --report ..\tradepilot\docs\reports\<date>-volcone-now-backtest.md
+
+   (one line.) It works everything out twice, in two processes, finds version 2's published counts again on the way, and
+   writes only when all of it agrees: the record `data\volcone_now_record.json`, which the server picks up without a
+   restart, and a report in Mongolian. Both hold counts, shares, dates and hashes, no price. Commit the report from a
+   branch of the `tradepilot` folder, whatever it says. There is no second walk, neither on a later export nor with
+   other numbers.
+7. **Check** `/api/vol-cone-now` (after logging in): `prereg.sha256` set and `prereg.reason` null,
+   `record_file.available` true, `verdict.passed` true or false.
+
+What happens then follows from the text, without a new question to you:
+
+- **PASS** (`verdict.passed` true): the card «Хэлбэлзлийн хүрээ · Одоогийн хэлбэлзэл» stands before the long-lookback
+  cone's on «Шууд самбар», with the band and the measured shares, and the forward log begins at the next 04:00 UTC
+  (12:00 in Ulaanbaatar) of a trading day. Rows exist only for days on which the server runs at that moment with the
+  feed ok. A PASS is not a confirmation: the history is publicly known. When too few closes of a whole block of 60 lay
+  inside (30 or fewer in the 68% band, or 51 or fewer in the 95% band), or the evaluation at 300 closes says "too
+  narrow", the server takes the band off by itself, for good, and a line under the long-lookback cone says on which day
+  and with which counts. Nothing is to be switched off or on by hand.
+- **NOT PASSED** (`verdict.passed` false, `status` "not_passed"): the band is never shown and no row is written. One
+  line under the long-lookback cone's card says that it was tried and which condition failed, and how large the moves
+  are now. The work on version 3 ends there.
+
+**When there is no band after a PASS**, the card says why. `not_verified`: the candle store has not closed its gap up to
+the last 04:00 UTC yet (a server that was off then); it comes by itself. `no_candle`: the feed had none at 04:00; the
+next size comes at the next one. `too_few_days`: a new feed needs 75 day prices, out of its history or by waiting.
+`file_expired`: the monthly export is overdue (above). `log_unavailable`: `data\volcone_now.db` cannot be read; see that
+no other program holds it, else restore it.
+
+**The script's other options and refusals** (exit code 2, `REFUSED (<code>)`, nothing was written) are the long-lookback
+cone's (above), with these differences:
+
+- `--counts` stands in place of `--structure`: how many origins the walk has on a daily file, from row numbers and dates
+  alone. It works before the freeze.
+- `--no-transfer` leaves out the test on the feed's candles and the conversion. Both can be added once, by a later run
+  with the store; until then the page does not compare the present moves with the usual ones. Once they are in the
+  record they are not taken out or worked out differently again (`another_transfer`): give the same candles.
+- `no_windows` also stands for a store with fewer than 75 trading days before the freeze.
+- `candles_end_early`, `candles_hole`: the candles end before the freeze, or the store has a part that is not filled yet
+  (between two others, or at its old end while `exhausted` is still false).
+  The test on the feed's candles is worked out once, so it does not start on part of them: let the server run until its
+  store is whole, then run again.
+- A run that is repeated, or that adds the test on the feed's candles, keeps the date at which the walk was worked out.
+- `older_differs`: version 2's bands, worked out again inside this run, do not give its published counts. Something has
+  changed; find out what before another run.
+
+**New files in `data\`**, both in the daily backups: `volcone_now_record.json` (from step 6) and `volcone_now.db` (the
+forward log, only after a PASS and from its first row on). There is no new setting, no new request to Binance and no new
+monthly work: the export you make for the long-lookback cone serves both. To restore ("Restoring" above), take
+`volcone_now.db`, `volcone_now_record.json` and version 1's `volcone_candles.db` from the same backup folder. Do not
+edit or delete the forward log: the table refuses changes, a lost row can never be written again, and without its rows
+the server no longer knows that the band was taken off.
 
 ## Turning the AI digest on (Phase 8)
 

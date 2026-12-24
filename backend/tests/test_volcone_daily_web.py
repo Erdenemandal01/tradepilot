@@ -280,7 +280,8 @@ def live_site(site: Any, monkeypatch: pytest.MonkeyPatch, *real: str, **values: 
     monkeypatch.setattr(main, "configure_logging", lambda: None)  # the server's log handlers stay out of the test run
     s = site(**values)
     loops = {}
-    for name in {"feed", "timeframe_positions", "analysis", "ledger", "volcone", "volcone_daily"} - set(real):
+    every = {"feed", "timeframe_positions", "analysis", "ledger", "volcone", "volcone_daily", "volcone_now"}
+    for name in every - set(real):
         loops[name] = Loop()
         monkeypatch.setattr(getattr(s.app.state, name), "run", loops[name])
     return s, loops

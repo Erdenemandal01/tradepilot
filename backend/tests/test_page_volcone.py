@@ -229,7 +229,7 @@ def test_the_panel_sits_on_live_with_its_two_switches():
     lower = section["parents"][-1]
     assert lower["attrs"].get("class") == "live-lower"
     children = [n for n in TREE.nodes if n["parents"] and n["parents"][-1] is lower]
-    assert children[-2] is section and [n["attrs"].get("id") for n in (children[-3], children[-1])] == ["recent", "volcone-daily"]
+    assert children[-3] is section and [n["attrs"].get("id") for n in children[-4:]] == ["recent", "volcone", "volcone-now", "volcone-daily"]
     for ident, attr, label_id, label, options in (
         ("volcone-horizon", "data-horizon", "volcone-horizon-label", "Хугацаа",
          [("4h", "4 цаг", "true"), ("24h", "24 цаг", "false"), ("7d", "7 хоног", "false")]),

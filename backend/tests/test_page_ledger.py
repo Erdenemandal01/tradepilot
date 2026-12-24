@@ -273,7 +273,7 @@ def test_the_panel_sits_first_under_the_chart_on_the_live_screen():
     lower = card["parents"][-1]
     assert lower["attrs"].get("class") == "live-lower"
     children = [n for n in TREE.nodes if n["parents"] and n["parents"][-1] is lower]
-    assert [n["attrs"].get("id") for n in children] == ["predict", "news-tile", "recent", "volcone", "volcone-daily"]
+    assert [n["attrs"].get("id") for n in children] == ["predict", "news-tile", "recent", "volcone", "volcone-now", "volcone-daily"]
     for ident in ("predict-chip", "predict-meta", "predict-body"):
         assert card in TREE.by_id(ident)["parents"], ident
     assert "Ачаалж байна" in TREE.by_id("predict-body")["text"]

@@ -1,0 +1,171 @@
+{
+  "name": "2026-12-24-volcone-v3-now",
+  "title": "«Одоогийн хэлбэлзэл»: the volatility cone whose width follows the last 74 trading days, model version 3",
+  "written": "2026-12-24, before any size, ratio, percentile, share or score of this rule was computed on a real price; what was seen is in the .md, section 7",
+  "freeze": "the owner approves, then 2026-12-24-volcone-v3-now.sha256 is written (LF-form SHA-256 lines of the .md and this .json, a frozen <UTC time> line); without it, or when a file, the pinned code or the calendar is not what was frozen, nothing is computed, no forward row is written and no band, size or ratio of this model is shown",
+  "view_only": "not a signal, not a target, not advice, no place for a stop; never feeds C0, S1, E1, the journal, e-mails, notifications or the chart",
+  "model_version": 3,
+  "beside": "model versions 1 (2026-12-20-volcone-v1) and 2 (2026-12-23-volcone-v2-daily) stay frozen and running; rows of the three are kept in three files and never counted together",
+  "constants": {
+    "MODEL_VERSION": 3,
+    "MODEL_NAME": "volcone-now",
+    "HORIZON": "1d",
+    "LOOKBACK": "all",
+    "DECAY": 0.94,
+    "WINDOW": 74,
+    "MIN_SAMPLES": 1000,
+    "DAY_PRICE_SECONDS": 3600,
+    "MAX_MISSING_DAYS": 3,
+    "MAX_ABS_MOVE": 0.25,
+    "JUDGED_UNTIL": 20453,
+    "LATE_ROWS": 60,
+    "AVERAGE_LIMITS": {
+      "68": [
+        0.64,
+        0.72
+      ],
+      "95": [
+        0.93,
+        0.97
+      ]
+    },
+    "PART_LIMITS": {
+      "68": [
+        0.58,
+        0.78
+      ],
+      "95": [
+        0.9,
+        1.0
+      ]
+    },
+    "MIN_THIRD": 300,
+    "MIN_YEAR": 20,
+    "YEARS_SHARE": 0.75,
+    "BOOT_DRAWS": 2000,
+    "BOOT_SEED": 20261224,
+    "STOP_BLOCK": 60,
+    "STOP_MAX": {
+      "68": 30,
+      "95": 51
+    },
+    "MIN_PAIRS": 100,
+    "RATIO_LIMITS": [
+      0.6666666666666666,
+      1.5
+    ],
+    "EXPECTED": {
+      "first_row": 1074,
+      "origins": 12312,
+      "judged": 12059,
+      "all": 12059,
+      "10y": 10618,
+      "late": 11999
+    },
+    "OLDER_COUNTS": {
+      "all": {
+        "n": 12386,
+        "inside68": 8976,
+        "inside95": 11997
+      },
+      "10y": {
+        "n": 10871,
+        "inside68": 7545,
+        "inside95": 10284
+      }
+    },
+    "RECORD_KIND": "volcone_now_backtest",
+    "RECORD_VERSION": 1,
+    "RIVALS": [
+      "all",
+      "10y",
+      "late"
+    ],
+    "THIRDS": [
+      "small",
+      "middle",
+      "large"
+    ],
+    "CONDITIONS": [
+      "average",
+      "sizes",
+      "years",
+      "rivals"
+    ]
+  },
+  "code": {
+    "backend/app/core/volcone_now.py": "e023dcc28414eca2f0be2266203d6153072b1b3f59dd60b90d906b871f106845",
+    "backend/app/core/volcone_daily.py": "0d138e508742ac5b8ebb0544301d1e4e2e30f53b8f6aee82c3a5ad834b030db4",
+    "backend/app/core/volcone.py": "6e391a38bd2888ecdae8aa8243e508c0bbe860d0e1dd1cdfbe73d9c823e56044",
+    "calendar_sha256": "a0bccd6dbf1638e960a96bd35c9e5e93b8fe2e85889e741cb619d54de99cb89c",
+    "calendar_years": [
+      2025,
+      2030
+    ]
+  },
+  "calendar": "New York hours with US summer time and CME's gold holiday schedule (Christmas, New Year and Good Friday closed; early closes on Christmas Eve and US holidays); MOT Capital's own calendar not confirmed",
+  "registered_file": {
+    "bytes": 873230,
+    "sha256": "e82f02f15accdea4fcd01b35a75b47b1117146487cf4a810d1bf594d8edcd0eb",
+    "rows": 14631,
+    "first_row": "1970-01-05",
+    "last_row": "2026-12-23",
+    "rows_used": 13387,
+    "first_used": "1974-12-31",
+    "last_used": "2026-12-22"
+  },
+  "model": {
+    "size": "s[i] = sum over m = 0..73 of w[m] * |c[i-m] - c[i-m-1]|, w[m] = 0.94^m / (sum over u = 0..73 of 0.94^u), i >= 74",
+    "scaled": "z[j] = (c[j+1] - c[j]) / s[j], j >= 74; a row with s[j] = 0 is left out",
+    "band": "price * exp(q(p) * s), q(p) = NumPy's default percentile of z[j], 74 <= j <= n-1",
+    "live_size": "from the server's own feed at T0 (the latest 04:00 UTC of a trading day at or before the start), held until the next T0; the daily file's own size is never used live",
+    "no_size": [
+      "not_verified",
+      "no_candle",
+      "too_few_days",
+      "days_missing",
+      "implausible_move",
+      "no_movement"
+    ],
+    "ratio": "R = s / (t * M), M = the median of s[j] over all usable rows of the registered file, t = test T's median; one word, never part of the band"
+  },
+  "tests": {
+    "A_registered_walk": {
+      "file": "the registered bytes only",
+      "judged": "origins dated up to 2025-12-31; 2026 is printed beside them and counts for nothing",
+      "block": "calendar year of the origin",
+      "conditions": {
+        "average": "the 95% interval of the share inside the 68% band lies in 64 to 72%, that of the 95% band in 93 to 97%",
+        "sizes": "in each third of the origins by size the 68% band held 58 to 78%, the 95% band at least 90% (a third below 300 origins is not judged)",
+        "years": "in at least 75% of the years with 20 or more origins the 68% band held 58 to 78%",
+        "rivals": "the ratio of summed quantile scores has its whole interval below 1 against version 2 all, version 2 10y and this rule with every size 60 rows older"
+      },
+      "verdict": "PASS = all four; else NOT PASSED with the failed condition named",
+      "repeat": "worked out twice in two processes, written only when both agree and version 2's published counts are found again; never replaced by another result, never repeated on a later export"
+    },
+    "A2_transfer": {
+      "status": "exploratory, no verdict",
+      "until": "windows that ended before the freeze",
+      "candles": "the stored M15 candles of the server's feed",
+      "block": "UTC week"
+    },
+    "T_conversion": {
+      "value": "the median of the feed's size at a trading day's 04:00 UTC over the file's size at the previous trading day's row",
+      "until": "the freeze",
+      "decides": "nothing about the band"
+    },
+    "B_forward": {
+      "origins": "04:00 UTC of every trading day, written at most 60 s after it, only after an accepted walk that passed",
+      "file": "data/volcone_now.db",
+      "stop_rule": "blocks of 60 scored rows of one feed in the order of their origins; 30 or fewer inside the 68% band or 51 or fewer inside the 95% band take the band off for good, on every feed",
+      "gate": "version 2's (300 scored rows, 52 weeks), once per feed; narrow on either band takes the band off for good, on every feed"
+    }
+  },
+  "settlement": "version 2's, imported unchanged",
+  "outcomes": {
+    "PASS": "the band is shown with its measured shares, forward rows are written",
+    "NOT PASSED": "the band is never shown, no row is written, the page says which condition failed",
+    "bad_figures": "of 2026 or of A2: less than 58 or more than 78% inside the 68% band, or less than 90% inside the 95% band; one sentence above the band until the forward log is evaluated, no change of a verdict"
+  },
+  "not_done": "no pooling, no parameter change after a result, no second walk, no other decay, window, measure or limit tried on this file, no size from the daily file live, no 5-day band"
+}
